@@ -41,6 +41,13 @@ export const FX = [
     icon: 'tree',
     byTier: { low: 'off', med: 'low', high: 'high' },
   },
+  {
+    id: 'buildings',
+    label: 'Buildings',
+    sub: 'Houses, pads, docks',
+    icon: 'house',
+    byTier: { low: 'off', med: 'low', high: 'high' },
+  },
 ] as const satisfies readonly FxDef[];
 
 export type FxId = (typeof FX)[number]['id'];

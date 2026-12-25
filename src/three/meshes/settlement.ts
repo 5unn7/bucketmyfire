@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SETTLEMENT3D } from '../config';
+import type { FxLevel } from '../render/fxSettings';
+import { BuildingKit, buildingMaterials } from './buildingKit';
+import { townBlock, townHouse } from './buildings';
 
 /**
  * Decorative settlement skyline ("populate the map" pass) — the buildings that make every town/city/base read
@@ -25,6 +28,7 @@ export interface SettlementOpts {
   isWater: (x: number, z: number) => boolean;
   seed: number; // LOCAL deterministic seed (NOT world.rng) — same seed → same skyline
   innerHole?: number; // override the tier's centre keep-clear radius (a base keeps its depot/pad clear)
+  level?: FxLevel; // detailed buildings; 'off'/omitted = the plain blocks
   avoid?: readonly { x: number; z: number; r: number }[]; // reject candidates near these (pads / LZs)
 }
 
@@ -117,6 +121,8 @@ export function createSettlement(opts: SettlementOpts, material: THREE.Material)
   const innerHole = opts.innerHole ?? cfg.innerHole;
   const avoid = opts.avoid ?? [];
 
+  const mats = opts.level && opts.level !== 'off' ? buildingMaterials() : null;
+  const plots: { x: number; y: number; z: number; w: number; d: number; h: number }[] = [];
   const geos: THREE.BufferGeometry[] = [];
   const placed: { x: number; z: number }[] = [];
   let guard = 0;
@@ -144,6 +150,7 @@ export function createSettlement(opts: SettlementOpts, material: THREE.Material)
     } else {
       h = cfg.minH + rng() * (cfg.maxH - cfg.minH);
     }
+    plots.push({ x: bx, y: gy, z: bz, w: fw, d: fd, h });
     const speck = 1 + (rng() - 0.5) * 2 * SETTLEMENT3D.speckle;
     const wall = pick(wallPalette, rng);
     // Body box, sunk a hair so a flat base covers a gentle slope.
@@ -165,6 +172,24 @@ export function createSettlement(opts: SettlementOpts, material: THREE.Material)
       // Ridge cap
       geos.push(coloredBox(fw * (1 + ov) * 1.01, rise * 0.14, fw * 0.14, bx, gy + h - SETTLEMENT3D.sink + rise, bz, roofColor, speck * 0.72));
     }
+  }
+  if (mats && plots.length) {
+    // Same plots, same sizes, better buildings. They draw from their OWN stream, so the plain layout above
+    // comes out identical at every setting.
+    geos.forEach((g) => g.dispose());
+    const kit = new BuildingKit();
+    const style = mkRng(opts.seed ^ 0x5bd1e995);
+    const level = opts.level as 'low' | 'high';
+    for (const b of plots) {
+      // Face the middle of town, give or take, on the drawn ground.
+      kit.at(b.x, b.y, b.z, Math.atan2(opts.x - b.x, opts.z - b.z) + (style() - 0.5) * 0.5);
+      if (isCity && b.h > SETTLEMENT3D.lowRise) townBlock(kit, b.w, b.d, b.h, style, level);
+      else townHouse(kit, Math.max(2.6, b.w), Math.max(2.3, b.d), Math.min(3, Math.max(1.6, b.h * 0.8)), style, level);
+    }
+    const g = kit.build(mats);
+    g.userData.sites = plots; // for the trodden yards
+    g.children.forEach((m) => (m.name = `settlement:${opts.tier}`));
+    return g;
   }
   if (!geos.length) return null;
 

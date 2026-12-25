@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { createTerrain } from './meshes/terrain';
 import { buildErosion, type ErosionField } from './world/erosion';
-import { fxLevel } from './render/fxSettings';
-import { createGroundSurface } from './meshes/groundSurface';
+import { fxLevel, type FxLevel } from './render/fxSettings';
+import { createGroundSurface, yardWear } from './meshes/groundSurface';
 import { leafyBirch, spruceSpecies } from './meshes/foliageCards';
 import { createTreeField, TreeField } from './meshes/trees';
 import { createTreeRing } from './meshes/treeRing';
@@ -12,6 +12,7 @@ import { createRoadMesh } from './meshes/road';
 import { createYardPatch, createYardMaterial } from './meshes/clearing';
 import { createDock } from './meshes/dock';
 import { createHelipad } from './meshes/helipad';
+import { createRealDock, createRealPad } from './meshes/airfield';
 import { applyFoliageSway, type LeafDetail } from './meshes/foliageWind';
 import { loadAlbedo } from './meshes/pbrTextures';
 import { createHelicopter, HelicopterMesh } from './meshes/helicopter';
@@ -407,6 +408,7 @@ export class Game {
     // The HOME base's depot building is a damageable Structure (built later); each FORWARD base gets a
     // decorative depot building HERE — scenery only, never a Structure, so it never pads a mission's
     // `protect` survivor count. (For a QA skip the heli stays airborne at origin; the pads are just scenery.)
+    const buildings = fxLevel('buildings', tier.current.name);
     const bases = this.world.bases();
     const padGrades: { x: number; z: number; r: number; level: number }[] = [];
     const forwardDepots: { x: number; z: number; i: number }[] = [];
@@ -416,7 +418,7 @@ export class Game {
       const pad = isHome ? this.helipadXZ : this.findHelipadSpot({ x: b.x, z: b.z });
       if (!pad) continue;
       const padY = this.world.groundHeightAt(pad.x, pad.z); // the pad sits at — and grades the ground TO — this height
-      const padMesh = createHelipad();
+      const padMesh = (buildings !== 'off' && createRealPad(7, this.frame.uWind)) || createHelipad();
       padMesh.position.set(pad.x, padY, pad.z);
       this.scene.add(padMesh);
       this.landingPads.push({ x: pad.x, z: pad.z });
@@ -429,11 +431,13 @@ export class Game {
     this.world.setPadLevels(padGrades);
     // Forward-base depot buildings — placed AFTER the grade so they sit on the now-final ground (the pad grade
     // feathers out to a forward base's centre, so a pre-grade Y would float/sink the building).
+    const forwardDepotMeshes: THREE.Object3D[] = [];
     for (const d of forwardDepots) {
-      const depotMesh = createStructure('depot', 7000 + d.i); // decorative forward-base building (NOT a Structure)
+      const depotMesh = createStructure('depot', 7000 + d.i, buildings); // decorative forward-base building (NOT a Structure)
       depotMesh.group.position.set(d.x, this.world.groundHeightAt(d.x, d.z), d.z);
       depotMesh.group.rotation.y = d.i * 1.7;
       this.scene.add(depotMesh.group);
+      forwardDepotMeshes.push(depotMesh.group);
     }
 
     // Crew landing pads (crew missions): resolve each crew endpoint to a flat dry landing spot — the
@@ -551,6 +555,7 @@ export class Game {
     const erosionLevel = fxLevel('erosion', tier.current.name);
     const segmentsMul = erosionLevel === 'off' ? 1 : EROSION[erosionLevel].segmentsMul;
     if (erosionLevel !== 'off') this.erosion = buildErosion(this.world, mission.seed, erosionLevel);
+    for (const m of forwardDepotMeshes) m.position.y += this.drawOffset(m.position.x, m.position.z); // seat on the DRAWN ground
     const groundLevel = fxLevel('ground', tier.current.name);
     const ground = groundLevel === 'off' ? undefined : createGroundSurface(this.world, groundLevel);
     const terrain = createTerrain(this.world, Math.round(tier.current.terrainSegments * segmentsMul), this.frame, {
@@ -617,10 +622,11 @@ export class Game {
         const seed = (Math.floor(s.x) * 73856093) ^ (Math.floor(s.z) * 19349663); // deterministic, off world.rng
         this.deferredBuild.push(() => {
           const g = createSettlement(
-            { x: s.x, z: s.z, tier: s.tier, groundAt: (x, z) => this.world.groundHeightAt(x, z), isWater: (x, z) => this.world.isOverWater(x, z), seed, innerHole, avoid },
+            { x: s.x, z: s.z, tier: s.tier, groundAt: (x, z) => this.world.groundHeightAt(x, z) + this.drawOffset(x, z), isWater: (x, z) => this.world.isOverWater(x, z), seed, innerHole, avoid, level: buildings },
             settleMat,
           );
           if (g) this.scene.add(g);
+          if (g?.userData.sites) ground?.shade.wear(yardWear(g.userData.sites, s));
           return true;
         });
       }
@@ -779,13 +785,13 @@ export class Game {
     // Collision is live from frame 1 for the near patch + the hover-drill tree rings; rebuilt to include the
     // full forest when it finishes.
     this.obstacles = new Obstacles(this.world, [...nearColliders, ...ringColliders]);
-    ground?.shade.splat([...nearColliders, ...ringColliders]);
+    ground?.shade.trees([...nearColliders, ...ringColliders]);
     this.deferredBuild.push((budgetMs) => {
       const done = forest.buildStep!(budgetMs);
       if (done) {
         this.obstacles = new Obstacles(this.world, [...nearColliders, ...ringColliders, ...forest.colliders]); // full canopy collision now live
         swayFoliage(forest);
-        ground?.shade.splat([...nearColliders, ...ringColliders, ...forest.colliders]);
+        ground?.shade.trees(forest.colliders);
       }
       return done;
     });
@@ -864,18 +870,25 @@ export class Game {
       plan: structPlan,
     });
     this.structures.list.forEach((s, i) => {
-      const m = createStructure(s.kind, s.id + 1); // +1 so id 0 still seeds varied geometry
+      const m = createStructure(s.kind, s.id + 1, buildings); // +1 so id 0 still seeds varied geometry
       m.group.position.set(s.x, s.y + this.drawOffset(s.x, s.z), s.z); // seat on the DRAWN ground
       m.group.rotation.y = i * 1.3; // deterministic per-index yaw for variety
       this.scene.add(m.group);
       this.structureMeshes.push(m);
     });
+    if (buildings !== 'off') {
+      const homes = this.structures.list.filter((s) => s.kind !== 'depot');
+      for (const c of this.world.communities) {
+        const near = homes.filter((s) => Math.hypot(s.x - c.x, s.z - c.z) < 40);
+        if (near.length) ground?.shade.wear(yardWear(near, c));
+      }
+    }
 
     // Authored decorative buildings (map editor): pure scenery dropped on the terrain — NOT pushed into
     // structureMeshes (that array is index-paired with sim/Structures; a mismatch would crash the damage
     // loop) and never a Structure, so they never burn-count or affect win/lose. Empty when none are painted.
     this.world.authoredBuildings.forEach((b, i) => {
-      const m = createStructure(b.kind, 9000 + i);
+      const m = createStructure(b.kind, 9000 + i, buildings);
       m.group.position.set(b.x, this.world.groundHeightAt(b.x, b.z) + this.drawOffset(b.x, b.z), b.z);
       m.group.rotation.y = (b.rotationDeg * Math.PI) / 180;
       this.scene.add(m.group);
@@ -883,7 +896,7 @@ export class Game {
 
     // Dock (A5 polish): a jetty off EACH lakeside base, reaching out over its lake — sells every base
     // as a real waterfront refuel stop (and a scoop source on hand). Built once per base.
-    for (const b of this.world.bases()) this.addBaseDock(b);
+    for (const b of this.world.bases()) this.addBaseDock(b, buildings);
 
     // Helicopter + the bucket slung beneath it on a rope. The selected model (if any)
     // swaps in behind the procedural hero; unknown ids fall back to the Bell 205A-1.
@@ -3201,7 +3214,7 @@ export class Game {
    * +X) runs out over the water at the lake's flat surface. No-op if there's no lake (the dock is
    * pure decoration — never gated by it). Called once per base (home + forward refuel pads).
    */
-  private addBaseDock(base: { x: number; z: number }): void {
+  private addBaseDock(base: { x: number; z: number }, level: FxLevel): void {
     if (this.world.lakes.length === 0) return;
     // Nearest lake to the base (it was sited on the largest lake's shore, so this is it).
     let lake = this.world.lakes[0];
@@ -3233,7 +3246,7 @@ export class Game {
       }
     }
     if (!found) return;
-    const dock = createDock(COMMUNITIES.dockLength);
+    const dock = (level !== 'off' && createRealDock(COMMUNITIES.dockLength)) || createDock(COMMUNITIES.dockLength);
     dock.position.set(shoreX, lake.waterLevel, shoreZ);
     // Local +X maps to world (cos y, 0, -sin y); aim it at the lake → y = atan2(-uz, ux).
     dock.rotation.y = Math.atan2(-uz, ux);

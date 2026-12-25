@@ -19,10 +19,17 @@ export interface GroundSurface {
   readonly shade: ForestShade;
 }
 
-/** Where trees stand, as soft dots: R = needle litter / contact shade. Filled in once the forest is built. */
+interface Dot {
+  x: number;
+  z: number;
+  radius: number;
+}
+
+/** What stands on the ground, as soft dots: R = trees (needle litter, contact shade), G = people (trodden yards, paths). */
 export interface ForestShade {
   readonly tex: THREE.DataTexture;
-  splat(trees: readonly { x: number; z: number; radius: number }[]): void;
+  trees(list: readonly Dot[]): void;
+  wear(list: readonly Dot[]): void;
 }
 
 export function createGroundSurface(world: World, level: GroundLevel): GroundSurface {
@@ -31,34 +38,52 @@ export function createGroundSurface(world: World, level: GroundLevel): GroundSur
 
 function createForestShade(world: World): ForestShade {
   const perUnit = GROUND.shadeTexels / Math.max(world.sizeX, world.sizeZ);
-  const w = Math.max(4, Math.round((world.sizeX * perUnit) / 4) * 4); // R8 rows must be 4-byte aligned
+  const w = Math.max(4, Math.round((world.sizeX * perUnit) / 4) * 4); // rows must be 4-byte aligned
   const h = Math.max(4, Math.round(world.sizeZ * perUnit));
-  const data = new Uint8Array(w * h);
-  const tex = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.UnsignedByteType);
+  const data = new Uint8Array(w * h * 2);
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGFormat, THREE.UnsignedByteType);
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
   tex.needsUpdate = true;
-  return {
-    tex,
-    splat(trees) {
-      data.fill(0);
-      for (const t of trees) {
-        const cx = (t.x / world.sizeX + 0.5) * w;
-        const cz = (t.z / world.sizeZ + 0.5) * h;
-        const r = t.radius * GROUND.shadeSpread * perUnit;
-        for (let j = Math.max(0, Math.floor(cz - r)); j <= Math.min(h - 1, cz + r); j++) {
-          for (let k = Math.max(0, Math.floor(cx - r)); k <= Math.min(w - 1, cx + r); k++) {
-            const f = 1 - ((k + 0.5 - cx) ** 2 + (j + 0.5 - cz) ** 2) / (r * r);
-            if (f <= 0) continue;
-            const i = j * w + k;
-            data[i] = 255 - Math.round((255 - data[i]) * (1 - 0.85 * f)); // screen: overlapping crowns deepen, never clip
-          }
+  const splat = (list: readonly Dot[], channel: 0 | 1, spread: number): void => {
+    for (const t of list) {
+      const cx = (t.x / world.sizeX + 0.5) * w;
+      const cz = (t.z / world.sizeZ + 0.5) * h;
+      const r = t.radius * spread * perUnit;
+      for (let j = Math.max(0, Math.floor(cz - r)); j <= Math.min(h - 1, cz + r); j++) {
+        for (let k = Math.max(0, Math.floor(cx - r)); k <= Math.min(w - 1, cx + r); k++) {
+          const f = 1 - ((k + 0.5 - cx) ** 2 + (j + 0.5 - cz) ** 2) / (r * r);
+          if (f <= 0) continue;
+          const i = (j * w + k) * 2 + channel;
+          data[i] = 255 - Math.round((255 - data[i]) * (1 - 0.85 * f)); // screen: overlapping dots deepen, never clip
         }
       }
-      tex.needsUpdate = true;
-    },
+    }
+    tex.needsUpdate = true;
   };
+  return {
+    tex,
+    trees: (list) => splat(list, 0, GROUND.shadeSpread),
+    wear: (list) => splat(list, 1, 1),
+  };
+}
+
+/** Trodden ground for a cluster of buildings: a yard round each, and a path from it to the middle of town. */
+export function yardWear(sites: readonly { x: number; z: number }[], centre: { x: number; z: number }): Dot[] {
+  const dots: Dot[] = [];
+  for (const s of sites) {
+    dots.push({ x: s.x, z: s.z, radius: 4.2 });
+    const len = Math.hypot(centre.x - s.x, centre.z - s.z);
+    if (len > 45) continue; // too far to walk: a path from every city block would fan out like a starburst
+    const bend = Math.sin(s.x * 1.7 + s.z) * len * 0.12;
+    for (let d = 2; d < len; d += 0.8) {
+      const t = d / len;
+      const side = (Math.sin(t * Math.PI) * bend) / len;
+      dots.push({ x: s.x + (centre.x - s.x) * t - (centre.z - s.z) * side, z: s.z + (centre.z - s.z) * t + (centre.x - s.x) * side, radius: 1.15 });
+    }
+  }
+  return dots;
 }
 
 const tiles = new Map<string, THREE.DataTexture>();
@@ -147,7 +172,9 @@ export function groundBody(level: GroundLevel): string {
   float rockW = clamp(max(vCover.x, smoothstep(0.16, 0.34, slope)), 0.0, 1.0);
   float rock = smoothstep(0.44, 0.56, rockW + (rh - 0.5) * 0.7 - (bh - 0.3) * 0.35 + (macro - 0.5) * 0.45 + (ragged - 0.5) * 0.6);
   float sand = smoothstep(0.42, 0.58, vCover.y - (bh - 0.25) * 0.6 + (macro - 0.5) * 0.25) * (1.0 - rock);
-  float shade = texture2D(uShade, gp * uShadeInv + 0.5).r;
+  vec2 tread = texture2D(uShade, gp * uShadeInv + 0.5).rg;
+  float shade = tread.r;
+  float worn = smoothstep(0.3, 0.75, tread.g + (ragged - 0.5) * 0.7) * (1.0 - rock);
   float shrub = smoothstep(0.24, 0.4, bh);
 
   // Brush: dry or lush grass, darker shrubs over it, each plant its own shade.
@@ -159,6 +186,10 @@ export function groundBody(level: GroundLevel): string {
   float biomeL = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 1e-3);
   veg *= mix(vec3(1.0), clamp(diffuseColor.rgb / biomeL, 0.0, 2.2), ${f(GROUND.biomeHue)});
   veg *= mix(0.42, 1.18, smoothstep(0.05, 0.75, bh)); // deep gaps between plants are dark
+
+  // Yards and footpaths: mown grass at the edge, bare packed earth where people walk.
+  veg = mix(veg, uGrassB * mix(0.8, 1.15, b1.a) , smoothstep(0.05, 0.4, tread.g) * 0.8);
+  veg = mix(veg, uSand * vec3(0.62, 0.55, 0.47) * mix(0.75, 1.2, macro), worn * 0.9);
 
   // Under the trees: needle litter and moss.
   vec3 litter = texture2D(uLitterTex, gp * 0.16).rgb * mix(0.55, 0.9, macro);
@@ -178,7 +209,7 @@ export function groundBody(level: GroundLevel): string {
   surf = mix(surf, uSnow, snow);
   surf *= 1.0 - 0.5 * shade * (1.0 - rock); // contact shade under crowns
 
-  vec2 fine = mix(mix(bSlope * ${f(GROUND.brushRelief)}, bSlope * 0.12, sand), rSlope * ${f(GROUND.rockRelief)}, rock) * (1.0 - 0.7 * snow);
+  vec2 fine = mix(mix(bSlope * ${f(GROUND.brushRelief)} * (1.0 - 0.85 * smoothstep(0.05, 0.4, tread.g)), bSlope * 0.12, sand), rSlope * ${f(GROUND.rockRelief)}, rock) * (1.0 - 0.7 * snow);
   terrN = normalize(vec3(terrN.x / max(terrN.y, 0.2) - fine.x, 1.0, terrN.z / max(terrN.y, 0.2) - fine.y));
   normal = normalize((viewMatrix * vec4(terrN, 0.0)).xyz);
   diffuseColor.rgb = surf;

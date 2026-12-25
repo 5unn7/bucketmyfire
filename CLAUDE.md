@@ -323,6 +323,8 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
   tier default until they choose; `?fx=<id>:<level>` overrides for QA). Add an effect to `FX` and its row appears.
 - `world/erosion.ts` — hydraulic erosion of the **drawn** terrain only. Sims keep reading `World.groundHeightAt`;
   anything *drawn* on the ground adds `Game.drawOffset(x, z)`. `verify:world` guards that split.
+- `meshes/buildingKit.ts` + `buildings.ts` + `airfield.ts` (fx `buildings`) — houses, town blocks, air base, helipad and dock
+  built from one trim sheet painted at load (one body + one glass material); `off` falls back to the simple originals.
 - `meshes/groundSurface.ts` (fx `ground`) — height-blended splatting over tiles painted at load (`world/groundTiles.ts`:
   brush, bedrock). `meshes/foliageCards.ts` (fx `trees`) — alpha-tested branch cards with the cone trees' exact collision.
 

@@ -1034,6 +1034,7 @@ export const SETTLEMENT3D = {
     community: { count: 5, spread: 26, minH: 2, maxH: 2.5, footMin: 2, footMax: 3.5, spacing: 4, flatRoof: false, clearRadius: 26, innerHole: 0 },
   },
   baseInnerHole: 18, // any BASE (even one rendered city-tier, e.g. Prince Albert) keeps at least this clear at the centre for its depot
+  lowRise: 4.2, // city lots shorter than this get a house instead of a block
   padClear: 12, // keep decorative buildings at least this far from any landing pad / crew LZ (so you can still set down)
   // Palettes (hex) — vertex-coloured into the merged mesh (one shared material for all settlements):
   cityWalls: [0x9aa3ad, 0x8b9099, 0xb0a698, 0x7f8a95, 0xa6a097, 0x707880], // concrete / brick / glass-grey high-rise
@@ -1386,6 +1387,21 @@ export const TREE_CARDS = {
   spruceColor: 0xdcc394, // multiplies the biome tint: pulls it from emerald to a dark, warm needle green
   birchColor: 0xc9bf92,
   spruceRadius: 1.5, // crown half-width at the base (boreal spruce are narrow spires)
+} as const;
+
+// Realistic buildings (meshes/buildings.ts). Paint and material colours, multiplied over the trim sheet.
+export const BUILDINGS = {
+  litChance: 0.3, // share of windows with a light on
+  logs: [0x9a7450, 0x8a6a4c, 0xa88460, 0x7c6450], // oiled to silvered timber
+  roofs: [0x5b5753, 0x6d4a3a, 0x48565c, 0x7a3329, 0x4b5a48], // asphalt, cedar, painted steel
+  trims: [0xe6e2d6, 0xd6cfbd, 0x5b4634],
+  doors: [0x7a2c22, 0x35566b, 0x3f5a43, 0x6b4a30],
+  sidings: [0xdcd8cb, 0xb9c4c4, 0xa9b39a, 0xc9b48c, 0x9c4a3a, 0x7f98a8], // northern-town house paint
+  bricks: [0xa35f48, 0x8b5442, 0xb58a6c],
+  stucco: [0xc9c1ae, 0xb4b6b0, 0xa8a493],
+  awnings: [0x7a2c22, 0x2f4d44, 0x35566b],
+  hangar: 0xd3d2c8,
+  hangarAccent: 0x8c3a2c,
 } as const;
 
 export const TERRAIN_TEX = {
@@ -1953,7 +1969,7 @@ export const CONFIG_REGISTRY: Record<string, Record<string, unknown>> = {
   WORLD3D, MAPGEO, TERRAIN, EROSION, LAKE_SHAPE, STREAM, BIOMES, FOREST,
   FLIGHT, STARTUP, WASH, INSTRUMENTS, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD,
   HELI_CLASSES, HEALTH, CRASH, BRIDGE,
-  FIRE3D, STRUCTURES, STRUCT_FIRE, COMMUNITIES, SETTLEMENT3D, ROADS, SCORE, MISSIONS, FFA, PROVINCE, FAUNA, HELIPAD, TERRAIN_TEX, TREE_TEX, GROUND, TREE_CARDS,
+  FIRE3D, STRUCTURES, STRUCT_FIRE, COMMUNITIES, SETTLEMENT3D, ROADS, SCORE, MISSIONS, FFA, PROVINCE, FAUNA, HELIPAD, TERRAIN_TEX, TREE_TEX, GROUND, TREE_CARDS, BUILDINGS,
   QUALITY, POSTFX, ENV, GODRAYS, GRADE, TOD_ARC, FIRELIGHT, EMBERS, AMBIENT_EMBERS,
   WATER, CLOUDS, SPRAY, SMOKE, HAZE, AUDIO, CAMERA, LIVEFIRE,
 };
