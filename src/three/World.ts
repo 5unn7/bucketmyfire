@@ -469,6 +469,20 @@ export class World {
     return this.project(lat, lon);
   }
 
+  /** Does this map have mountains high enough to carry snow? */
+  get hasSnow(): boolean {
+    return this.profile.treeline !== undefined;
+  }
+
+  /** 0 in the northern forest, 1 on the open southern prairie (0 everywhere on maps without one). */
+  prairieAt(x: number, z: number): number {
+    const band = this.region.prairie;
+    if (!band || !this.geo) return 0;
+    const lat = this.toLatLon(x, z).lat + 0.22 * Math.sin(x * 0.012 + 0.6) + 0.11 * Math.sin(x * 0.031 + z * 0.017);
+    const t = Math.min(1, Math.max(0, (band.north - lat) / (band.north - band.south)));
+    return t * t * (3 - 2 * t);
+  }
+
   /** Inverse projection (world XZ → real lat/lon) for the map editor: it paints in XZ and stores dabs as
    *  lat/lon. Exact inverse of `project` (latitude from z, then longitude using that latitude's cosine). */
   toLatLon(x: number, z: number): { lat: number; lon: number } {

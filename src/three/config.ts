@@ -1379,6 +1379,20 @@ export const GROUND = {
   snow: 0xe9eef5,
 } as const;
 
+// Southern Saskatchewan as farmland (world/prairie.ts, the field pass in groundSurface.ts, meshes/elevator.ts).
+export const PRAIRIE = {
+  field: [54, 38], // one field, in world units
+  crops: [0xbb9d58, 0xa88a56, 0xc7b375, 0xc6b640, 0x7c8346, 0x5a4b3c, 0x9d8a5c], // wheat, stubble, barley, canola, peas, fallow, hay
+  grass: 0xa3935c, // native grass on slopes, ditches and rough corners
+  grid: 0x9c8b6b, // gravel grid roads
+  rowSpacing: 1.5, // crop rows, world units
+  maxSlope: 0.1, // steeper ground is left to grass
+  bluffTrees: 0.9, // tree density inside a poplar bluff, against normal forest
+  riverside: [5, 22], // trees hold on within this distance of water
+  elevatorPaint: [0x9c3a2c, 0xd8d3c4, 0x4d6b52, 0xb5763a],
+  elevatorRing: [32, 62], // how far from the middle of town a grain elevator stands
+} as const;
+
 // Card foliage (meshes/foliageCards.ts): branch cards per tree at each level, and how far out the
 // full tree is drawn before three crossed pictures of it take over.
 export const TREE_CARDS = {
@@ -1497,6 +1511,33 @@ export const TOD_ARC = {
   enabled: true,
   fullSec: 300, // shift-seconds to reach the dusk climax (= PROVINCE.fwiPeakSec — light tracks the weather)
   max: 1, // how far toward DUSK the arc reaches at peak (0..1) — 1 = land exactly on the dusk preset
+} as const;
+
+// Realistic sky (sky/atmosphere.ts + PhysicalSky.ts, fx `sky`): Rayleigh, haze, smoke and ozone scattering.
+export const SKY = {
+  smoke: 4, // fire-season smoke in the air (0 = clean air: bluer sky, paler horizon)
+  smokeScatter: 0.006, // per km at ground level, per unit of smoke
+  smokeAbsorb: [0.001, 0.0042, 0.011], // smoke soaks up blue most: what turns the horizon amber
+  bounce: 0.028, // light scattered more than once; keeps the low sky from going black
+  hazeForward: 0.76, // how tightly haze glows around the sun (0 = even, 1 = laser)
+  ceiling: 0.8, // brightest the sky gets beside the sun; under the bloom threshold so only the disc flares
+  brightness: [0.25, 0.42], // average sky brightness with the sun on the horizon / well up
+  sunDrop: 0.125, // radians: colour the sky as if the sun stood this much lower than it is drawn
+  sunRadius: 0.014, // radians (the real sun is 0.0047; drawn larger so it reads on a phone)
+  sunBright: 3, // over 1 blooms
+  cloudCover: [0.42, 0.72], // noise value where cloud starts / is solid
+  cloudOpacity: 0.72,
+  cloudBright: 0.9,
+  cloudScale: 0.11, // bigger = smaller clouds
+  cloudDrift: [0.0011, 0.0005], // tile widths per second
+  cloudShadeReach: 0.02, // how far toward the sun a cloud looks for its own shadow
+  rowsPerFrame: 3, // table rows recomputed each frame (48 = the whole sky)
+  // Lakes mirror this sky, so their own colour can be the dark, clear water of the shield.
+  waterShallow: 0x37696a,
+  waterDeep: 0x15353f,
+  waterGlitter: 0.09, // sun sparkle; the mirrored sky already carries most of the sun's glow
+  waterRoughness: 0.72, // keeps the sun's broad sheen from burning the whole lake white
+  waterReflect: 0.85, // how much of the sky a lake mirrors at a grazing angle
 } as const;
 
 export const FIRELIGHT = {
@@ -1969,9 +2010,9 @@ export const CONFIG_REGISTRY: Record<string, Record<string, unknown>> = {
   WORLD3D, MAPGEO, TERRAIN, EROSION, LAKE_SHAPE, STREAM, BIOMES, FOREST,
   FLIGHT, STARTUP, WASH, INSTRUMENTS, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD,
   HELI_CLASSES, HEALTH, CRASH, BRIDGE,
-  FIRE3D, STRUCTURES, STRUCT_FIRE, COMMUNITIES, SETTLEMENT3D, ROADS, SCORE, MISSIONS, FFA, PROVINCE, FAUNA, HELIPAD, TERRAIN_TEX, TREE_TEX, GROUND, TREE_CARDS, BUILDINGS,
+  FIRE3D, STRUCTURES, STRUCT_FIRE, COMMUNITIES, SETTLEMENT3D, ROADS, SCORE, MISSIONS, FFA, PROVINCE, FAUNA, HELIPAD, TERRAIN_TEX, TREE_TEX, GROUND, PRAIRIE, TREE_CARDS, BUILDINGS,
   QUALITY, POSTFX, ENV, GODRAYS, GRADE, TOD_ARC, FIRELIGHT, EMBERS, AMBIENT_EMBERS,
-  WATER, CLOUDS, SPRAY, SMOKE, HAZE, AUDIO, CAMERA, LIVEFIRE,
+  WATER, CLOUDS, SKY, SPRAY, SMOKE, HAZE, AUDIO, CAMERA, LIVEFIRE,
 };
 
 // A deep clone captured BEFORE overrides are applied — the panel's "reset to default" baseline.

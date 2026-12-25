@@ -325,6 +325,11 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
   anything *drawn* on the ground adds `Game.drawOffset(x, z)`. `verify:world` guards that split.
 - `meshes/buildingKit.ts` + `buildings.ts` + `airfield.ts` (fx `buildings`) — houses, town blocks, air base, helipad and dock
   built from one trim sheet painted at load (one body + one glass material); `off` falls back to the simple originals.
+- `sky/atmosphere.ts` + `sky/PhysicalSky.ts` (fx `sky`) — Rayleigh/haze/smoke scattering solved on the CPU into a small table
+  (3 rows a frame as the sun moves). The dome, lake reflections and fog colour all read it; `off` = the gradient `SkyDome`.
+- `meshes/steelBridge.ts` (fx `buildings`) must stay inside `BridgeCollider`'s volumes; the gap you fly through is gameplay.
+- `World.prairieAt` / `world/prairie.ts` — southern SK is farmland: field ground, thinner trees, grain elevators. Look + tree cover
+  only; `fuelAt` and heights ignore it.
 - `meshes/groundSurface.ts` (fx `ground`) — height-blended splatting over tiles painted at load (`world/groundTiles.ts`:
   brush, bedrock). `meshes/foliageCards.ts` (fx `trees`) — alpha-tested branch cards with the cone trees' exact collision.
 

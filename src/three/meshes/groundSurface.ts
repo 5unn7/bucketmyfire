@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GROUND, TERRAIN_TEX, WORLD3D } from '../config';
+import { GROUND, PRAIRIE, TERRAIN_TEX, WORLD3D } from '../config';
 import type { World } from '../World';
 import { bedrockTile, brushTile, TILE_SLOPE_RANGE, TILE_SPAN, type GroundTile } from '../world/groundTiles';
 import { loadAlbedo } from './pbrTextures';
@@ -106,7 +106,7 @@ function tileTexture(kind: 'brush' | 'bedrock', size: number): THREE.DataTexture
   return tex;
 }
 
-export function groundUniforms(g: GroundSurface, world: { sizeX: number; sizeZ: number }): Record<string, THREE.IUniform> {
+export function groundUniforms(g: GroundSurface, world: { sizeX: number; sizeZ: number; hasSnow: boolean }): Record<string, THREE.IUniform> {
   const col = (hex: number): THREE.IUniform => ({ value: new THREE.Color(hex) }); // sRGB hex → linear
   const size = GROUND.tileTexels[g.level];
   return {
@@ -125,6 +125,10 @@ export function groundUniforms(g: GroundSurface, world: { sizeX: number; sizeZ: 
     uLichen: col(GROUND.lichen),
     uSand: col(GROUND.sand),
     uSnow: col(GROUND.snow),
+    uSnowOn: { value: world.hasSnow ? 1 : 0 },
+    uCrops: { value: PRAIRIE.crops.map((c) => new THREE.Color(c)) },
+    uPrairieGrass: col(PRAIRIE.grass),
+    uGrid: col(PRAIRIE.grid),
   };
 }
 
@@ -132,7 +136,10 @@ export const GROUND_PARS = /* glsl */ `
 uniform sampler2D uBrush, uBedrock, uShade, uLitterTex, uGrainTex;
 uniform vec2 uShadeInv;
 uniform vec3 uGrassA, uGrassB, uShrubA, uShrubB, uRockA, uRockB, uLichen, uSand, uSnow;
-varying vec3 vCover;
+uniform vec3 uCrops[${PRAIRIE.crops.length}];
+uniform vec3 uPrairieGrass, uGrid;
+uniform float uSnowOn;
+varying vec4 vCover;
 vec2 tileSlope(vec4 t){ return (t.rg - 0.5) * ${(TILE_SLOPE_RANGE * 2).toFixed(1)}; }`;
 
 /** Runs with `terrN` (unit surface normal), `vTerrWorld`, `vCover` and the biome `diffuseColor` in scope. */
@@ -187,6 +194,34 @@ export function groundBody(level: GroundLevel): string {
   veg *= mix(vec3(1.0), clamp(diffuseColor.rgb / biomeL, 0.0, 2.2), ${f(GROUND.biomeHue)});
   veg *= mix(0.42, 1.18, smoothstep(0.05, 0.75, bh)); // deep gaps between plants are dark
 
+  // Prairie: the survey grid of fields, each one crop with its own row direction, gravel roads between them.
+  float farm = 0.0;
+  vec2 rowSlope = vec2(0.0);
+  if (vCover.w > 0.01) {
+    vec2 field = gp / vec2(${f(PRAIRIE.field[0])}, ${f(PRAIRIE.field[1])});
+    vec2 id = floor(field);
+    float split = step(0.55, h21(id + 3.7)); // some fields are worked as two halves
+    vec2 local = fract(field);
+    id.x += split * step(0.5, local.x) * 0.5;
+    float pick = h21(id * 1.37 + 9.1);
+    vec3 crop = uCrops[int(floor(pick * ${f(PRAIRIE.crops.length - 0.01)}))];
+    float along = step(0.5, h21(id + 21.3));
+    float across = mix(gp.x, gp.y, along);
+    float wide = fwidth(across) * ${f(1 / PRAIRIE.rowSpacing)};
+    float row = sin(across * ${f(6.2831853 / PRAIRIE.rowSpacing)}) * (1.0 - smoothstep(0.25, 0.7, wide));
+    float swath = sin(across * ${f(6.2831853 / (PRAIRIE.rowSpacing * 6))}); // the wider passes of a combine
+    crop *= 1.0 + 0.13 * row + 0.03 * swath + (macro - 0.5) * 0.4 + (b1.b - 0.4) * 0.35;
+    vec2 edge = (0.5 - abs(local - 0.5)) * vec2(${f(PRAIRIE.field[0])}, ${f(PRAIRIE.field[1])});
+    float rim = min(edge.x, edge.y) + (ragged - 0.5) * 0.8;
+    farm = smoothstep(0.35, 0.75, vCover.w + (macro - 0.5) * 0.3) * (1.0 - smoothstep(${f(PRAIRIE.maxSlope * 0.05)}, ${f(PRAIRIE.maxSlope * 0.16)}, slope)) * (1.0 - smoothstep(0.02, 0.15, vCover.y));
+    vec3 steppe = uPrairieGrass * mix(0.75, 1.15, macro) * mix(0.8, 1.1, b1.a) * mix(0.7, 1.1, smoothstep(0.05, 0.6, bh));
+    vec3 land = mix(steppe, crop, farm * smoothstep(1.3, 2.0, rim));
+    land = mix(land, uGrid * mix(0.85, 1.1, ragged), farm * (1.0 - smoothstep(0.55, 0.9, rim)));
+    veg = mix(veg, land, smoothstep(0.1, 0.6, vCover.w));
+    farm *= smoothstep(1.3, 2.0, rim);
+    rowSlope = mix(vec2(1.0, 0.0), vec2(0.0, 1.0), along) * cos(across * ${f(6.2831853 / PRAIRIE.rowSpacing)}) * 0.22 * farm * (1.0 - smoothstep(0.25, 0.7, wide));
+  }
+
   // Yards and footpaths: mown grass at the edge, bare packed earth where people walk.
   veg = mix(veg, uGrassB * mix(0.8, 1.15, b1.a) , smoothstep(0.05, 0.4, tread.g) * 0.8);
   veg = mix(veg, uSand * vec3(0.62, 0.55, 0.47) * mix(0.75, 1.2, macro), worn * 0.9);
@@ -205,11 +240,11 @@ export function groundBody(level: GroundLevel): string {
 
   vec3 surf = mix(mix(veg, beach, sand), stone, rock);
   // Snow (alpine maps only) keeps the biome's own white, lying in the hollows first.
-  float snow = smoothstep(0.62, 0.8, biomeL + (0.5 - rh) * 0.25);
+  float snow = smoothstep(0.62, 0.8, biomeL + (0.5 - rh) * 0.25) * uSnowOn;
   surf = mix(surf, uSnow, snow);
   surf *= 1.0 - 0.5 * shade * (1.0 - rock); // contact shade under crowns
 
-  vec2 fine = mix(mix(bSlope * ${f(GROUND.brushRelief)} * (1.0 - 0.85 * smoothstep(0.05, 0.4, tread.g)), bSlope * 0.12, sand), rSlope * ${f(GROUND.rockRelief)}, rock) * (1.0 - 0.7 * snow);
+  vec2 fine = mix(mix(bSlope * ${f(GROUND.brushRelief)} * (1.0 - 0.85 * smoothstep(0.05, 0.4, tread.g)) * (1.0 - 0.8 * farm) + rowSlope, bSlope * 0.12, sand), rSlope * ${f(GROUND.rockRelief)}, rock) * (1.0 - 0.7 * snow);
   terrN = normalize(vec3(terrN.x / max(terrN.y, 0.2) - fine.x, 1.0, terrN.z / max(terrN.y, 0.2) - fine.y));
   normal = normalize((viewMatrix * vec4(terrN, 0.0)).xyz);
   diffuseColor.rgb = surf;
