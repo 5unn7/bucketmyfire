@@ -1,5 +1,5 @@
 import { HOVER_RING } from '../config';
-import { createTreeField, TreeField, TreeSample } from './trees';
+import { createTreeField, TreeField, TreeSample, type TreeSpecies } from './trees';
 
 /**
  * A landing area circled by trees — a deliberate WALL of conifers ringing a clearing, with a clean
@@ -23,6 +23,7 @@ export interface TreeRingOptions {
   cx: number; // world centre X of the clearing
   cz: number; // world centre Z
   heightAt: (x: number, z: number) => number; // world terrain surface Y (place each trunk base on the ground)
+  species?: TreeSpecies; // optional tree look (card foliage) — defaults to the solid conifer
   sample: (x: number, z: number) => TreeSample; // biome sample at a WORLD xz — only its `treeTint` is used (band drives density)
   rng: () => number; // seeded PRNG → a deterministic ring for a given world seed
   innerR?: number; // clear cutout radius (defaults to HOVER_RING.innerR)
@@ -53,6 +54,7 @@ export function createTreeRing(opts: TreeRingOptions): TreeField {
       return { treeDensity: 1, treeTint: opts.sample(opts.cx + x, opts.cz + z).treeTint };
     },
     rng: opts.rng,
+    species: opts.species,
     burnable: false, // a controlled drill feature (the Low Hover Drill mission carries no fires) — not a burn target
   });
 

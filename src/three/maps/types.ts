@@ -212,6 +212,7 @@ export interface TerrainProfile {
   ridgeOctaves: number;
   ridgeThreshold: number; // only ridge values above this rise (localizes outcrops/ranges)
   lowlandFlatten: number; // 0..1 — compress sub-waterline dips into flatter basins
+  soften?: number; // hillslope creep radius (units): rounds spikes and knife-edge crests; omit = raw noise
 
   // --- lake siting (replaces the old hardcoded `>3`) ---
   lakeMaxHeight: number; // reject a lake center whose baseHeight exceeds this (valley/lowland bias)

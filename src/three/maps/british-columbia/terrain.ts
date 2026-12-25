@@ -22,6 +22,8 @@ export const BRITISH_COLUMBIA: TerrainProfile = {
   lakeMaxHeight: 14, // valley lakes only
   lakeDensityScale: 0.45, // mountains hold fewer water bodies
 
+  soften: 16, // hillslope creep (units): weathers the ridged noise into broad, rounded shoulders instead of spikes
+
   mountainAmplitude: 100, // ridged crests rarely hit 1, so amplitude > target summit; gives ~95–110u peaks
   mountainFrequency: 0.0017, // broad massifs (~600u spacing across the 1500u map)
   mountainOctaves: 5,

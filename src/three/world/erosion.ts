@@ -40,6 +40,8 @@ const smooth = (a: number, b: number, v: number): number => {
   return t * t * (3 - 2 * t);
 };
 
+const cells = (units: number, cell: number): number => Math.max(1, Math.round(units / cell));
+
 export function buildErosion(world: World, seed: number, level: ErosionLevel): ErosionField {
   const q = EROSION[level];
   const nx = Math.ceil(world.sizeX / q.cell) + 1;
@@ -54,22 +56,38 @@ export function buildErosion(world: World, seed: number, level: ErosionLevel): E
   const base = new Float32Array(n);
   for (let j = 0, i = 0; j < nz; j++) for (let k = 0; k < nx; k++, i++) base[i] = world.groundHeightAt(minX + k * cx, minZ + j * cz);
 
+  // Worn crests: shave whatever stands proud of its close surroundings, so noise creases become rounded
+  // shoulders. Fades out at water and clearings like every other cut.
+  const near = boxBlur(boxBlur(base, nx, nz, cells(EROSION.wearRadius, cx), cells(EROSION.wearRadius, cz)), nx, nz, cells(EROSION.wearRadius, cx), cells(EROSION.wearRadius, cz));
+  const worn = new Float32Array(n);
   const limit = new Float32Array(n);
   for (let j = 1; j < nz - 1; j++) {
     for (let k = 1; k < nx - 1; k++) {
       const i = j * nx + k;
+      const x = minX + k * cx;
+      const z = minZ + j * cz;
+      const proud = base[i] - near[i];
+      if (proud > 0.05) {
+        const shore = smooth(EROSION.waterFade[0], EROSION.waterFade[1], world.distanceToWater(x, z));
+        worn[i] = EROSION.maxWear * Math.tanh((proud * 1.3) / EROSION.maxWear) * shore * world.clearingFactor(x, z);
+      }
       const slope = Math.hypot((base[i + 1] - base[i - 1]) / (2 * cx), (base[i + nx] - base[i - nx]) / (2 * cz));
       const steep = smooth(EROSION.slopeLo, EROSION.slopeHi, slope);
       if (steep <= 0) continue; // level ground, where you set down, stays exactly as it is
       let cut = EROSION.maxCut * steep;
-      const x = minX + k * cx;
-      const z = minZ + j * cz;
       cut *= smooth(EROSION.waterFade[0], EROSION.waterFade[1], world.distanceToWater(x, z));
       if (cut > 0) cut *= world.clearingFactor(x, z);
       limit[i] = cut;
     }
   }
+  // Hilltops keep their round shape. Slope alone can't say this: a summit is level, so it would stand
+  // untouched while the flanks around it are cut away, and every hill would sharpen into a spike.
+  const mean = boxBlur(base, nx, nz, cells(EROSION.crestRadius, cx), cells(EROSION.crestRadius, cz));
+  for (let i = 0; i < n; i++) if (limit[i] > 0) limit[i] *= 1 - 0.9 * smooth(EROSION.crest[0], EROSION.crest[1], base[i] - mean[i]);
   fadeRoads(world, limit, nx, nz, cx, cz, minX, minZ);
+  fadeRoads(world, worn, nx, nz, cx, cz, minX, minZ);
+  const real = base.slice();
+  for (let i = 0; i < n; i++) base[i] -= worn[i]; // everything below weathers the rounded hills
 
   // 2. Roughen steep ground slightly (downward only) so water has something to find: on a perfectly
   //    smooth cone every drop runs straight and no drainage network ever branches.
@@ -78,7 +96,7 @@ export function buildErosion(world: World, seed: number, level: ErosionLevel): E
   const fbm = { octaves: 3, frequency: EROSION.roughFrequency, lacunarity: 2.1, gain: 0.5 };
   for (let j = 0, i = 0; j < nz; j++) {
     for (let k = 0; k < nx; k++, i++) {
-      if (limit[i] > 0.05) h[i] -= limit[i] * EROSION.roughness * noise.ridged(minX + k * cx, minZ + j * cz, fbm);
+      if (limit[i] > 0.05) h[i] -= limit[i] * EROSION.roughness * Math.abs(noise.fbm(minX + k * cx, minZ + j * cz, fbm));
     }
   }
 
@@ -97,6 +115,7 @@ export function buildErosion(world: World, seed: number, level: ErosionLevel): E
     offset[i] = d >= 0 ? Math.min(EROSION.maxRaise * Math.min(1, limit[i]), d) : cap > 1e-4 ? -cap * Math.tanh(-d / cap) : 0;
     h[i] = base[i] + offset[i];
   }
+  for (let i = 0; i < n; i++) offset[i] = h[i] - real[i];
   const gradX = new Float32Array(n);
   const gradZ = new Float32Array(n);
   for (let j = 0, i = 0; j < nz; j++) {
@@ -166,6 +185,25 @@ export function buildErosion(world: World, seed: number, level: ErosionLevel): E
   };
 }
 
+/** Local average height: a running-sum box blur along each axis. */
+function boxBlur(src: Float32Array, nx: number, nz: number, rx: number, rz: number): Float32Array {
+  const pass = (from: Float32Array, lines: number, count: number, lineStep: number, step: number, r: number): Float32Array => {
+    const to = new Float32Array(from.length);
+    for (let l = 0; l < lines; l++) {
+      const o = l * lineStep;
+      const at = (k: number): number => from[o + Math.min(count - 1, Math.max(0, k)) * step];
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += at(k);
+      for (let k = 0; k < count; k++) {
+        to[o + k * step] = sum / (2 * r + 1);
+        sum += at(k + r + 1) - at(k - r);
+      }
+    }
+    return to;
+  };
+  return pass(pass(src, nz, nx, nx, 1, rx), nx, nz, 1, nx, rz);
+}
+
 /** Cheap integer hash → 32 random bits. */
 function hash(x: number, z: number, s: number): number {
   let h = Math.imul(x, 374761393) ^ Math.imul(z, 668265263) ^ s;
@@ -176,7 +214,7 @@ function hash(x: number, z: number, s: number): number {
 /**
  * Slope-aligned gully filter, 0 on a ridge line .. 1 in a channel. Each octave blends stripe waves from
  * jittered points in the surrounding cells; the stripes run along the fall line, so the wave only varies
- * ACROSS the slope. Using the phase (not the wave) keeps both ridges and channels as sharp V folds.
+ * ACROSS the slope. The wave is a plain cosine, so spurs and channels are both rounded, like old, weathered hills.
  */
 function gullies(x: number, z: number, gx: number, gz: number, room: number, seed: number): number {
   let sum = 0;
@@ -206,9 +244,9 @@ function gullies(x: number, z: number, gx: number, gz: number, room: number, see
       }
     }
     const angle = Math.atan2(s, c);
-    sum += (amp * Math.abs(angle)) / Math.PI;
+    sum += amp * (0.5 - 0.5 * Math.cos(angle));
     // Tilt the slope by the fold just cut, so the next octave drains INTO this channel.
-    const tilt = (-room * amp * 2 * Math.sign(angle)) / size;
+    const tilt = (-room * amp * Math.PI * Math.sin(angle)) / size;
     gx += tilt * sx;
     gz += tilt * sz;
   }

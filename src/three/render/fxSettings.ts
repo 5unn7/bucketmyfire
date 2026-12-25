@@ -27,6 +27,20 @@ export const FX = [
     icon: 'mountain',
     byTier: { low: 'off', med: 'low', high: 'high' },
   },
+  {
+    id: 'ground',
+    label: 'Ground',
+    sub: 'Rock, brush, forest floor',
+    icon: 'map',
+    byTier: { low: 'off', med: 'low', high: 'high' },
+  },
+  {
+    id: 'trees',
+    label: 'Trees',
+    sub: 'Needles, leaves, branches',
+    icon: 'tree',
+    byTier: { low: 'off', med: 'low', high: 'high' },
+  },
 ] as const satisfies readonly FxDef[];
 
 export type FxId = (typeof FX)[number]['id'];

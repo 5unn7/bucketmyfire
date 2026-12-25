@@ -1828,7 +1828,36 @@ export class World {
         grid[iz * nx + ix] = this.baseHeightNoise(wx, wz);
       }
     }
-    this.baseGrid = grid;
+    this.baseGrid = this.profile.soften ? this.creep(grid, this.profile.soften) : grid;
+  }
+
+  /**
+   * Hillslope diffusion (soil creep): over geological time loose ground slides downhill at a rate set by the
+   * slope, which is the heat equation run on the heightfield. It rounds knife-edge crests and spikes first and
+   * leaves broad landforms alone. `radius` = how far material has crept, in world units. Profiles without
+   * `soften` never get here, so their maps are untouched.
+   */
+  private creep(h: Float32Array, radius: number): Float32Array {
+    const nx = this.bgNx;
+    const nz = this.bgNz;
+    const kx = 0.2 / Math.max(1, (this.bgCellX / this.bgCellZ) ** 2);
+    const kz = 0.2 / Math.max(1, (this.bgCellZ / this.bgCellX) ** 2);
+    const passes = Math.ceil((radius * radius) / (2 * 0.2 * this.bgCellX * this.bgCellZ)); // variance adds up per pass
+    let from: Float32Array = h;
+    let to: Float32Array = new Float32Array(h.length);
+    for (let p = 0; p < passes; p++) {
+      for (let j = 0, i = 0; j < nz; j++) {
+        const up = j > 0 ? -nx : 0;
+        const dn = j < nz - 1 ? nx : 0;
+        for (let k = 0; k < nx; k++, i++) {
+          const lf = k > 0 ? -1 : 0;
+          const rt = k < nx - 1 ? 1 : 0;
+          to[i] = from[i] + kx * (from[i + lf] + from[i + rt] - 2 * from[i]) + kz * (from[i + up] + from[i + dn] - 2 * from[i]);
+        }
+      }
+      [from, to] = [to, from];
+    }
+    return from;
   }
 
   /**

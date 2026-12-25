@@ -32,6 +32,9 @@ export interface LeafDetail {
 const LEAF_MID = 0.38; // ≈ mean luma of forest_leaves_04 — divides it out so the modulate is brightness-neutral
 
 export function applyFoliageSway(material: THREE.Material, frame: FrameContext, leaf?: LeafDetail): void {
+  // Card foliage carries its detail in its own picture, so it skips the leaf-litter overlay.
+  const cards = material.userData.cards === true;
+  if (cards) leaf = undefined;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = frame.uTime;
     shader.uniforms.uWind = frame.uWind;
@@ -80,6 +83,7 @@ export function applyFoliageSway(material: THREE.Material, frame: FrameContext, 
         gl_Position = projectionMatrix * mvPosition;`,
       );
 
+    if (cards) shader.fragmentShader = cardLighting(shader.fragmentShader);
     if (leaf) {
       shader.fragmentShader = shader.fragmentShader
         .replace(
@@ -98,6 +102,32 @@ export function applyFoliageSway(material: THREE.Material, frame: FrameContext, 
         );
     }
   };
-  material.customProgramCacheKey = () => (leaf ? 'bmf-foliage-sway-v2-leaf' : 'bmf-foliage-sway-v2');
+  material.customProgramCacheKey = () => (cards ? 'bmf-foliage-sway-v2-cards' : leaf ? 'bmf-foliage-sway-v2-leaf' : 'bmf-foliage-sway-v2');
   material.needsUpdate = true;
+}
+
+/**
+ * Card-foliage lighting: (1) alpha is boosted per mip level so needles don't thin out to nothing with distance,
+ * (2) both faces use the bent crown normal, so a card never goes black just because it faces away, and
+ * (3) sunlight glows through the crown when you look toward the sun.
+ */
+function cardLighting(src: string): string {
+  return src
+    .replace(
+      '#include <alphatest_fragment>',
+      /* glsl */ `
+      vec2 cardTexel = vMapUv * vec2(textureSize(map, 0));
+      vec2 cardDx = dFdx(cardTexel), cardDy = dFdy(cardTexel);
+      diffuseColor.a *= 1.0 + 0.3 * max(0.0, 0.5 * log2(max(max(dot(cardDx, cardDx), dot(cardDy, cardDy)), 1e-6)));
+      #include <alphatest_fragment>`,
+    )
+    .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;')
+    .replace(
+      '#include <lights_fragment_end>',
+      /* glsl */ `#include <lights_fragment_end>
+      #if NUM_DIR_LIGHTS > 0
+        float through = pow(clamp(dot(-geometryViewDir, directionalLights[0].direction), 0.0, 1.0), 3.0);
+        reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * through * 0.22;
+      #endif`,
+    );
 }

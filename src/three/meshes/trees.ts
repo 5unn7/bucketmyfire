@@ -46,6 +46,7 @@ export interface TreeSpecies {
   foliageMat: THREE.Material; // white base + per-instance tint (so wind sway can patch it)
   apex: number; // local canopy apex height (for the collider top)
   collideRadius: number; // canopy footprint radius (for the bucket-snag collider)
+  lodDist?: number; // where full trees swap to the cheap far version — defaults to LOD_DIST
 }
 
 export interface TreeFieldOptions {
@@ -139,8 +140,8 @@ const RADIAL_SEGMENTS = 7; // low poly — cheap silhouette, reads fine at dista
 
 // Foliage apex above the trunk base, in local (unscaled) units — kept in sync with
 // buildFoliageGeometry()'s 3-tier cone stack. Used to derive each tree's canopy top.
-const CANOPY_APEX = FOLIAGE_BOTTOM + (2 * FOLIAGE_HEIGHT) / 3 + (FOLIAGE_HEIGHT / 3) * 1.6;
-const COLLIDE_RADIUS = 1.5 * 0.85; // widest foliage tier (1.5), trimmed so you can thread gaps
+export const CANOPY_APEX = FOLIAGE_BOTTOM + (2 * FOLIAGE_HEIGHT) / 3 + (FOLIAGE_HEIGHT / 3) * 1.6;
+export const COLLIDE_RADIUS = 1.5 * 0.85; // widest foliage tier (1.5), trimmed so you can thread gaps
 
 export function createTreeField(opts: TreeFieldOptions): TreeField {
   const { candidates, size, heightAt, sample, rng } = opts;
@@ -329,7 +330,7 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
 
   const cull = (camX: number, camZ: number): void => {
     const view2 = viewDist * viewDist;
-    const near2 = LOD_DIST * LOD_DIST;
+    const near2 = (sp.lodDist ?? LOD_DIST) ** 2;
     for (const c of chunkList) {
       const dx = camX - c.cx;
       const dz = camZ - c.cz;
@@ -468,11 +469,16 @@ function bakeCanopyGradient(geo: THREE.BufferGeometry): void {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
+/** The short bark cylinder under every conifer crown. */
+export function coniferTrunk(): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } {
+  const geo = new THREE.CylinderGeometry(TRUNK_RADIUS * 0.7, TRUNK_RADIUS, TRUNK_HEIGHT, RADIAL_SEGMENTS);
+  geo.translate(0, TRUNK_HEIGHT / 2, 0);
+  return { geo, mat: new THREE.MeshStandardMaterial({ color: 0x5a4332, roughness: 1 }) };
+}
+
 /** The default species — the boreal conifer (3-cone spruce + brown trunk). */
 function defaultConiferSpecies(): TreeSpecies {
-  const trunkGeo = new THREE.CylinderGeometry(TRUNK_RADIUS * 0.7, TRUNK_RADIUS, TRUNK_HEIGHT, RADIAL_SEGMENTS);
-  trunkGeo.translate(0, TRUNK_HEIGHT / 2, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a4332, roughness: 1 });
+  const { geo: trunkGeo, mat: trunkMat } = coniferTrunk();
   applyBark(trunkMat); // real CC0 bark (no-op when TREE_TEX is off)
   return {
     trunkGeo,

@@ -110,8 +110,12 @@ export const EROSION = {
   low: { cell: 7, dropsPerCell: 0.9, steps: 28, slumpPasses: 3, segmentsMul: 1 },
   high: { cell: 4, dropsPerCell: 0.8, steps: 48, slumpPasses: 6, segmentsMul: 1.6 },
   // Honesty bounds: how far the picture may stray from the ground you actually fly over (world units).
-  maxCut: 10, // on the steepest faces (level ground, where you set down, is never touched)
+  maxCut: 7, // on the steepest faces (level ground, where you set down, is never touched)
   maxRaise: 0.35, // never builds up more than this — stays under FLIGHT.groundClearance so skids never sink in
+  crest: [-0.5, 2.5], // height above the local average (units) over which carving fades out: hilltops stay round
+  crestRadius: 24, // how wide that local average is (units)
+  maxWear: 3, // most a crest may be shaved (units)
+  wearRadius: 11, // how wide a crest counts as a crease to round off (units)
   slopeLo: 0.1, // gradient where carving starts…
   slopeHi: 0.9, // …and where the full maxCut is allowed
   waterFade: [2, 16], // units from a shoreline over which carving fades in
@@ -1354,9 +1358,40 @@ export const HELIPAD = {
 // the ground texture pushes only LIGHTNESS (keeps each biome's hue), steep faces blend toward real
 // rock albedo, and the burn scar shows charred-earth detail instead of flat black. Gated to med/high
 // tier (adds ~7 texture taps/fragment — low stays fully procedural). Load-time (↻ reload to apply).
+// The realistic ground surface (meshes/groundSurface.ts). Colours are what the material looks like in neutral
+// light; the sun and sky do the rest.
+export const GROUND = {
+  tileTexels: { low: { brush: 512, bedrock: 256 }, high: { brush: 1024, bedrock: 512 } }, // painted once at load
+  shadeTexels: 1536, // resolution of the tree-shade map along the world's long side
+  shadeSpread: 1.9, // shade radius as a multiple of the crown's collision radius
+  brushRelief: 0.55, // how strongly shrubs catch the light
+  rockRelief: 0.6, // how strongly bedrock blocks and seams catch the light
+  biomeHue: 0.22, // how far the biome map's own hue tints the vegetation (0 = none)
+  grassA: 0x7d7a45, // dry meadow
+  grassB: 0x5f7038, // lush meadow
+  shrubA: 0x3b4a24, // dark willow / alder
+  shrubB: 0x6a7437, // pale new growth
+  rockA: 0x8c8780, // clean granite
+  rockB: 0x75685c, // iron-stained granite
+  lichen: 0xa5a68f, // pale crust on exposed tops
+  sand: 0xa8926a,
+  snow: 0xe9eef5,
+} as const;
+
+// Card foliage (meshes/foliageCards.ts): branch cards per tree at each level, and how far out the
+// full tree is drawn before three crossed pictures of it take over.
+export const TREE_CARDS = {
+  low: { tiers: 6, perTier: 5, leafCards: 12, lodDist: 130 },
+  high: { tiers: 9, perTier: 6, leafCards: 20, lodDist: 175 },
+  spruceColor: 0xdcc394, // multiplies the biome tint: pulls it from emerald to a dark, warm needle green
+  birchColor: 0xc9bf92,
+  spruceRadius: 1.5, // crown half-width at the base (boreal spruce are narrow spires)
+} as const;
+
 export const TERRAIN_TEX = {
   enabled: true,
   ground: 'forest_ground_04', // flats — pine-forest floor grain
+  litter: 'forest_leaves_04', // needle + leaf litter under the trees (GROUND)
   rock: 'rock_ground', // steep faces — boreal-shield granite
   scorch: 'burned_ground_01', // the burn scar — cracked charred earth
   scale: 0.05, // world→uv frequency (smaller = larger surface features)
@@ -1918,7 +1953,7 @@ export const CONFIG_REGISTRY: Record<string, Record<string, unknown>> = {
   WORLD3D, MAPGEO, TERRAIN, EROSION, LAKE_SHAPE, STREAM, BIOMES, FOREST,
   FLIGHT, STARTUP, WASH, INSTRUMENTS, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD,
   HELI_CLASSES, HEALTH, CRASH, BRIDGE,
-  FIRE3D, STRUCTURES, STRUCT_FIRE, COMMUNITIES, SETTLEMENT3D, ROADS, SCORE, MISSIONS, FFA, PROVINCE, FAUNA, HELIPAD, TERRAIN_TEX, TREE_TEX,
+  FIRE3D, STRUCTURES, STRUCT_FIRE, COMMUNITIES, SETTLEMENT3D, ROADS, SCORE, MISSIONS, FFA, PROVINCE, FAUNA, HELIPAD, TERRAIN_TEX, TREE_TEX, GROUND, TREE_CARDS,
   QUALITY, POSTFX, ENV, GODRAYS, GRADE, TOD_ARC, FIRELIGHT, EMBERS, AMBIENT_EMBERS,
   WATER, CLOUDS, SPRAY, SMOKE, HAZE, AUDIO, CAMERA, LIVEFIRE,
 };

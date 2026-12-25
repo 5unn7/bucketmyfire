@@ -1,0 +1,187 @@
+import * as THREE from 'three';
+import { GROUND, TERRAIN_TEX, WORLD3D } from '../config';
+import type { World } from '../World';
+import { bedrockTile, brushTile, TILE_SLOPE_RANGE, TILE_SPAN, type GroundTile } from '../world/groundTiles';
+import { loadAlbedo } from './pbrTextures';
+
+/**
+ * The realistic ground: height-blended texture splatting over real surface normals.
+ *
+ * Each pixel picks between brush, bedrock, needle litter and sand. The biome weights say roughly where each
+ * belongs; the tiles' own HEIGHT decides the exact edge, so moss sits in the cracks of an outcrop and shrubs
+ * overlap the sand instead of everything cross-fading through a blur. A second tap of each tile at another
+ * scale and angle hides the repeat. Tree shade + needle litter come from a map splatted from the real trees.
+ */
+export type GroundLevel = 'low' | 'high';
+
+export interface GroundSurface {
+  readonly level: GroundLevel;
+  readonly shade: ForestShade;
+}
+
+/** Where trees stand, as soft dots: R = needle litter / contact shade. Filled in once the forest is built. */
+export interface ForestShade {
+  readonly tex: THREE.DataTexture;
+  splat(trees: readonly { x: number; z: number; radius: number }[]): void;
+}
+
+export function createGroundSurface(world: World, level: GroundLevel): GroundSurface {
+  return { level, shade: createForestShade(world) };
+}
+
+function createForestShade(world: World): ForestShade {
+  const perUnit = GROUND.shadeTexels / Math.max(world.sizeX, world.sizeZ);
+  const w = Math.max(4, Math.round((world.sizeX * perUnit) / 4) * 4); // R8 rows must be 4-byte aligned
+  const h = Math.max(4, Math.round(world.sizeZ * perUnit));
+  const data = new Uint8Array(w * h);
+  const tex = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.UnsignedByteType);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return {
+    tex,
+    splat(trees) {
+      data.fill(0);
+      for (const t of trees) {
+        const cx = (t.x / world.sizeX + 0.5) * w;
+        const cz = (t.z / world.sizeZ + 0.5) * h;
+        const r = t.radius * GROUND.shadeSpread * perUnit;
+        for (let j = Math.max(0, Math.floor(cz - r)); j <= Math.min(h - 1, cz + r); j++) {
+          for (let k = Math.max(0, Math.floor(cx - r)); k <= Math.min(w - 1, cx + r); k++) {
+            const f = 1 - ((k + 0.5 - cx) ** 2 + (j + 0.5 - cz) ** 2) / (r * r);
+            if (f <= 0) continue;
+            const i = j * w + k;
+            data[i] = 255 - Math.round((255 - data[i]) * (1 - 0.85 * f)); // screen: overlapping crowns deepen, never clip
+          }
+        }
+      }
+      tex.needsUpdate = true;
+    },
+  };
+}
+
+const tiles = new Map<string, THREE.DataTexture>();
+
+/** Tiles don't depend on the map, so one pair serves every flight for the life of the page. */
+function tileTexture(kind: 'brush' | 'bedrock', size: number): THREE.DataTexture {
+  const key = `${kind}${size}`;
+  const hit = tiles.get(key);
+  if (hit) return hit;
+  const tile: GroundTile = (kind === 'brush' ? brushTile : bedrockTile)(size, WORLD3D.seed);
+  const tex = new THREE.DataTexture(tile.data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  tex.userData.shared = true;
+  tiles.set(key, tex);
+  return tex;
+}
+
+export function groundUniforms(g: GroundSurface, world: { sizeX: number; sizeZ: number }): Record<string, THREE.IUniform> {
+  const col = (hex: number): THREE.IUniform => ({ value: new THREE.Color(hex) }); // sRGB hex → linear
+  const size = GROUND.tileTexels[g.level];
+  return {
+    uBrush: { value: tileTexture('brush', size.brush) },
+    uBedrock: { value: tileTexture('bedrock', size.bedrock) },
+    uShade: { value: g.shade.tex },
+    uShadeInv: { value: new THREE.Vector2(1 / world.sizeX, 1 / world.sizeZ) },
+    uLitterTex: { value: loadAlbedo(TERRAIN_TEX.litter, 8) },
+    uGrainTex: { value: loadAlbedo(TERRAIN_TEX.rock, 8) },
+    uGrassA: col(GROUND.grassA),
+    uGrassB: col(GROUND.grassB),
+    uShrubA: col(GROUND.shrubA),
+    uShrubB: col(GROUND.shrubB),
+    uRockA: col(GROUND.rockA),
+    uRockB: col(GROUND.rockB),
+    uLichen: col(GROUND.lichen),
+    uSand: col(GROUND.sand),
+    uSnow: col(GROUND.snow),
+  };
+}
+
+export const GROUND_PARS = /* glsl */ `
+uniform sampler2D uBrush, uBedrock, uShade, uLitterTex, uGrainTex;
+uniform vec2 uShadeInv;
+uniform vec3 uGrassA, uGrassB, uShrubA, uShrubB, uRockA, uRockB, uLichen, uSand, uSnow;
+varying vec3 vCover;
+vec2 tileSlope(vec4 t){ return (t.rg - 0.5) * ${(TILE_SLOPE_RANGE * 2).toFixed(1)}; }`;
+
+/** Runs with `terrN` (unit surface normal), `vTerrWorld`, `vCover` and the biome `diffuseColor` in scope. */
+export function groundBody(level: GroundLevel): string {
+  const high = level === 'high';
+  const f = (v: number): string => v.toFixed(4);
+  return /* glsl */ `
+  vec2 gp = vTerrWorld.xz;
+  float slope = 1.0 - clamp(terrN.y, 0.0, 1.0);
+  float macro = fbm2(gp * 0.021);
+  float ragged = fbm2(gp * 0.11 + 5.0);
+  float macro2 = fbm2(gp * 0.0063 + 17.0);
+
+  // Second octave of each tile: 2.7x larger and turned, so the 40-unit repeat never lines up with itself.
+  mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
+  vec4 b1 = texture2D(uBrush, gp * ${f(1 / TILE_SPAN)});
+  vec4 r1 = texture2D(uBedrock, gp * ${f(1 / TILE_SPAN)});
+  vec4 b2 = texture2D(uBrush, turn * gp * ${f(1 / (TILE_SPAN * 2.7))} + 0.37);
+  vec4 r2 = texture2D(uBedrock, turn * gp * ${f(1 / (TILE_SPAN * 2.7))} + 0.61);
+  vec2 bSlope = tileSlope(b1) + 0.35 * (tileSlope(b2) * turn);
+  vec2 rSlope = tileSlope(r1) + 0.8 * (tileSlope(r2) * turn);
+  float bh = b1.b * 0.8 + b2.b * 0.2;
+  float rh = r1.b * 0.55 + r2.b * 0.45;
+  ${
+    high
+      ? /* glsl */ `
+  // Cliffs: project the bedrock from the side too, or it smears down the face.
+  float side = smoothstep(0.35, 0.7, slope);
+  float faceX = smoothstep(0.35, 0.65, abs(terrN.x) / max(abs(terrN.x) + abs(terrN.z), 1e-3));
+  vec4 r3 = mix(texture2D(uBedrock, vTerrWorld.xy * ${f(1 / TILE_SPAN)}), texture2D(uBedrock, vTerrWorld.zy * ${f(1 / TILE_SPAN)}), faceX);
+  rh = mix(rh, r3.b, side);
+  rSlope = mix(rSlope, tileSlope(r3), side);`
+      : ''
+  }
+
+  // Height-blend: the biome weight proposes, the surface height decides.
+  float rockW = clamp(max(vCover.x, smoothstep(0.16, 0.34, slope)), 0.0, 1.0);
+  float rock = smoothstep(0.44, 0.56, rockW + (rh - 0.5) * 0.7 - (bh - 0.3) * 0.35 + (macro - 0.5) * 0.45 + (ragged - 0.5) * 0.6);
+  float sand = smoothstep(0.42, 0.58, vCover.y - (bh - 0.25) * 0.6 + (macro - 0.5) * 0.25) * (1.0 - rock);
+  float shade = texture2D(uShade, gp * uShadeInv + 0.5).r;
+  float shrub = smoothstep(0.24, 0.4, bh);
+
+  // Brush: dry or lush grass, darker shrubs over it, each plant its own shade.
+  vec3 grass = mix(uGrassA, uGrassB, clamp(macro2 * 1.5 - 0.35 + (b1.a - 0.5) * 0.5, 0.0, 1.0));
+  vec3 bush = mix(uShrubA, uShrubB, clamp(b1.a * 0.8 + (macro - 0.5) * 0.7, 0.0, 1.0));
+  vec3 veg = mix(grass, bush, shrub * mix(0.75, 1.0, vCover.z));
+  veg *= mix(1.0, 0.72, vCover.z);
+  // Keep the map's own colour story (autumn stands, muskeg, lush and dry districts) as a hue shift.
+  float biomeL = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 1e-3);
+  veg *= mix(vec3(1.0), clamp(diffuseColor.rgb / biomeL, 0.0, 2.2), ${f(GROUND.biomeHue)});
+  veg *= mix(0.42, 1.18, smoothstep(0.05, 0.75, bh)); // deep gaps between plants are dark
+
+  // Under the trees: needle litter and moss.
+  vec3 litter = texture2D(uLitterTex, gp * 0.16).rgb * mix(0.55, 0.9, macro);
+  veg = mix(veg, litter * vec3(0.62, 0.72, 0.5), shade * (1.0 - 0.6 * shrub) * 0.75);
+
+  // Bedrock: grey to rust-stained granite, pale lichen on the tops, dark seams.
+  float grain = dot(texture2D(uGrainTex, gp * ${high ? '0.13' : '0.09'}).rgb, vec3(0.333)) / 0.17;
+  vec3 stone = mix(uRockA, uRockB, clamp(r1.a * 0.9 + (macro2 - 0.5) * 0.8, 0.0, 1.0));
+  stone = mix(stone, uLichen, smoothstep(0.52, 0.68, r2.a + (macro - 0.5) * 0.4) * smoothstep(0.4, 0.6, rh) * 0.6);
+  stone *= mix(0.4, 1.12, smoothstep(0.15, 0.55, rh)) * mix(1.0, clamp(grain, 0.4, 1.7), 0.55);
+
+  vec3 beach = uSand * mix(0.8, 1.12, macro) * mix(1.0, clamp(grain, 0.5, 1.5), 0.4);
+
+  vec3 surf = mix(mix(veg, beach, sand), stone, rock);
+  // Snow (alpine maps only) keeps the biome's own white, lying in the hollows first.
+  float snow = smoothstep(0.62, 0.8, biomeL + (0.5 - rh) * 0.25);
+  surf = mix(surf, uSnow, snow);
+  surf *= 1.0 - 0.5 * shade * (1.0 - rock); // contact shade under crowns
+
+  vec2 fine = mix(mix(bSlope * ${f(GROUND.brushRelief)}, bSlope * 0.12, sand), rSlope * ${f(GROUND.rockRelief)}, rock) * (1.0 - 0.7 * snow);
+  terrN = normalize(vec3(terrN.x / max(terrN.y, 0.2) - fine.x, 1.0, terrN.z / max(terrN.y, 0.2) - fine.y));
+  normal = normalize((viewMatrix * vec4(terrN, 0.0)).xyz);
+  diffuseColor.rgb = surf;
+  roughnessFactor = mix(0.97, 0.82, rock);
+  float dh = 0.5;`;
+}

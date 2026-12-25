@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { createTerrain } from './meshes/terrain';
 import { buildErosion, type ErosionField } from './world/erosion';
 import { fxLevel } from './render/fxSettings';
+import { createGroundSurface } from './meshes/groundSurface';
+import { leafyBirch, spruceSpecies } from './meshes/foliageCards';
 import { createTreeField, TreeField } from './meshes/trees';
 import { createTreeRing } from './meshes/treeRing';
 import { deciduousSpecies, snagSpecies, speciesRng } from './meshes/treeSpecies';
@@ -33,7 +35,7 @@ import { Input, ControlState } from './Input';
 import { HUD } from './HUD';
 import { FrameContext } from './render/FrameContext';
 import { FireFieldTexture } from './render/FireFieldTexture';
-import { QualityTier } from './render/QualityTier';
+import { QualityTier, type TierName } from './render/QualityTier';
 import { Ripples } from './water/Ripples';
 import { createWaterMaterial } from './water/WaterMaterial';
 import { WaterSpray } from './vfx/WaterSpray';
@@ -549,13 +551,15 @@ export class Game {
     const erosionLevel = fxLevel('erosion', tier.current.name);
     const segmentsMul = erosionLevel === 'off' ? 1 : EROSION[erosionLevel].segmentsMul;
     if (erosionLevel !== 'off') this.erosion = buildErosion(this.world, mission.seed, erosionLevel);
+    const groundLevel = fxLevel('ground', tier.current.name);
+    const ground = groundLevel === 'off' ? undefined : createGroundSurface(this.world, groundLevel);
     const terrain = createTerrain(this.world, Math.round(tier.current.terrainSegments * segmentsMul), this.frame, {
       tex: this.fireField.texture,
       minX: this.fireField.worldMinX,
       minZ: this.fireField.worldMinZ,
       sizeX: this.fireField.worldSizeX,
       sizeZ: this.fireField.worldSizeZ,
-    }, tier.current.name !== 'low', this.erosion ?? undefined); // real PBR ground grain on med/high; low stays fully procedural
+    }, tier.current.name !== 'low', this.erosion ?? undefined, ground); // real PBR ground grain on med/high; low stays fully procedural
     this.scene.add(terrain.mesh);
     // LOAD-PERF: the heavy per-vertex BIOME colour pass is streamed off the boot critical path (the mesh
     // ships at frame 1 with a flat neutral fallback colour; the real biome colours fill in over the next
@@ -697,7 +701,10 @@ export class Game {
     const fullDensity =
       Math.round(FOREST.baseCandidates * forestDensityMul * (this.world.sizeX / 600) * (this.world.sizeZ / 600)) /
       (this.world.sizeX * this.world.sizeZ);
+    const treeLevel = fxLevel('trees', tier.current.name);
+    const conifer = treeLevel === 'off' ? undefined : spruceSpecies(treeLevel); // undefined → the solid cone tree
     const nearPatch = createTreeField({
+      species: conifer,
       candidates: Math.round(fullDensity * (2 * nearR) * (2 * nearR)), // box of candidates; radial cutoff below → disc
       size: 2 * nearR,
       heightAt: (x, z) => this.world.groundHeightAt(spawn.x + x, spawn.z + z), // local → world = spawn + local
@@ -730,6 +737,7 @@ export class Game {
     for (const z of this.crewZones) {
       if (!z.lowHover) continue;
       const ring = createTreeRing({
+        species: conifer,
         cx: z.x,
         cz: z.z,
         heightAt: (x, zz) => this.world.groundHeightAt(x, zz),
@@ -744,6 +752,7 @@ export class Game {
 
     // --- The full forest (DEFERRED, own rng) — fades to 0 inside the near patch so they don't overlap ----
     const forest = createTreeField({
+      species: conifer,
       candidates: Math.round(FOREST.baseCandidates * forestDensityMul * (this.world.sizeX / 600) * (this.world.sizeZ / 600)),
       size: this.world.sizeX,
       sizeZ: this.world.sizeZ,
@@ -770,11 +779,13 @@ export class Game {
     // Collision is live from frame 1 for the near patch + the hover-drill tree rings; rebuilt to include the
     // full forest when it finishes.
     this.obstacles = new Obstacles(this.world, [...nearColliders, ...ringColliders]);
+    ground?.shade.splat([...nearColliders, ...ringColliders]);
     this.deferredBuild.push((budgetMs) => {
       const done = forest.buildStep!(budgetMs);
       if (done) {
         this.obstacles = new Obstacles(this.world, [...nearColliders, ...ringColliders, ...forest.colliders]); // full canopy collision now live
         swayFoliage(forest);
+        ground?.shade.splat([...nearColliders, ...ringColliders, ...forest.colliders]);
       }
       return done;
     });
@@ -796,7 +807,7 @@ export class Game {
     if (this.accentFoliageTimer) clearTimeout(this.accentFoliageTimer); // drop any pending deferred build first
     this.accentFoliageTimer = setTimeout(() => {
       this.accentFoliageTimer = null;
-      this.buildAccentFoliage(forestDensityMul, leaf);
+      this.buildAccentFoliage(forestDensityMul, leaf, tier.current.name);
     }, 0);
 
     // C3 fire sim: World fields injected as callbacks (so the sim never imports
@@ -854,7 +865,7 @@ export class Game {
     });
     this.structures.list.forEach((s, i) => {
       const m = createStructure(s.kind, s.id + 1); // +1 so id 0 still seeds varied geometry
-      m.group.position.set(s.x, s.y, s.z);
+      m.group.position.set(s.x, s.y + this.drawOffset(s.x, s.z), s.z); // seat on the DRAWN ground
       m.group.rotation.y = i * 1.3; // deterministic per-index yaw for variety
       this.scene.add(m.group);
       this.structureMeshes.push(m);
@@ -865,7 +876,7 @@ export class Game {
     // loop) and never a Structure, so they never burn-count or affect win/lose. Empty when none are painted.
     this.world.authoredBuildings.forEach((b, i) => {
       const m = createStructure(b.kind, 9000 + i);
-      m.group.position.set(b.x, this.world.groundHeightAt(b.x, b.z), b.z);
+      m.group.position.set(b.x, this.world.groundHeightAt(b.x, b.z) + this.drawOffset(b.x, b.z), b.z);
       m.group.rotation.y = (b.rotationDeg * Math.PI) / 180;
       this.scene.add(m.group);
     });
@@ -1084,8 +1095,9 @@ export class Game {
    * (No colliders — conifers are the snag the bucket catches.) Guarded against a dispose racing the
    * timer: if the scene's gone there's nothing to add to.
    */
-  private buildAccentFoliage(forestDensityMul: number, leafDetail: LeafDetail | undefined): void {
+  private buildAccentFoliage(forestDensityMul: number, leafDetail: LeafDetail | undefined, tier: TierName): void {
     if (this.disposed) return;
+    const treeLevel = fxLevel('trees', tier);
     this.groves = createTreeField({
       candidates: Math.round(2800 * forestDensityMul * (this.world.sizeX / 600) * (this.world.sizeZ / 600)), // bumped 2200→2800 (deferred — more birch/aspen)
       size: this.world.sizeX,
@@ -1094,7 +1106,7 @@ export class Game {
       drawOffsetAt: this.drawOffset,
       sample: (x, z) => ({ treeDensity: this.world.biomes.sample(x, z).treeDensity * 0.38 * this.world.clearingFactor(x, z), treeTint: [0.62, 0.66, 0.33] }),
       rng: speciesRng(WORLD3D.seed ^ 0x2bd1e995),
-      species: deciduousSpecies(),
+      species: treeLevel === 'off' ? deciduousSpecies() : leafyBirch(deciduousSpecies(), treeLevel),
       burnable: true, // C5: birch/aspen groves burn too
       viewDist: this.treeViewDist,
     });

@@ -18,6 +18,7 @@ export interface BiomeSample {
   color: Rgb; // terrain vertex color
   treeDensity: number; // 0..1 acceptance probability for scattering a tree here
   treeTint: Rgb; // foliage color
+  cover: [number, number, number]; // 0..1 ground-cover weights for the terrain shader: bare rock, shore sand, forest floor
 }
 
 /** Alpine banding for mountain maps: forest below the treeline, bare scree above, snow on the peaks. */
@@ -105,6 +106,7 @@ export class Biomes {
     // trees thin to zero; above the snowline it caps with snow. Gated on `this.alpine` → a no-op on
     // maps without it (SK), so those biome samples are byte-identical. Reuses the elevation `e`
     // already sampled above — no new field reads, no rng.
+    let bare = rockW * (1 - shoreW);
     if (this.alpine) {
       const a = this.alpine;
       const screeW = smoothstep(a.treeline - a.blend, a.treeline + a.blend, e);
@@ -112,9 +114,12 @@ export class Biomes {
       const snowW = smoothstep(a.snowline - a.blend, a.snowline + a.blend, e);
       color = mix(color, this.snowRgb!, snowW);
       density *= 1 - screeW; // trees stop at the treeline
+      // Mountains stand far above the lowland outcrop height, so slope and treeline decide what is bare here.
+      const steep = smoothstep(BIOMES.rockSlope - 0.05, BIOMES.rockSlope + 0.35, s);
+      bare = Math.max(steep * (1 - shoreW), screeW);
     }
 
-    return { color, treeDensity: clamp01(density), treeTint: tint };
+    return { color, treeDensity: clamp01(density), treeTint: tint, cover: [bare, shoreW, forestW * (1 - swampW)] };
   }
 }
 
