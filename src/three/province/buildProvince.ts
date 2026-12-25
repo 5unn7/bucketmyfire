@@ -44,6 +44,7 @@ export function provinceTownRefs(regionId = 'saskatchewan'): string[] {
   if (regionId === 'saskatchewan') {
     return ['weyakwin', 'missinipe', 'stanley-mission', 'denare-beach', 'buffalo-narrows', 'beauval', 'ile-a-la-crosse'];
   }
+  if (regionId === 'la-ronge') return ['la-ronge-town', 'air-ronge', 'nut-point'];
   return [];
 }
 

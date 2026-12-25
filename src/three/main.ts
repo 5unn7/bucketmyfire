@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadMapData } from './maps/loadMap';
 import { Game } from './Game';
 import { QualityTier } from './render/QualityTier';
 import { Composer } from './postfx/Composer';
@@ -305,7 +306,14 @@ function bootMission(mission: MissionDef): void {
   // synchronous construction is hidden behind the interactive briefing, not the static splash.
   requestAnimationFrame(() => {
     signalFirstFrame();
-    requestAnimationFrame(() => {
+    requestAnimationFrame(async () => {
+      try {
+        await loadMapData(mission.map ?? params.get('region') ?? defaultProfile().mapId); // surveyed maps ship their ground as a file
+      } catch (err) {
+        console.error('[bmf:map]', err);
+        showFatalMessage(container, 'MAP DID NOT LOAD', 'The land data for this map could not be downloaded. Check your connection and reload the page.');
+        return;
+      }
       const game = buildAndRunMission(mission);
       firstGame = game;
       // Headless QA / autostart expects a running, airborne aircraft, and the sim stays FROZEN behind

@@ -270,20 +270,27 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     foliage.receiveShadow = true;
     foliageLod.castShadow = true; // distant trees still read in the shadow pass
     for (let k = 0; k < n; k++) {
-      trunks.setMatrixAt(k, cell.mats[k]);
       foliage.setMatrixAt(k, cell.mats[k]);
-      foliageLod.setMatrixAt(k, cell.mats[k]);
       foliage.setColorAt(k, cell.cols[k]);
-      foliageLod.setColorAt(k, cell.cols[k]);
     }
+    trunks.instanceMatrix.array.set(foliage.instanceMatrix.array);
+    foliageLod.instanceMatrix.array.set(foliage.instanceMatrix.array);
+    if (foliage.instanceColor) foliageLod.instanceColor = foliage.instanceColor.clone();
     trunks.instanceMatrix.needsUpdate = true;
     foliage.instanceMatrix.needsUpdate = true;
     foliageLod.instanceMatrix.needsUpdate = true;
     if (foliage.instanceColor) foliage.instanceColor.needsUpdate = true;
     if (foliageLod.instanceColor) foliageLod.instanceColor.needsUpdate = true;
-    trunks.computeBoundingSphere();
-    foliage.computeBoundingSphere();
-    foliageLod.computeBoundingSphere();
+    // One sphere around the whole stand, shared by all three (Three's own per-instance union costs a dropped frame).
+    const box = new THREE.Box3();
+    let grow = 0;
+    for (const m of cell.mats) {
+      box.expandByPoint(position.setFromMatrixPosition(m));
+      grow = Math.max(grow, m.getMaxScaleOnAxis());
+    }
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    sphere.radius += apex * grow;
+    trunks.boundingSphere = foliage.boundingSphere = foliageLod.boundingSphere = sphere;
     foliageLod.visible = false; // near chunks start on the full LOD
     group.add(trunks, foliage, foliageLod);
     chunkList.push({ trunks, foliage, foliageLod, cx: cell.cx, cz: cell.cz });
@@ -479,7 +486,7 @@ export function coniferTrunk(): { geo: THREE.BufferGeometry; mat: THREE.MeshStan
 }
 
 /** The default species — the boreal conifer (3-cone spruce + brown trunk). */
-function defaultConiferSpecies(): TreeSpecies {
+export function defaultConiferSpecies(): TreeSpecies {
   const { geo: trunkGeo, mat: trunkMat } = coniferTrunk();
   applyBark(trunkMat); // real CC0 bark (no-op when TREE_TEX is off)
   return {

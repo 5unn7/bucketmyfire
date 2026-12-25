@@ -1256,6 +1256,7 @@ export const HOVER_RING = {
 // Procedural now (zero-asset); the factory is the swap point for a CC0 glTF later.
 export const FAUNA = {
   ungulatePer1000: 14, // moose+deer per (1000 units)² of land → sparse, like real encounters
+  ungulateMax: 90, // herd cap on maps at real distances
   mooseFraction: 0.4, // share of ungulates that are moose (rest deer)
   loonsPerLake: 3, // waterfowl floating on each lake
   wanderSpeed: 1.6, // ground-animal stroll speed (units/s)
@@ -1361,6 +1362,29 @@ export const HELIPAD = {
 // tier (adds ~7 texture taps/fragment — low stays fully procedural). Load-time (↻ reload to apply).
 // The realistic ground surface (meshes/groundSurface.ts). Colours are what the material looks like in neutral
 // light; the sun and sky do the rest.
+/** Maps at real distances: what is loaded around the helicopter, and how far out (units). */
+export const STREAMED = {
+  groundTile: 413.4375, // 500 m: side of a ground tile
+  groundLods: [
+    { within: 330, segments: 64 }, // ~6.5u triangles under the helicopter
+    { within: 1000, segments: 32 },
+    { within: 2150, segments: 12 }, // out to the fog
+  ],
+  skirt: 5, // how far a tile's edge hangs down to hide seams between levels of detail
+  waterSegments: 25, // lake cells per tile side (doubled close up)
+  treeTile: 400,
+  treeDensity: 2.2, // trees per area relative to the small maps (real forest is closer packed)
+  townDetail: 620, // full buildings within this, plain boxes with roofs beyond
+  townFar: 2100,
+  roadStep: 6, // spacing of a road's cross-sections
+  roadLift: 0.3,
+  asphalt: 0x4c4c4e,
+  budgetMs: 2.5, // building time per frame while flying, shared by land, town and trees
+  fireWindow: 256, // cells of the fire field drawn around the helicopter (3.4k units)
+  edgeSoft: 260, // past the border the air pushes back harder and harder over this distance
+  radarPixels: 640,
+} as const;
+
 export const GROUND = {
   tileTexels: { low: { brush: 512, bedrock: 256 }, high: { brush: 1024, bedrock: 512 } }, // painted once at load
   shadeTexels: 1536, // resolution of the tree-shade map along the world's long side

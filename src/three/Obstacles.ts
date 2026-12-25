@@ -27,6 +27,10 @@ export class Obstacles {
     private readonly world: World,
     trees: TreeCollider[],
   ) {
+    this.add(trees);
+  }
+
+  add(trees: readonly TreeCollider[]): void {
     for (const t of trees) {
       const key = this.cellKey(Math.floor(t.x / CELL), Math.floor(t.z / CELL));
       let bucket = this.grid.get(key);
@@ -35,6 +39,16 @@ export class Obstacles {
         this.grid.set(key, bucket);
       }
       bucket.push(t);
+    }
+  }
+
+  /** Take back trees given to `add` (a forest tile the player has left behind). */
+  remove(trees: readonly TreeCollider[]): void {
+    const gone = new Set(trees);
+    for (const key of new Set(trees.map((t) => this.cellKey(Math.floor(t.x / CELL), Math.floor(t.z / CELL))))) {
+      const left = (this.grid.get(key) ?? []).filter((t) => !gone.has(t));
+      if (left.length) this.grid.set(key, left);
+      else this.grid.delete(key);
     }
   }
 

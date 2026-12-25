@@ -6,6 +6,7 @@ import { createNameSource, NameSource } from './world/names';
 import { getRegion, getTerrainProfile } from './maps/registry';
 import type { Region, GeoFrame, TerrainProfile } from './maps/types';
 import { AuthoredField } from './world/authored';
+import { getRaster, type GroundRaster, type RasterLake } from './maps/groundRaster';
 import type { BuildingKind } from './world/authored';
 import { HeightPatch, decodeHeightmap } from './world/heightPatch';
 import type { BridgeSite } from './meshes/bridges'; // TYPE-only (erased) — keeps World free of THREE / the bridge mesh
@@ -88,6 +89,7 @@ export interface RoadRuntime {
   name: string; // highway designation (e.g. "Hwy 905")
   pts: { x: number; z: number }[]; // polyline (world XZ); the mesh drapes it on the ground
   width: number; // half-width of the asphalt ribbon
+  paved?: boolean; // asphalt rather than gravel (surveyed roads)
 }
 
 /** A stream / mini river: a meandering polyline whose surface descends along its run. */
@@ -165,6 +167,11 @@ export class World {
    * `size` is the bounding SQUARE (= max(sizeX,sizeZ) = WORLD3D.size) kept for the few that want one conservative
    * extent — notably the fire CELL grid + burn texture, which stay square and simply cover the rectangle.
    */
+  /** Baked real ground (maps with `geo.raster`), or null on maps grown from noise. Every ground and water query
+   *  below reads it when present; the seeded lakes, rivers, roads and terrain noise are then never built. */
+  readonly raster: GroundRaster | null;
+  private readonly rasterLakes: LakeRuntime[] = []; // index-parallel with raster.lakes
+  private rasterClear: Uint8Array | null = null; // 1 where a real road or building keeps trees away
   readonly sizeX: number;
   readonly sizeZ: number;
   readonly size: number;
@@ -257,6 +264,7 @@ export class World {
     // AND the province's converging-meridian trapezoid. Synthesised from the anchor bounds if a region
     // declares anchors but no explicit geo; null on procedural maps (project() is never called there).
     this.geo = resolveGeo(this.region);
+    this.raster = this.geo?.raster ? getRaster(this.region.id) : null;
     // One helper resolves the whole world frame from the geo box: the square fit (default — N–S fills
     // MAPGEO.fill of a WORLD3D.size² playfield, no recentre) or the 'bounds' fit (the province's projected
     // bounding box becomes a true-shape rectangle, recentred at the origin). Square maps come out byte-identical.
@@ -347,18 +355,18 @@ export class World {
     // this grid, so scatterLakes/makeRivers/the terrain mesh/the fire grid stop re-running the noise stack.
     // Built BEFORE scatterLakes — the first baseHeight consumer — so every caller (incl. each lake's once-
     // sampled water level) reads the identical sampled floor the mesh later carves into (no waterline seam).
-    this.buildBaseGrid();
+    if (!this.raster) this.buildBaseGrid();
 
     // Lakes scattered across the world, count scaled to area so water density stays
     // constant as the map grows (the curated LAKES3D radii seed the size range). Each
     // lake's water surface is the base terrain height at its center, sampled ONCE (so
     // the plane stays flat); groundHeightAt then carves a bowl below it — water sits IN
     // a depression. Each also gets a seeded irregular boundary (elongated + lobed).
-    this.lakes = this.scatterLakes();
+    this.lakes = this.raster ? this.surveyedLakes(this.raster) : this.scatterLakes();
 
     // Streams connect the lakes downhill (A4); built after lakes so the water
     // network exists before biomes (which read distance-to-water, now incl. rivers).
-    this.rivers = this.makeRivers();
+    this.rivers = this.raster ? [] : this.makeRivers();
 
     // Scenic bridges (truss spans where a road crosses a river). Resolved HERE — after the rivers, before
     // the roads — so makeRoads can route each river crossing ONTO its bridge (so a road actually runs over
@@ -393,6 +401,7 @@ export class World {
             snow: this.profile.colorSnow ?? 0xf2f5fb,
           }
         : undefined,
+      this.raster ?? undefined,
     );
     this.placement = new Placement(this);
   }
@@ -542,6 +551,7 @@ export class World {
    *  `margin` requires extra clearance so a fire DISC seeded here (whose rendered centroid can drift toward
    *  the rim) still sits fully on real land — pass ≈ the fire's radius. */
   isInProvince(x: number, z: number, margin = 0): boolean {
+    if (this.raster) return Math.abs(x) < this.sizeX / 2 - margin && Math.abs(z) < this.sizeZ / 2 - margin;
     if (!this.geo || this.geo.fit !== 'bounds') return true;
     return this.insideProvince(x, z) < -margin;
   }
@@ -580,6 +590,7 @@ export class World {
    * DEFENSIBLE (a fire near it can actually be fought) before authoring a defend-the-town mission there.
    */
   isScoopWaterWithin(x: number, z: number, range: number): boolean {
+    if (this.raster) return this.raster.shore(x, z) <= range;
     for (const l of this.lakes) {
       if (Math.hypot(l.x - x, l.z - z) - l.r <= range) return true;
     }
@@ -772,6 +783,46 @@ export class World {
   /** The home base anchor (cold-start / default refuel), or null if the map has no anchors. */
   homeAnchor(): ResolvedAnchor | null {
     return this.resolvedAnchors.find((a) => a.home) ?? null;
+  }
+
+  /** The real lakes of a baked map, plus one entry for the water in front of each base (a big lake's own entry sits
+   *  kilometres out, and docks, pads and fires near a base want the shore that is actually there). */
+  private surveyedLakes(raster: GroundRaster): LakeRuntime[] {
+    const shape: LakeShape = { elong: 1, elongAngle: 0, harmonics: [] };
+    for (const l of raster.lakes) this.rasterLakes.push({ x: l.x, z: l.z, r: l.r, waterLevel: l.level, shape, name: l.name });
+    const out = this.rasterLakes.filter((l) => Math.abs(l.x) < this.sizeX / 2 && Math.abs(l.z) < this.sizeZ / 2);
+    for (const a of this.region.anchors ?? []) {
+      if (a.kind === 'community' || a.kind === 'city') continue;
+      const p = this.project(a.lat, a.lon);
+      const r = 24;
+      search: for (let d = 0; d < 260; d += 12) {
+        for (let k = 0; k < 24; k++) {
+          const x = p.x + Math.cos((k / 24) * Math.PI * 2) * d;
+          const z = p.z + Math.sin((k / 24) * Math.PI * 2) * d;
+          const lake = raster.shore(x, z) < -r ? raster.lakeOver(x, z) : null;
+          if (!lake) continue;
+          out.push({ x, z, r, waterLevel: lake.level, shape, name: '' });
+          break search;
+        }
+      }
+    }
+    return out;
+  }
+
+  private rasterLake(l: RasterLake): LakeRuntime {
+    return this.rasterLakes[this.raster!.lakes.indexOf(l)];
+  }
+
+  /** The country fires break out in on a map too wide to cross for every call; null = the whole map. */
+  fireZone(): { x: number; z: number; r: number } | null {
+    const r = this.region.fireRadiusKm;
+    const home = this.communities[0];
+    return r && home ? { x: home.x, z: home.z, r: r * this.uPerKm } : null;
+  }
+
+  /** How much longer a call may wait here than on a small map (flights are longer). */
+  get callPatience(): number {
+    return this.region.callPatience ?? 1;
   }
 
   /**
@@ -1247,7 +1298,8 @@ export class World {
       const isBase = a.kind === 'base' || a.kind === 'both';
       const isCity = a.kind === 'city';
       let site: { x: number; z: number } = p;
-      if (isBase && lake) {
+      if (this.raster) site = this.nudgeToDryLand(p.x, p.z); // surveyed positions are already right
+      else if (isBase && lake) {
         // A base is a lakeside depot: seat it on the shore of its own (pinned) lake nearest its position.
         const s = this.lakeShorePointNear(lake, p.x, p.z) ?? this.lakeShorePoint(lake);
         if (s) site = s;
@@ -1441,6 +1493,14 @@ export class World {
    * there's no zig-zag. The cost grid is built once and shared by every edge. No rng → determinism untouched.
    */
   private makeRoads(): RoadRuntime[] {
+    if (this.raster) {
+      const inside = (v: number): boolean => Math.abs(v) < this.raster!.half - 40;
+      return this.raster.roads.map((r) => {
+        const pts: { x: number; z: number }[] = [];
+        for (let i = 0; i < r.pts.length; i += 2) if (inside(r.pts[i]) && inside(r.pts[i + 1])) pts.push({ x: r.pts[i], z: r.pts[i + 1] });
+        return { name: r.n, pts, width: r.w, paved: r.p === 1 };
+      }).filter((r) => r.pts.length > 1);
+    }
     if (!ROADS.enabled) return []; // roads are off — roadless bush (no grid, no A*, no meshes, no authored roads)
     const nodes = this.communities;
     const roads: RoadRuntime[] = [];
@@ -1995,6 +2055,7 @@ export class World {
    * is a no-op outside a lake's influence radius.
    */
   groundHeightAt(x: number, z: number): number {
+    if (this.raster) return this.applyPadLevels(x, z, this.surveyedHeight(this.raster, x, z));
     let h = this.baseHeight(x, z);
     let nearLakeSigned = Infinity; // signed distance to the nearest lake shoreline (− inside)
     for (const lake of this.lakes) {
@@ -2031,6 +2092,17 @@ export class World {
     h = this.applyPadLevels(x, z, h);
     // Province-outline mask (bounds-fit maps only): trace the real province edge. No-op on square maps.
     return this.applyOutlineFalloff(x, z, h);
+  }
+
+  /** Surveyed ground plus the knolls and hollows a 20 m survey can't see. They only ever raise dry land, and fade
+   *  out at the shore, so the real waterline stays exactly where it is. */
+  private surveyedHeight(raster: GroundRaster, x: number, z: number): number {
+    const h = raster.height(x, z);
+    const shore = raster.shore(x, z);
+    if (shore <= 6) return h;
+    const w = Math.min(1, (shore - 6) / 40) * (1 - 0.85 * raster.built(x, z)) * (1 - 0.8 * raster.wetland(x, z));
+    const n = this.noise.fbm(x, z, SURVEY_DETAIL);
+    return h + w * SURVEY_KNOLLS * Math.max(0, n + 0.25);
   }
 
   /**
@@ -2126,6 +2198,10 @@ export class World {
 
   /** The lake whose (irregular) water disc covers (x, z), or null. */
   lakeAt(x: number, z: number): LakeRuntime | null {
+    if (this.raster) {
+      const l = this.raster.lakeOver(x, z);
+      return l && this.rasterLake(l);
+    }
     for (const lake of this.lakes) {
       const dx = x - lake.x;
       const dz = z - lake.z;
@@ -2147,6 +2223,7 @@ export class World {
     const direct = this.waterLevelAt(x, z);
     if (direct !== null) return direct;
     if (reach <= 0) return null;
+    if (this.raster) return this.raster.shore(x, z) <= reach ? (this.raster.nearLake(x, z)?.level ?? null) : null;
     for (const lake of this.lakes) {
       const dx = x - lake.x;
       const dz = z - lake.z;
@@ -2163,6 +2240,7 @@ export class World {
    * is exact for the star-convex lake boundaries. Used by biomes for the shore band.
    */
   distanceToWater(x: number, z: number): number {
+    if (this.raster) return this.raster.shore(x, z);
     let min = Infinity;
     for (const lake of this.lakes) {
       const dx = x - lake.x;
@@ -2260,12 +2338,38 @@ export class World {
       const w = t * t * (3 - 2 * t); // smoothstep rim
       if (w < k) k = w;
     }
-    return k;
+    return this.raster && this.builtOver(this.raster, x, z) ? 0 : k;
+  }
+
+  /** Is a real road or building here (with a margin)? Read from a coarse mask stamped once, on first use. */
+  private builtOver(raster: GroundRaster, x: number, z: number): boolean {
+    const cell = 6;
+    const n = Math.ceil((raster.half * 2) / cell);
+    if (!this.rasterClear) {
+      const mask = (this.rasterClear = new Uint8Array(n * n));
+      const stamp = (px: number, pz: number, r: number): void => {
+        const c = (v: number): number => Math.max(0, Math.min(n - 1, Math.floor((v + raster.half) / cell)));
+        for (let j = c(pz - r); j <= c(pz + r); j++) for (let i = c(px - r); i <= c(px + r); i++) mask[j * n + i] = 1;
+      };
+      for (const road of this.roads) {
+        for (let i = 1; i < road.pts.length; i++) {
+          const [a, b] = [road.pts[i - 1], road.pts[i]];
+          const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 4) || 1;
+          for (let k = 0; k <= steps; k++) stamp(a.x + ((b.x - a.x) * k) / steps, a.z + ((b.z - a.z) * k) / steps, road.width + 1.5);
+        }
+      }
+      for (const [bx, bz, len] of raster.buildings) stamp(bx, bz, len / 2 + 3);
+    }
+    const i = Math.floor((x + raster.half) / cell);
+    const j = Math.floor((z + raster.half) / cell);
+    return i >= 0 && j >= 0 && i < n && j < n && this.rasterClear[j * n + i] === 1;
   }
 }
 
 // --- Real-world projection (module-pure helpers) -------------------------------
 
+const SURVEY_DETAIL: FbmParams = { octaves: 3, frequency: 0.011, lacunarity: 2.3, gain: 0.45 };
+const SURVEY_KNOLLS = 5; // tallest knoll added over surveyed ground (units)
 const KM_PER_DEG_LAT = 111.32; // mean km per degree of latitude (also the lon scale before cos(lat))
 const DEG2RAD = Math.PI / 180;
 
@@ -2449,6 +2553,11 @@ function computeWorldFrame(geo: GeoFrame | null): WorldFrame {
   }
   const latCenter = (geo.latMin + geo.latMax) / 2;
   const lonCenter = (geo.lonMin + geo.lonMax) / 2;
+  if (geo.realKm && geo.unitsPerKm) {
+    // Real distances: no clamp, no fitting. The playfield is a square of that many kilometres round the centre.
+    const size = geo.realKm * geo.unitsPerKm;
+    return { latCenter, lonCenter, uPerKm: geo.unitsPerKm, sizeX: size, sizeZ: size, offsetXKm: 0, offsetZKm: 0 };
+  }
   if (geo.fit !== 'bounds') {
     const uPerKm = (WORLD3D.size * MAPGEO.fill) / ((geo.latMax - geo.latMin) * KM_PER_DEG_LAT);
     return { latCenter, lonCenter, uPerKm, sizeX: WORLD3D.size, sizeZ: WORLD3D.size, offsetXKm: 0, offsetZKm: 0 };

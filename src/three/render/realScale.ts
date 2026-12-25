@@ -15,6 +15,13 @@ export interface SceneScale {
 
 const GAME: SceneScale = { treeHeight: 1, treeGirth: 1, house: 1, block: 1, cabin: 1, depot: 1 };
 
+let mapIsReal = false;
+
+/** Maps at real distances always draw things at real size. Game calls this before it builds anything. */
+export function setRealScaleMap(on: boolean): void {
+  mapIsReal = on;
+}
+
 export function sceneScale(): SceneScale {
-  return new URLSearchParams(location.search).get('scale') === 'real' ? REAL_SCALE : GAME;
+  return mapIsReal || new URLSearchParams(location.search).get('scale') === 'real' ? REAL_SCALE : GAME;
 }
