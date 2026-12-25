@@ -319,6 +319,11 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
   half-res). `lighting/HeroFireLights.ts` is a **fixed pool** of point-lights repositioned onto the
   hottest fires each frame (never added/removed → no recompiles).
 
+- `render/fxSettings.ts` — the pilot's **off / low / high per visual effect** (Settings → Visual effects;
+  tier default until they choose; `?fx=<id>:<level>` overrides for QA). Add an effect to `FX` and its row appears.
+- `world/erosion.ts` — hydraulic erosion of the **drawn** terrain only. Sims keep reading `World.groundHeightAt`;
+  anything *drawn* on the ground adds `Game.drawOffset(x, z)`. `verify:world` guards that split.
+
 **Mobile-60fps invariants** (from the roadmap, enforce them): heavy generation is
 one-time at load; per-frame work is O(1); **no shader recompiles after load** (fixed
 light pools, fixed-size uniform arrays — e.g. `RIPPLE_SLOTS`, `SPRAY.max`); DPR is the one

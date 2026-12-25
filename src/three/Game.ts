@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { createTerrain } from './meshes/terrain';
+import { buildErosion, type ErosionField } from './world/erosion';
+import { fxLevel } from './render/fxSettings';
 import { createTreeField, TreeField } from './meshes/trees';
 import { createTreeRing } from './meshes/treeRing';
 import { deciduousSpecies, snagSpecies, speciesRng } from './meshes/treeSpecies';
@@ -72,7 +74,7 @@ import { seedFires, structurePlan, crewZones, resolveCrewZone, igniteFromPlaceme
 import { ProvinceMode, type TownPin, type ShiftResult } from './province/ProvinceMode';
 import { provinceTownRefs } from './province/buildProvince';
 import { markFlown as markProvinceFlown, recordShift as recordProvinceShift, type ShiftSummary } from './province/career';
-import { WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, BRIDGE, GRADE, TOD_ARC, resolveHeliClass } from './config';
+import { WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, BRIDGE, GRADE, TOD_ARC, EROSION, resolveHeliClass } from './config';
 
 // Instrument calibration factors (world units → real-world HUD units). Derived from
 // the FLIGHT caps so the gauges stay consistent if those are retuned.
@@ -161,6 +163,9 @@ export class Game {
   // one advancing region, not ≤14 dots, and the ground it crosses chars + the minimap shades it.
   // Sized to the world's RECTANGULAR fire grid → built in the ctor after `this.world` exists (TDZ).
   private readonly fireField: FireFieldTexture;
+  private erosion: ErosionField | null = null; // weathered terrain look; null = off
+  /** How far the DRAWN ground sits from the real ground here (0 with erosion off). Visuals only. */
+  private readonly drawOffset = (x: number, z: number): number => this.erosion?.offsetAt(x, z) ?? 0;
   private readonly heroFire = new HeroFireLights(this.scene); // B3: fixed pool of fire lights
   // C3 stakes: structures to defend (engine-agnostic state) + a fixed pool of meshes
   // synced to them each frame. Lose when every structure burns down.
@@ -383,7 +388,7 @@ export class Game {
     // below; empty off-SK / when disabled. (The deck-riding road draping uses these too — see roadSurfaceAt.)
     const bridgeSites = this.world.bridgeSites();
     this.wind = new Wind(mission.seed, mission.wind?.angle, mission.wind?.strengthScale ?? 1);
-    this.fauna = new Fauna(this.scene, this.world);
+    this.fauna = new Fauna(this.scene, this.world, this.drawOffset);
     this.depotXZ = (() => {
       const base = this.world.getCommunity('base'); // 'base' = the HOME base (largest lake, cold-start)
       return base ? { x: base.x, z: base.z } : null;
@@ -539,13 +544,18 @@ export class Game {
 
     // Terrain (vertices displaced from the World heightfield, basins carved in) +
     // lake discs (each sits at the World's flat water level, inside its bowl) + forest.
-    const terrain = createTerrain(this.world, tier.current.terrainSegments, this.frame, {
+    // Weathering (render-only, see world/erosion.ts): built AFTER the pads, clearings and roads are final so
+    // it can leave them alone. Everything DRAWN on the ground adds `drawOffset`; no sim ever does.
+    const erosionLevel = fxLevel('erosion', tier.current.name);
+    const segmentsMul = erosionLevel === 'off' ? 1 : EROSION[erosionLevel].segmentsMul;
+    if (erosionLevel !== 'off') this.erosion = buildErosion(this.world, mission.seed, erosionLevel);
+    const terrain = createTerrain(this.world, Math.round(tier.current.terrainSegments * segmentsMul), this.frame, {
       tex: this.fireField.texture,
       minX: this.fireField.worldMinX,
       minZ: this.fireField.worldMinZ,
       sizeX: this.fireField.worldSizeX,
       sizeZ: this.fireField.worldSizeZ,
-    }, tier.current.name !== 'low'); // real PBR ground grain on med/high; low stays fully procedural
+    }, tier.current.name !== 'low', this.erosion ?? undefined); // real PBR ground grain on med/high; low stays fully procedural
     this.scene.add(terrain.mesh);
     // LOAD-PERF: the heavy per-vertex BIOME colour pass is streamed off the boot critical path (the mesh
     // ships at frame 1 with a flat neutral fallback colour; the real biome colours fill in over the next
@@ -691,6 +701,7 @@ export class Game {
       candidates: Math.round(fullDensity * (2 * nearR) * (2 * nearR)), // box of candidates; radial cutoff below → disc
       size: 2 * nearR,
       heightAt: (x, z) => this.world.groundHeightAt(spawn.x + x, spawn.z + z), // local → world = spawn + local
+      drawOffsetAt: (x, z) => this.drawOffset(spawn.x + x, spawn.z + z),
       sample: (x, z) => {
         if (x * x + z * z > nearR * nearR) return { treeDensity: 0, treeTint: [0, 0, 0] }; // radial cutoff → a disc
         const wx = spawn.x + x;
@@ -737,6 +748,7 @@ export class Game {
       size: this.world.sizeX,
       sizeZ: this.world.sizeZ,
       heightAt: (x, z) => this.world.groundHeightAt(x, z),
+      drawOffsetAt: this.drawOffset,
       sample: (x, z) => {
         const s = this.world.biomes.sample(x, z);
         // clearingFactor thins trees in settlement yards/LZs; authoredFoliageMul is the map editor's brush.
@@ -1079,6 +1091,7 @@ export class Game {
       size: this.world.sizeX,
       sizeZ: this.world.sizeZ,
       heightAt: (x, z) => this.world.groundHeightAt(x, z),
+      drawOffsetAt: this.drawOffset,
       sample: (x, z) => ({ treeDensity: this.world.biomes.sample(x, z).treeDensity * 0.38 * this.world.clearingFactor(x, z), treeTint: [0.62, 0.66, 0.33] }),
       rng: speciesRng(WORLD3D.seed ^ 0x2bd1e995),
       species: deciduousSpecies(),
@@ -1094,6 +1107,7 @@ export class Game {
       size: this.world.sizeX,
       sizeZ: this.world.sizeZ,
       heightAt: (x, z) => this.world.groundHeightAt(x, z),
+      drawOffsetAt: this.drawOffset,
       sample: (x, z) => ({ treeDensity: this.world.biomes.sample(x, z).treeDensity * 0.07 * this.world.clearingFactor(x, z), treeTint: [0.3, 0.28, 0.25] }),
       rng: speciesRng(WORLD3D.seed ^ 0x7f4a7c13),
       species: snagSpecies(),
@@ -1575,7 +1589,7 @@ export class Game {
       const f = activeFires[i];
       if (f) {
         m.group.visible = true;
-        m.group.position.set(f.x, f.y, f.z);
+        m.group.position.set(f.x, f.y + this.drawOffset(f.x, f.z), f.z);
         m.setIntensity(f.intensity / FIRE3D.maxIntensity);
         m.setSize(f.size); // C3.1: footprint grows with the fire's size class
         const fanFall = Math.max(0, 1 - Math.hypot(f.x - washX, f.z - washZ) / WASH.fanRadius);
@@ -1904,7 +1918,7 @@ export class Game {
           color = DROP_FX.markerColorInBand; // dead on — this drop bites
           opacity = DROP_FX.markerMaxOpacity;
         }
-        this.dropMarker.show(pm.cx, pm.cz, pm.radius * DROP_FX.ringScale, color, opacity, this.world.groundHeightAt(pm.cx, pm.cz));
+        this.dropMarker.show(pm.cx, pm.cz, pm.radius * DROP_FX.ringScale, color, opacity, this.world.groundHeightAt(pm.cx, pm.cz) + this.drawOffset(pm.cx, pm.cz));
       }
     } else {
       this.dropMarker.hide();
@@ -1933,7 +1947,7 @@ export class Game {
         const hz = f.z + wuz * lead;
         const rel = maxHeat > 0 ? heat / maxHeat : 1;
         const opacity = FIREHEAD.baseOpacity * (FIREHEAD.minOpacityFrac + (1 - FIREHEAD.minOpacityFrac) * rel) * pulse;
-        this.fireHeads.show(shown, hx, hz, this.world.groundHeightAt(hx, hz), wux, wuz, f.size, opacity);
+        this.fireHeads.show(shown, hx, hz, this.world.groundHeightAt(hx, hz) + this.drawOffset(hx, hz), wux, wuz, f.size, opacity);
         shown++;
       }
       this.fireHeads.hideFrom(shown);

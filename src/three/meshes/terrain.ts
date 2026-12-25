@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { World } from '../World';
-import { CLOUDS, FOREST, TERRAIN_TEX } from '../config';
+import { CLOUDS, EROSION, FOREST, TERRAIN_TEX } from '../config';
 import { FrameContext } from '../render/FrameContext';
 import { loadAlbedo } from './pbrTextures';
+import type { ErosionField } from '../world/erosion';
 
 /**
  * Procedural forest-floor terrain for the 3D world.
@@ -55,6 +56,7 @@ export function createTerrain(
   frame?: FrameContext,
   burn?: TerrainBurn,
   textured = false,
+  erosion?: ErosionField,
 ): Terrain {
   // PlaneGeometry is built in the XY plane; we rotate it −90° about X so it lies
   // flat in XZ with +Y up. After the rotation, getX/getZ read true world X/Z.
@@ -77,7 +79,8 @@ export function createTerrain(
   const stepZ = world.sizeZ / segments; // …and down rows (Z) — equal on square maps, differ on a rect map
   const heights = new Float32Array(pos.count);
   for (let i = 0; i < pos.count; i++) {
-    const h = world.groundHeightAt(pos.getX(i), pos.getZ(i));
+    // Erosion only re-shapes what is DRAWN; every sim keeps reading groundHeightAt itself.
+    const h = world.groundHeightAt(pos.getX(i), pos.getZ(i)) + (erosion ? erosion.offsetAt(pos.getX(i), pos.getZ(i)) : 0);
     heights[i] = h;
     pos.setY(i, h);
   }
@@ -153,7 +156,9 @@ export function createTerrain(
     roughness: 0.96, // matte forest floor — minimal specular
     metalness: 0.0,
   });
-  addTerrainDetail(material, frame, burn, textured && TERRAIN_TEX.enabled);
+  const eroded = erosion && { tex: erosionTexture(erosion), sizeX: world.sizeX, sizeZ: world.sizeZ };
+  if (eroded) material.addEventListener('dispose', () => eroded.tex.dispose()); // patched-in uniform → Game's sweep can't see it
+  addTerrainDetail(material, frame, burn, textured && TERRAIN_TEX.enabled, eroded);
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'terrain';
@@ -262,6 +267,26 @@ function reliefShadeGrid(heights: Float32Array, i: number, N: number, stepX: num
   return s < SHADE_LO ? SHADE_LO : s > SHADE_HI ? SHADE_HI : s;
 }
 
+interface ErosionMap {
+  tex: THREE.DataTexture;
+  sizeX: number;
+  sizeZ: number;
+}
+
+/** Pack the erosion surface into a half-float texture: the gullies are finer than the mesh, so the shader
+ *  lights them per pixel from the stored gradient. Half floats because 8 bits would band on gentle slopes. */
+function erosionTexture(e: ErosionField): THREE.DataTexture {
+  const data = new Uint16Array(e.surface.length);
+  for (let i = 0; i < data.length; i++) data[i] = THREE.DataUtils.toHalfFloat(e.surface[i]);
+  const tex = new THREE.DataTexture(data, e.nx, e.nz, THREE.RGBAFormat, THREE.HalfFloatType);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter; // distant ridges average out instead of sparkling
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
  * Procedural surface detail + triplanar rock (Track B5) patched over the biome vertex
  * colors. Two layers, no textures (hash value-noise, world-space, tiles seamlessly):
@@ -275,7 +300,7 @@ function reliefShadeGrid(heights: Float32Array, i: number, N: number, stepX: num
  *    and cliffs read as rough rock while the flats stay soft grass/forest floor.
  *  - **Color mottle** on the flats breaks up the uniform per-biome fill.
  */
-function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameContext, burn?: TerrainBurn, textured = false): void {
+function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameContext, burn?: TerrainBurn, textured = false, eroded?: ErosionMap): void {
   const DETAIL_SCALE = 0.14; // fine grain frequency (world units → ~7u wavelength)
   const PATCH_SCALE = 0.018; // broad color-patch frequency
   const MOTTLE = 0.24; // albedo lighten/darken range on the flats
@@ -304,6 +329,15 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
       shader.uniforms.uBurnTex = { value: burn.tex };
       shader.uniforms.uBurnMin = { value: new THREE.Vector2(burn.minX, burn.minZ) };
       shader.uniforms.uBurnSize = { value: new THREE.Vector2(burn.sizeX, burn.sizeZ) };
+    }
+    if (eroded) {
+      shader.uniforms.uEroTex = { value: eroded.tex };
+      // World XZ → uv, landing grid node 0 / n-1 on the first / last texel CENTRE.
+      const { width: w, height: h } = eroded.tex.image;
+      shader.uniforms.uEroMap = {
+        value: new THREE.Vector4((w - 1) / w / eroded.sizeX, (h - 1) / h / eroded.sizeZ, 0.5, 0.5),
+      };
+      shader.uniforms.uScree = { value: new THREE.Color(EROSION.screeColor) };
     }
     // Real ground/rock/scorch albedo (downloaded CC0). sRGB textures → the WebGL2 sampler returns
     // linear RGB, so the in-shader multiply into diffuseColor (linear here) is colour-correct. Set
@@ -338,6 +372,7 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
         varying vec3 vTerrN;
         ${frame ? 'uniform float uTime, uCloudScale, uCloudSpeed, uCloudLo, uCloudHi, uCloudDark; uniform vec2 uWind;' : ''}
         ${burn ? 'uniform sampler2D uBurnTex; uniform vec2 uBurnMin, uBurnSize;' : ''}
+        ${eroded ? 'uniform sampler2D uEroTex; uniform vec4 uEroMap; uniform vec3 uScree;' : ''}
         ${textured ? 'uniform sampler2D uGroundTex, uRockTex, uScorchTex; uniform float uTexScale, uGroundStr, uGroundMid, uRockStr, uRockBright, uScorchStr;' : ''}
         float h21(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
         float vnoise(vec2 p){
@@ -363,10 +398,21 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
         '#include <lights_physical_fragment>',
         /* glsl */ `
         {
-          vec3 wn = abs(vTerrN);
+          vec3 terrN = vTerrN;
+          ${
+            eroded
+              ? /* glsl */ `
+          // Weathered surface: light from the eroded gradient per pixel (finer than the mesh), so ridges
+          // stay sharp and gullies read. Also makes the rock/slope blend below follow the carved shape.
+          vec4 ero = texture2D(uEroTex, vTerrWorld.xz * uEroMap.xy + uEroMap.zw);
+          terrN = normalize(vec3(-ero.r, 1.0, -ero.g));
+          normal = normalize((viewMatrix * vec4(terrN, 0.0)).xyz);`
+              : ''
+          }
+          vec3 wn = abs(terrN);
           vec3 bw = wn / max(wn.x + wn.y + wn.z, 1e-4);   // triplanar weights
           float dh = fbmTri(vTerrWorld, bw, ${DETAIL_SCALE.toFixed(3)});
-          float slope = 1.0 - clamp(vTerrN.y, 0.0, 1.0);
+          float slope = 1.0 - clamp(terrN.y, 0.0, 1.0);
           float steep = smoothstep(${ROCK_LO.toFixed(2)}, ${ROCK_HI.toFixed(2)}, slope);
 
           // Perturb the normal from the height field's screen-space derivatives; rock
@@ -380,6 +426,11 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
           vec3 r2 = cross(nrm, dpdx);
           float det = dot(dpdx, r1);
           vec3 grad = abs(det) > 1e-7 ? (r1 * dhx + r2 * dhy) / det : vec3(0.0);
+          ${
+            eroded
+              ? '// Screen derivatives blow up on near edge-on triangles and speckle the ridges; fade + cap the bump.\n          grad *= smoothstep(0.03, 0.25, abs(det) / max(length(dpdx) * length(dpdy), 1e-6)) * min(1.0, 0.8 / max(length(grad), 1e-4));'
+              : ''
+          }
           normal = normalize(nrm - grad * mix(${FLAT_BUMP.toFixed(2)}, ${ROCK_BUMP.toFixed(2)}, steep));
 
           // Flats: soft color mottle. Steep: tilt to granite grey with sharper grain.
@@ -401,6 +452,14 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
           // Triplanar HERE (cliffs are vertical, where a top-down tap would smear) — only on the steep minority.
           vec3 rT = triTex(uRockTex, vTerrWorld, bw, uTexScale * 0.7) * uRockBright;
           diffuseColor.rgb = mix(diffuseColor.rgb, rT, steep * uRockStr);`
+              : ''
+          }
+          ${
+            eroded
+              ? /* glsl */ `
+          // Scree aprons go pale and gravelly; runoff channels sit damp and shaded.
+          diffuseColor.rgb = mix(diffuseColor.rgb, uScree * (0.75 + 0.5 * dh), ero.a * ${EROSION.screeStrength.toFixed(2)});
+          diffuseColor.rgb *= 1.0 - ${EROSION.gullyDarken.toFixed(2)} * ero.b;`
               : ''
           }
         }
@@ -446,5 +505,5 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
       );
   };
   material.customProgramCacheKey = () =>
-    `bmf-terrain-detail-v5${frame ? '-cloud' : ''}${burn ? '-burn' : ''}${textured ? '-tex' : ''}`;
+    `bmf-terrain-detail-v6${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? '-burn' : ''}${textured ? '-tex' : ''}`;
 }

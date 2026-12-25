@@ -53,6 +53,8 @@ export interface TreeFieldOptions {
   size: number; // X area extent; scatter X in [-size/2, +size/2] (square maps: also the Z extent)
   sizeZ?: number; // optional Z extent for a rectangular (true-shape) world; defaults to `size` (square)
   heightAt: (x: number, z: number) => number; // terrain surface Y at an XZ — place each tree trunk-base on the ground
+  // Drawn-ground minus real-ground height (erosion). Moves the MESH only; the collider stays on real ground.
+  drawOffsetAt?: (x: number, z: number) => number;
   sample: (x: number, z: number) => TreeSample; // biome density + foliage tint at an XZ (A2)
   rng: () => number; // seeded PRNG → deterministic forest for a given world seed
   species?: TreeSpecies; // optional — defaults to the boreal conifer below
@@ -208,7 +210,8 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     if (rng() >= biome.treeDensity) return;
 
     // Base sits on the terrain surface at this XZ.
-    position.set(x, heightAt(x, z), z);
+    const groundY = heightAt(x, z);
+    position.set(x, groundY + (opts.drawOffsetAt?.(x, z) ?? 0), z);
     // Yaw varies by index + a seeded jitter so the field never reads as a grid.
     const yaw = i * 2.399963 + rng() * Math.PI * 2;
     quaternion.setFromAxisAngle(up, yaw);
@@ -239,8 +242,8 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     colliders.push({
       x,
       z,
-      baseY: position.y,
-      topY: position.y + apex * sy,
+      baseY: groundY,
+      topY: groundY + apex * sy,
       radius: collideR * s,
     });
   };

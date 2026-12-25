@@ -27,6 +27,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { World } from '../src/three/World';
 import { Wind } from '../src/three/sim/Wind';
+import { buildErosion } from '../src/three/world/erosion';
+import { FLIGHT } from '../src/three/config';
 
 const SEEDS = [4242, 1337]; // 4242 is the campaign rect-probe seed; 1337 a second independent world
 const N = 12; // lattice resolution per axis → N*N sample points
@@ -36,8 +38,7 @@ const R = (v: number): number => Math.round(v * 1000) / 1000;
 const BASELINE = fileURLToPath(new URL('./world-baseline.json', import.meta.url));
 
 /** Sample the locked World read-API over a fixed lattice → a flat rounded digest array. */
-function digest(seed: number): number[] {
-  const w = new World(seed, { regionId: 'saskatchewan' });
+function digest(seed: number, w = new World(seed, { regionId: 'saskatchewan' })): number[] {
   const out: number[] = [];
   for (let i = 0; i < N; i++) {
     for (let j = 0; j < N; j++) {
@@ -152,6 +153,36 @@ function windSkewBounded(): boolean {
   return maxDiff < 0.03;
 }
 ok('wind: sub-second device clock-skew keeps peers within tolerance (slow gust, not skew-sensitive)', windSkewBounded());
+
+// --- Erosion is a picture, not a place ---------------------------------------------------------------
+// world/erosion.ts re-shapes only the DRAWN ground. Gameplay is identical with it off / low / high as long
+// as it (1) leaves the World it read untouched, (2) never draws ground above the skids, (3) leaves places you
+// land or drive alone, and (4) is seeded, so a map always weathers the same way.
+for (const level of ['low', 'high'] as const) {
+  const w = new World(SEEDS[0], { regionId: 'saskatchewan' });
+  const field = buildErosion(w, SEEDS[0], level);
+  const again = buildErosion(w, SEEDS[0], level);
+  let maxRaise = -Infinity;
+  let maxCut = 0;
+  let stable = true;
+  let clean = true;
+  for (let x = -w.sizeX / 2; x <= w.sizeX / 2; x += 11) {
+    for (let z = -w.sizeZ / 2; z <= w.sizeZ / 2; z += 11) {
+      const o = field.offsetAt(x, z);
+      if (!Number.isFinite(o)) clean = false;
+      if (o !== again.offsetAt(x, z)) stable = false;
+      maxRaise = Math.max(maxRaise, o);
+      maxCut = Math.max(maxCut, -o);
+    }
+  }
+  const settled = Math.max(...w.communities.map((c) => Math.abs(field.offsetAt(c.x, c.z))));
+  const roads = Math.max(...w.roads.flatMap((r) => r.pts.map((p) => Math.abs(field.offsetAt(p.x, p.z)))));
+  const before = current[SEEDS[0]];
+  ok(`erosion ${level}: World reads are unchanged after a build`, digest(SEEDS[0], w).every((v, i) => v === before[i]));
+  ok(`erosion ${level}: finite, seeded and actually carving`, clean && stable && maxCut > 1, `cut ${maxCut.toFixed(2)}`);
+  ok(`erosion ${level}: drawn ground stays under the skids`, maxRaise < FLIGHT.groundClearance, `raise ${maxRaise.toFixed(2)}`);
+  ok(`erosion ${level}: towns and roads are left alone`, settled < 0.05 && roads < 0.1, `towns ${settled.toFixed(2)} roads ${roads.toFixed(2)}`);
+}
 
 // --update: rewrite the committed baseline and exit (the deliberate "I changed world-gen" path).
 if (process.argv.includes('--update')) {

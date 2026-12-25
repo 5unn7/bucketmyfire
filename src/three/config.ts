@@ -101,6 +101,35 @@ export const TERRAIN = {
   lowlandFlatten: 0.62, // 0..1 — compress below-water-line dips into flatter muskeg basins (eased 0.5→0.62, smoother flats)
 } as const;
 
+// Hydraulic erosion (world/erosion.ts) — the weathered look of the DRAWN terrain. Render-only: the real
+// ground the sims read never changes, so nothing here can move the flight floor, the fire or the shared map.
+// Load-time (reload to apply). The pilot picks off / low / high in Settings → Visual effects.
+export const EROSION = {
+  // Per-level cost. `cell` = grid spacing in world units, `segmentsMul` scales the tier's terrain mesh so the
+  // carved ridges have geometry to live on (low keeps the tier mesh and carries the detail in the normals).
+  low: { cell: 7, dropsPerCell: 0.9, steps: 28, slumpPasses: 3, segmentsMul: 1 },
+  high: { cell: 4, dropsPerCell: 0.8, steps: 48, slumpPasses: 6, segmentsMul: 1.6 },
+  // Honesty bounds: how far the picture may stray from the ground you actually fly over (world units).
+  maxCut: 10, // on the steepest faces (level ground, where you set down, is never touched)
+  maxRaise: 0.35, // never builds up more than this — stays under FLIGHT.groundClearance so skids never sink in
+  slopeLo: 0.1, // gradient where carving starts…
+  slopeHi: 0.9, // …and where the full maxCut is allowed
+  waterFade: [2, 16], // units from a shoreline over which carving fades in
+  roadFade: [2, 14], // units past a road's edge over which carving fades in
+  // Seed roughness that gives the runoff something to branch around.
+  roughness: 0.35, // share of the local cut spent on it
+  roughFrequency: 0.022,
+  rainShare: 0.4, // share of the cut the simulated rain may use; the rest goes to the fine side gullies
+  gullies: [[30, 0.46], [14, 0.33], [7, 0.21]], // side-gully octaves: [spacing in units, share of the cut] — shares sum to 1
+  talus: 0.85, // gradient above which loose rock slides into scree
+  gullyFlow: [3, 14], // runoff (relative to average) that reads as a gully
+  rain: { inertia: 0.08, capacity: 2.2, minFall: 0.01, erode: 0.12, deposit: 0.25, gravity: 3, evaporate: 0.025 },
+  // Shader tints (terrain.ts).
+  screeColor: 0x8f8a80, // pale broken rock at the foot of a face
+  screeStrength: 0.45,
+  gullyDarken: 0.4, // damp, shaded runoff channels
+} as const;
+
 // Lake shape (irregular water bodies). Shield lakes follow bedrock fractures — they
 // are ELONGATED and lobed, not round. Each lake gets a seeded boundary that varies by
 // angle: an ellipse (elongation along a random axis) times a few low harmonics (lobes).
@@ -1886,7 +1915,7 @@ export const LIVEFIRE = {
 // camera/drop/audio…) updates on the next frame. The objects are `as const` for editing safety in
 // source, but JS lets us mutate them at runtime through this loosely-typed view (intentional, dev-only).
 export const CONFIG_REGISTRY: Record<string, Record<string, unknown>> = {
-  WORLD3D, MAPGEO, TERRAIN, LAKE_SHAPE, STREAM, BIOMES, FOREST,
+  WORLD3D, MAPGEO, TERRAIN, EROSION, LAKE_SHAPE, STREAM, BIOMES, FOREST,
   FLIGHT, STARTUP, WASH, INSTRUMENTS, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD,
   HELI_CLASSES, HEALTH, CRASH, BRIDGE,
   FIRE3D, STRUCTURES, STRUCT_FIRE, COMMUNITIES, SETTLEMENT3D, ROADS, SCORE, MISSIONS, FFA, PROVINCE, FAUNA, HELIPAD, TERRAIN_TEX, TREE_TEX,

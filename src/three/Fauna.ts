@@ -53,6 +53,8 @@ export class Fauna {
   constructor(
     private readonly scene: THREE.Scene,
     private readonly world: World,
+    // Drawn-ground minus real-ground height (terrain erosion) — keeps hooves on the ground you SEE.
+    private readonly drawOffset: (x: number, z: number) => number = () => 0,
   ) {
     this.placeLoons();
     // Tier-gate the ~4.4 MB animal GLB (audit PERF-3): a low-end device skips the download + GLTF parse
@@ -127,7 +129,7 @@ export class Fauna {
       const proto = protos[kind];
       const group = proto ? proto.clone() : createFauna(kind === 'moose' ? 'moose' : 'deer').group;
       const baseY = this.world.groundHeightAt(x, z);
-      group.position.set(x, baseY, z);
+      group.position.set(x, baseY + this.drawOffset(x, z), z);
       const heading = this.rng() * Math.PI * 2;
       group.rotation.y = heading;
       this.scene.add(group);
@@ -168,7 +170,7 @@ export class Fauna {
       if (c.water) this.paddle(c, dt);
       else if (!(heatAt && this.flee(c, dt, heatAt))) this.wander(c, dt);
 
-      c.group.position.set(c.x, c.baseY + Math.sin(elapsed * 1.8 + c.phase) * c.bob, c.z);
+      c.group.position.set(c.x, c.baseY + this.drawOffset(c.x, c.z) + Math.sin(elapsed * 1.8 + c.phase) * c.bob, c.z);
       c.group.rotation.y = c.heading;
 
       const dx = cam.x - c.x;
