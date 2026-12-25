@@ -61,6 +61,7 @@ export interface TreeFieldOptions {
   species?: TreeSpecies; // optional — defaults to the boreal conifer below
   burnable?: boolean; // if set, trees ignite + char + collapse when the fire field reaches them
   deferred?: boolean; // if set, return an EMPTY field + a `buildStep(budgetMs)` to mesh it across frames
+  stature?: { height: number; girth: number }; // size multipliers (real-size mode) — defaults to 1
   viewDist?: number; // chunk cull radius override (QUALITY.presets.treeViewDist) — defaults to VIEW_DIST
 }
 
@@ -218,8 +219,9 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     quaternion.setFromAxisAngle(up, yaw);
     // Slight scale variety (height varies a touch more than girth) for a natural,
     // uneven canopy. Vary by index too so it's not purely random noise.
-    const s = 0.8 + rng() * 0.5 + (i % 5) * 0.03;
-    const sy = s * (0.9 + rng() * 0.3);
+    const base = 0.8 + rng() * 0.5 + (i % 5) * 0.03;
+    const sy = base * (0.9 + rng() * 0.3) * (opts.stature?.height ?? 1);
+    const s = base * (opts.stature?.girth ?? 1);
     scale.set(s, sy, s);
 
     const matrix = new THREE.Matrix4().compose(position, quaternion, scale);

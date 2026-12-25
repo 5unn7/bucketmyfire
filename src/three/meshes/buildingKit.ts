@@ -320,9 +320,11 @@ export class BuildingKit {
   private oz = 0;
   private cos = 1;
   private sin = 0;
+  private k = 1;
 
-  /** Everything added next is placed at (x, y, z), turned by `yaw`. */
-  at(x: number, y: number, z: number, yaw = 0): this {
+  /** Everything added next is placed at (x, y, z), turned by `yaw` and enlarged by `scale`. */
+  at(x: number, y: number, z: number, yaw = 0, scale = 1): this {
+    this.k = scale;
     this.ox = x;
     this.oy = y;
     this.oz = z;
@@ -342,7 +344,9 @@ export class BuildingKit {
     const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
     const l = Math.hypot(n[0], n[1], n[2]) || 1;
     for (let i = 0; i < 4; i++) {
-      const [x, y, z] = p[i];
+      const x = p[i][0] * this.k;
+      const y = p[i][1] * this.k;
+      const z = p[i][2] * this.k;
       const [nx, ny, nz] = normals ? normals[i] : [n[0] / l, n[1] / l, n[2] / l];
       buf.pos.push(this.ox + x * this.cos + z * this.sin, this.oy + y, this.oz - x * this.sin + z * this.cos);
       buf.nrm.push(nx * this.cos + nz * this.sin, ny, -nx * this.sin + nz * this.cos);

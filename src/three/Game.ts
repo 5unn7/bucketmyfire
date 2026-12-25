@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createTerrain } from './meshes/terrain';
 import { buildErosion, type ErosionField } from './world/erosion';
 import { fxLevel, type FxLevel } from './render/fxSettings';
+import { sceneScale } from './render/realScale';
 import { createGroundSurface, yardWear } from './meshes/groundSurface';
 import { leafyBirch, spruceSpecies } from './meshes/foliageCards';
 import { createTreeField, TreeField } from './meshes/trees';
@@ -288,6 +289,8 @@ export class Game {
   private readonly lzMeshes: LandingZoneMesh[] = []; // landing-zone markers (parallel to crew zones)
   private readonly crewFigures: CrewFigures[] = []; // animated crew at each zone (parallel to crew zones)
   private readonly crewZones: CrewZone[] = []; // resolved world-space crew endpoints (refined to flat landing spots)
+  private readonly scale = sceneScale();
+  private readonly stature = { height: this.scale.treeHeight, girth: this.scale.treeGirth };
   private readonly landingPads: { x: number; z: number }[] = []; // where the flight floor eases to skids height (every base helipad + crew LZs)
   private readonly homeBeacons: { zone: LandingZoneMesh; x: number; z: number }[] = []; // green home columns to dim while the heli is parked on the pad
   private readonly fuelSim?: FuelSim; // range model — now universal (every mission unless `fuel:false`)
@@ -724,6 +727,7 @@ export class Game {
       },
       rng: speciesRng(WORLD3D.seed ^ 0x1a2b3c4d),
       burnable: false,
+      stature: this.stature,
       viewDist: this.treeViewDist,
     });
     nearPatch.object.position.set(spawn.x, 0, spawn.z); // shift the origin-built patch onto the spawn
@@ -744,6 +748,7 @@ export class Game {
       if (!z.lowHover) continue;
       const ring = createTreeRing({
         species: conifer,
+        stature: this.stature,
         cx: z.x,
         cz: z.z,
         heightAt: (x, zz) => this.world.groundHeightAt(x, zz),
@@ -778,6 +783,7 @@ export class Game {
       rng: speciesRng(WORLD3D.seed ^ 0x6f1bbcdd), // own stream → safe to scatter across deferred frames
       burnable: true, // C5: conifers ignite + char + collapse when the fire field reaches them
       deferred: true, // stream the candidate scatter + per-chunk meshing via buildStep (pumped in main.ts)
+      stature: this.stature,
       viewDist: this.treeViewDist, // med/high reach the forest toward the fog (the bare-hills fix)
     });
     this.forest = forest;
@@ -1121,6 +1127,7 @@ export class Game {
       rng: speciesRng(WORLD3D.seed ^ 0x2bd1e995),
       species: treeLevel === 'off' ? deciduousSpecies() : leafyBirch(deciduousSpecies(), treeLevel),
       burnable: true, // C5: birch/aspen groves burn too
+      stature: this.stature,
       viewDist: this.treeViewDist,
     });
     this.scene.add(this.groves.object);
@@ -1136,6 +1143,7 @@ export class Game {
       sample: (x, z) => ({ treeDensity: this.world.biomes.sample(x, z).treeDensity * 0.07 * this.world.clearingFactor(x, z), treeTint: [0.3, 0.28, 0.25] }),
       rng: speciesRng(WORLD3D.seed ^ 0x7f4a7c13),
       species: snagSpecies(),
+      stature: this.stature,
       viewDist: this.treeViewDist,
     });
     this.scene.add(this.snags.object);

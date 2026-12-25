@@ -1381,6 +1381,17 @@ export const GROUND = {
 
 // Card foliage (meshes/foliageCards.ts): branch cards per tree at each level, and how far out the
 // full tree is drawn before three crossed pictures of it take over.
+// Real-size mode (`?scale=real`, see render/realScale.ts). The helicopter is the ruler: the Bell 205's ~12.7 m
+// fuselage is drawn 10.5 units long, so 1 unit is about 1.2 m. These bring everything else up to it.
+export const REAL_SCALE = {
+  treeHeight: 2, // mean spruce ~6u (7.5 m) → ~12u (15 m), a mature boreal stand
+  treeGirth: 1.35, // boreal spruce are narrow spires, so the crown widens less than it rises
+  house: 1.6, // door ~1.4 m → ~2.2 m
+  block: 2, // storey ~1.6 m → ~3.1 m
+  cabin: 1.3, // door ~1.6 m → ~2.1 m
+  depot: 1.35, // the hangar becomes long enough for the helicopter
+} as const;
+
 export const TREE_CARDS = {
   low: { tiers: 6, perTier: 5, leafCards: 12, lodDist: 130 },
   high: { tiers: 9, perTier: 6, leafCards: 20, lodDist: 175 },
