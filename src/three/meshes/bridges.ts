@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BRIDGE } from '../config';
+import type { FxLevel } from '../render/fxSettings';
+import { createSteelBridge } from './steelBridge';
 
 /**
  * Procedural truss bridges where a road/town crosses a river — SCENIC features + skill gates. Each
@@ -154,7 +156,7 @@ function pushBeam(
  * truss). The bearings (i = 0 / i = N) sit at deck level; the inclined end posts rise to the first
  * interior node, and the chord arches up to `trussHeight + trussPeakRise` over the channel centre.
  */
-function trussTopChordY(i: number, deckTopY: number): number {
+export function trussTopChordY(i: number, deckTopY: number): number {
   const N = BRIDGE.trussBays;
   if (i <= 0 || i >= N) return deckTopY;
   const f = Math.sin((Math.PI * i) / N); // 0 at the ends → 1 at the centre
@@ -211,10 +213,29 @@ export interface Bridge {
  * Build one bridge mesh at a resolved site. Two merged meshes (steel truss, concrete deck+piers) +
  * a collider. Geometry is generated once here; `Game` adds `group` to the scene and never rebuilds.
  */
-export function createBridge(site: BridgeSite): Bridge {
+export function createBridge(site: BridgeSite, level: FxLevel = 'off'): Bridge {
   const group = new THREE.Group();
   group.name = `bridge:${site.name}`;
 
+  const detailed = level === 'off' ? null : createSteelBridge(level);
+  if (detailed) group.add(...detailed);
+  else addSimpleBridge(group);
+
+  // Pose the whole structure at the site: local +X → across the span, local +Z → along the flow.
+  group.position.set(site.x, site.surfaceY, site.z);
+  group.rotation.y = Math.atan2(site.ax, site.az);
+
+  const fly = {
+    x: site.x - site.ax * 70,
+    y: site.surfaceY + BRIDGE.deckClearance * 0.45,
+    z: site.z - site.az * 70,
+  };
+
+  return { group, collider: new BridgeCollider(site), name: site.name, fly };
+}
+
+/** The plain version: solid-colour steel and concrete. */
+function addSimpleBridge(group: THREE.Group): void {
   const halfSpan = BRIDGE.span / 2;
   const halfRoad = BRIDGE.roadway / 2;
   const deckTopY = BRIDGE.deckClearance + BRIDGE.deckThickness;
@@ -293,16 +314,4 @@ export function createBridge(site: BridgeSite): Bridge {
     concreteMesh.receiveShadow = true;
     group.add(concreteMesh);
   }
-
-  // Pose the whole structure at the site: local +X → across the span, local +Z → along the flow.
-  group.position.set(site.x, site.surfaceY, site.z);
-  group.rotation.y = Math.atan2(site.ax, site.az);
-
-  const fly = {
-    x: site.x - site.ax * 70,
-    y: site.surfaceY + BRIDGE.deckClearance * 0.45,
-    z: site.z - site.az * 70,
-  };
-
-  return { group, collider: new BridgeCollider(site), name: site.name, fly };
 }

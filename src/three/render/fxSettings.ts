@@ -44,8 +44,15 @@ export const FX = [
   {
     id: 'buildings',
     label: 'Buildings',
-    sub: 'Houses, pads, docks',
+    sub: 'Houses, pads, bridges',
     icon: 'house',
+    byTier: { low: 'off', med: 'low', high: 'high' },
+  },
+  {
+    id: 'sky',
+    label: 'Sky',
+    sub: 'Sunlight, haze, clouds',
+    icon: 'sun',
     byTier: { low: 'off', med: 'low', high: 'high' },
   },
 ] as const satisfies readonly FxDef[];

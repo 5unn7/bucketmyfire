@@ -253,7 +253,7 @@ export function dataTexture(data: Uint8Array, size: number, srgb: boolean): THRE
 }
 
 /** Relief from the paint itself: bright = proud, dark = groove. Row 0 is v = 0, so +v runs down the image. */
-function normalFromPaint(img: Uint8ClampedArray, size: number, strength: number): THREE.DataTexture {
+export function normalFromPaint(img: Uint8ClampedArray, size: number, strength: number): THREE.DataTexture {
   const out = new Uint8Array(size * size * 4);
   const lum = (x: number, y: number): number => {
     const i = (Math.min(size - 1, Math.max(0, y)) * size + ((x + size) % size)) * 4;

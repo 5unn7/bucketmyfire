@@ -47,6 +47,7 @@ import { SmokePlume } from './vfx/SmokePlume';
 import { Embers } from './vfx/Embers';
 import { AmbientEmbers } from './vfx/AmbientEmbers';
 import { createSkyDome } from './sky/SkyDome';
+import { PhysicalSky } from './sky/PhysicalSky';
 import { applyAtmosphere, applyAtmosphereLive, lerpPreset, makeLerpedSky, SKY_PRESETS, SUN_DISTANCE } from './sky/TimeOfDay';
 import { HeroFireLights } from './lighting/HeroFireLights';
 import type { HazeSource, LensState } from './postfx/Composer';
@@ -54,6 +55,8 @@ import { HeliAudio } from './audio/HeliAudio';
 import { Profile } from './ui/profile';
 import { createCrewFigures, CrewFigures } from './meshes/crewFigures';
 import { createLandingZone, LandingZoneMesh } from './meshes/landingZone';
+import { createElevator } from './meshes/elevator';
+import { prairieTrees } from './world/prairie';
 import { createBridge, type Bridge } from './meshes/bridges';
 import { CrewTransport, CrewZone } from './sim/CrewTransport';
 import { Backburn } from './sim/Backburn';
@@ -245,6 +248,7 @@ export class Game {
   private dropFlashFired = false; // one douse-confirm flash per pour (re-armed in beginDropTally)
   // Time-of-day arc (TOD_ARC): golden → ember-dusk over the shift, endless/living modes only.
   private readonly liveSky = makeLerpedSky(); // the reused lerp snapshot (zero per-frame alloc)
+  private readonly realSky: PhysicalSky | null; // scattering sky; null = the simple gradient
   private readonly skyUniforms: Record<string, THREE.IUniform>; // the dome's live colour uniforms
   private readonly hemi: THREE.HemisphereLight; // kept for the per-frame atmosphere writes
   private readonly treeViewDist: number; // per-tier forest cull radius (QUALITY.presets.treeViewDist)
@@ -531,7 +535,9 @@ export class Game {
     const sky = SKY_PRESETS[mission.timeOfDay ?? 'golden'];
     this.sunOffset.copy(sky.sunDir).multiplyScalar(SUN_DISTANCE);
     applyAtmosphere(this.scene, this.sun, hemi, sky);
-    this.skyDome = createSkyDome(this.frame, sky);
+    const skyLevel = fxLevel('sky', tier.current.name);
+    this.realSky = skyLevel === 'off' ? null : new PhysicalSky(this.frame, sky.sunDir, skyLevel);
+    this.skyDome = this.realSky?.mesh ?? createSkyDome(this.frame, sky);
     this.scene.add(this.skyDome); // follows the camera each frame (see update)
     // The dome's colour uniforms, kept LIVE so the time-of-day arc can write them per frame
     // (they were baked once at creation; grabbing the refs costs nothing and recompiles nothing).
@@ -578,7 +584,7 @@ export class Game {
 
     // One shared animated water material across every lake (B1), wired to the shared
     // FrameContext (time/wind) + ripple pool. Disc tessellation scales with the tier.
-    const waterMat = createWaterMaterial(this.frame, this.ripples);
+    const waterMat = createWaterMaterial(this.frame, this.ripples, this.realSky ?? undefined);
     const waterSegments = tier.current.waterSegments;
     // DEFERRED (one closure per lake) — ~58 tessellated discs, each sampling the shoreline, were a big
     // chunk of the boot freeze. Streamed in a few per frame after first frame. Scooping is unaffected
@@ -632,6 +638,16 @@ export class Game {
           if (g?.userData.sites) ground?.shade.wear(yardWear(g.userData.sites, s));
           return true;
         });
+        if (buildings !== 'off' && this.world.prairieAt(s.x, s.z) > 0.6) {
+          this.deferredBuild.push(() => {
+            const g = createElevator(this.world, s, avoid, this.drawOffset);
+            if (g) {
+              this.scene.add(g);
+              ground?.shade.wear(g.userData.sites.map((p: { x: number; z: number }) => ({ ...p, radius: 13 })));
+            }
+            return true;
+          });
+        }
       }
     }
 
@@ -723,7 +739,7 @@ export class Game {
         const wx = spawn.x + x;
         const wz = spawn.z + z;
         const s = this.world.biomes.sample(wx, wz);
-        return { treeDensity: s.treeDensity * this.world.clearingFactor(wx, wz) * this.world.authoredFoliageMul(wx, wz), treeTint: s.treeTint };
+        return { treeDensity: s.treeDensity * this.world.clearingFactor(wx, wz) * this.world.authoredFoliageMul(wx, wz) * prairieTrees(this.world, wx, wz, 'spruce'), treeTint: s.treeTint };
       },
       rng: speciesRng(WORLD3D.seed ^ 0x1a2b3c4d),
       burnable: false,
@@ -776,7 +792,7 @@ export class Game {
         const t = Math.min(1, Math.max(0, (dn - nearR) / 90));
         const nearFade = t * t * (3 - 2 * t); // 0 inside nearR (the near patch owns it) → 1 just past it
         return {
-          treeDensity: s.treeDensity * this.world.clearingFactor(x, z) * this.world.authoredFoliageMul(x, z) * nearFade,
+          treeDensity: s.treeDensity * this.world.clearingFactor(x, z) * this.world.authoredFoliageMul(x, z) * prairieTrees(this.world, x, z, 'spruce') * nearFade,
           treeTint: s.treeTint,
         };
       },
@@ -805,7 +821,7 @@ export class Game {
     // The bridge meshes + colliders, built from the sites resolved above (their valleys are already
     // shaped into the terrain). Empty off-SK / when disabled, so this self-skips.
     for (const site of bridgeSites) {
-      const bridge = createBridge(site);
+      const bridge = createBridge(site, buildings);
       this.scene.add(bridge.group);
       this.bridges.push(bridge);
       this.bridgePass.push({ under: false, enterU: 0, cd: 0 });
@@ -1123,7 +1139,7 @@ export class Game {
       sizeZ: this.world.sizeZ,
       heightAt: (x, z) => this.world.groundHeightAt(x, z),
       drawOffsetAt: this.drawOffset,
-      sample: (x, z) => ({ treeDensity: this.world.biomes.sample(x, z).treeDensity * 0.38 * this.world.clearingFactor(x, z), treeTint: [0.62, 0.66, 0.33] }),
+      sample: (x, z) => ({ treeDensity: this.world.biomes.sample(x, z).treeDensity * 0.38 * this.world.clearingFactor(x, z) * prairieTrees(this.world, x, z, 'leafy'), treeTint: [0.62, 0.66, 0.33] }),
       rng: speciesRng(WORLD3D.seed ^ 0x2bd1e995),
       species: treeLevel === 'off' ? deciduousSpecies() : leafyBirch(deciduousSpecies(), treeLevel),
       burnable: true, // C5: birch/aspen groves burn too
@@ -1140,7 +1156,7 @@ export class Game {
       sizeZ: this.world.sizeZ,
       heightAt: (x, z) => this.world.groundHeightAt(x, z),
       drawOffsetAt: this.drawOffset,
-      sample: (x, z) => ({ treeDensity: this.world.biomes.sample(x, z).treeDensity * 0.07 * this.world.clearingFactor(x, z), treeTint: [0.3, 0.28, 0.25] }),
+      sample: (x, z) => ({ treeDensity: this.world.biomes.sample(x, z).treeDensity * 0.07 * this.world.clearingFactor(x, z) * prairieTrees(this.world, x, z, 'spruce'), treeTint: [0.3, 0.28, 0.25] }),
       rng: speciesRng(WORLD3D.seed ^ 0x7f4a7c13),
       species: snagSpecies(),
       stature: this.stature,
@@ -1791,9 +1807,11 @@ export class Game {
       const p = lerpPreset(SKY_PRESETS.golden, SKY_PRESETS.dusk, t, this.liveSky);
       applyAtmosphereLive(this.scene, this.sun, this.hemi, p);
       this.sunOffset.copy(p.sunDir).multiplyScalar(SUN_DISTANCE);
-      (this.skyUniforms.uZenith.value as THREE.Color).copy(p.zenith);
-      (this.skyUniforms.uHorizon.value as THREE.Color).copy(p.horizon);
-      (this.skyUniforms.uSunHalo.value as THREE.Color).copy(p.sunHalo);
+      if (!this.realSky) {
+        (this.skyUniforms.uZenith.value as THREE.Color).copy(p.zenith);
+        (this.skyUniforms.uHorizon.value as THREE.Color).copy(p.horizon);
+        (this.skyUniforms.uSunHalo.value as THREE.Color).copy(p.sunHalo);
+      }
       // The grade warms with the escalation — the reactive-lens half of the same story.
       this.lens.warmPush = t * GRADE.weatherWarm;
     }
@@ -1830,6 +1848,7 @@ export class Game {
       ? 0.8
       : this.wash.surface * CAMERA.rumbleWash + heatProx * CAMERA.rumbleHeat;
     this.chase.update(dt, this.heliSim.position, this.heliSim.yaw, this.input.look, armBombing, spool, speed01, visualBank, rumble);
+    this.realSky?.update(this.frame.uSunDir.value, this.chase.camera, this.scene);
     this.skyDome.position.copy(this.chase.camera.position); // keep the sky centered on the eye
     // Ambient amber motes drift in the air around the eye and thicken near a blaze (atmosphere).
     const cam = this.chase.camera.position;

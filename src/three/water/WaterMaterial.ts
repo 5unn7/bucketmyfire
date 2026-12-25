@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { WATER, RIPPLE_SLOTS, CLOUDS } from '../config';
+import { WATER, RIPPLE_SLOTS, CLOUDS, SKY } from '../config';
 import { FrameContext } from '../render/FrameContext';
+import { SKY_GLSL, type PhysicalSky } from '../sky/PhysicalSky';
 import { Ripples } from './Ripples';
 
 /**
@@ -19,10 +20,10 @@ import { Ripples } from './Ripples';
  * pool (fixed-size uniform array), so there are NO per-frame uniform writes here and
  * NO shader recompiles after load. One material instance is shared by every lake.
  */
-export function createWaterMaterial(frame: FrameContext, ripples: Ripples): THREE.MeshStandardMaterial {
+export function createWaterMaterial(frame: FrameContext, ripples: Ripples, sky?: PhysicalSky): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.32, // soft sheen (raised from near-mirror — sharp glints were streaking)
+    roughness: sky ? SKY.waterRoughness : 0.32, // soft sheen (raised from near-mirror — sharp glints were streaking)
     metalness: 0.0, // water is a dielectric; the metallic white sheen added grey smear
     transparent: true,
     opacity: WATER.opacity,
@@ -34,8 +35,8 @@ export function createWaterMaterial(frame: FrameContext, ripples: Ripples): THRE
     shader.uniforms.uWind = frame.uWind;
     shader.uniforms.uRipples = ripples.uniform;
     // Static tuning uniforms (set once).
-    shader.uniforms.uShallow = { value: new THREE.Color(WATER.shallowColor) };
-    shader.uniforms.uDeep = { value: new THREE.Color(WATER.deepColor) };
+    shader.uniforms.uShallow = { value: new THREE.Color(sky ? SKY.waterShallow : WATER.shallowColor) };
+    shader.uniforms.uDeep = { value: new THREE.Color(sky ? SKY.waterDeep : WATER.deepColor) };
     shader.uniforms.uSkyTint = { value: new THREE.Color(WATER.skyTint) };
     shader.uniforms.uFoam = { value: new THREE.Color(WATER.foamColor) };
     shader.uniforms.uDepthRange = { value: WATER.depthRange };
@@ -54,13 +55,15 @@ export function createWaterMaterial(frame: FrameContext, ripples: Ripples): THRE
     // SAME field + tuning as the terrain so a shadow crosses seamlessly from land onto the lake).
     shader.uniforms.uSunDir = frame.uSunDir;
     shader.uniforms.uGlitterCol = { value: new THREE.Color(WATER.sunGlitterColor) };
-    shader.uniforms.uGlitterStrength = { value: WATER.glitterStrength };
+    shader.uniforms.uGlitterStrength = { value: sky ? SKY.waterGlitter : WATER.glitterStrength };
     shader.uniforms.uGlitterPower = { value: WATER.glitterPower };
     shader.uniforms.uCloudScale = { value: CLOUDS.scale };
     shader.uniforms.uCloudSpeed = { value: CLOUDS.speed };
     shader.uniforms.uCloudLo = { value: CLOUDS.coverageLo };
     shader.uniforms.uCloudHi = { value: CLOUDS.coverageHi };
     shader.uniforms.uCloudDark = { value: CLOUDS.darken };
+
+    if (sky) Object.assign(shader.uniforms, sky.uniforms);
 
     // --- Vertex: gentle swell + carry world position & water depth to the fragment ---
     shader.vertexShader = shader.vertexShader
@@ -97,6 +100,7 @@ export function createWaterMaterial(frame: FrameContext, ripples: Ripples): THRE
         uniform vec4 uRipples[${RIPPLE_SLOTS}];
         varying vec3 vWorldPos;
         varying float vWaterDepth;
+        ${sky ? SKY_GLSL : ''}
 
         // Cheap value-noise fbm (for the drifting cloud shadow — same recipe as the terrain).
         float wh21(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
@@ -163,7 +167,14 @@ export function createWaterMaterial(frame: FrameContext, ripples: Ripples): THRE
           // Fresnel sky tint — brighter, sky-toned at grazing angles (fake reflection).
           vec3 V = normalize(cameraPosition - vWorldPos);
           float fres = pow(1.0 - clamp(dot(normalize(normal), V), 0.0, 1.0), uFresnelPower);
-          wcol = mix(wcol, uSkyTint, fres * uFresnelTint);
+          ${
+            sky
+              ? `// Mirror the real sky in that direction: gold toward the sun, blue away from it.
+          vec3 mirror = reflect(-V, normalize(vec3(-g.x * 0.12, 1.0, -g.y * 0.12)));
+          float glance = 0.03 + 0.97 * pow(1.0 - clamp(V.y, 0.0, 1.0), 4.0);
+          wcol = mix(wcol, skyColor(vec3(mirror.x, abs(mirror.y), mirror.z)), glance * ${SKY.waterReflect.toFixed(3)});`
+              : 'wcol = mix(wcol, uSkyTint, fres * uFresnelTint);'
+          }
 
           // Shoreline foam (thin shallow band) + ripple crests, with a gentle time shimmer.
           // Capped at uFoamStrength so the very edge softens to pale water rather than a

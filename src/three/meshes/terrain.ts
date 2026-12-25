@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { World } from '../World';
-import { CLOUDS, EROSION, FOREST, TERRAIN_TEX } from '../config';
+import { CLOUDS, EROSION, FOREST, PRAIRIE, TERRAIN_TEX } from '../config';
 import { FrameContext } from '../render/FrameContext';
 import { loadAlbedo } from './pbrTextures';
 import type { ErosionField } from '../world/erosion';
@@ -131,13 +131,20 @@ export function createTerrain(
         const vz = pos.getZ(i);
         const s = world.biomes.sample(vx, vz);
         let [r, g, b] = richerColor(s.color, vx, vz);
-        cover?.setXYZ(i, s.cover[0], s.cover[1], s.cover[2]);
+        const prairie = world.prairieAt(vx, vz);
+        cover?.setXYZW(i, s.cover[0], s.cover[1], s.cover[2] * (1 - prairie), prairie);
+        if (prairie > 0) {
+          const w = prairie * 0.75 * (1 - s.cover[1]) * (1 - s.cover[0]);
+          r += (DRY_GRASS.r - r) * w;
+          g += (DRY_GRASS.g - g) * w;
+          b += (DRY_GRASS.b - b) * w;
+        }
         // Canopy floor tint (the bare-hills fix): where trees actually STAND (biome density ×
         // the same clearing/editor thinning the forest scatter respects), pull the floor toward
         // the darkened canopy tint. Up close it reads as understory shadow grounding the stands;
         // past the tree cull the hills still read forested instead of bare green.
         if (FOREST.floorCanopy > 0 && s.treeDensity > 0) {
-          const dens = s.treeDensity * world.clearingFactor(vx, vz) * world.authoredFoliageMul(vx, vz);
+          const dens = s.treeDensity * (1 - prairie) * world.clearingFactor(vx, vz) * world.authoredFoliageMul(vx, vz);
           if (dens > 0) {
             const w = Math.min(1, dens) * FOREST.floorCanopy;
             const k = FOREST.floorCanopyDarken;
@@ -182,6 +189,7 @@ export function createTerrain(
 // tracks hills/valleys, not the fine detail-bump grain (which the live sun already handles).
 const SHADE_LX = 0.55;
 const SHADE_LZ = 0.35;
+const DRY_GRASS = new THREE.Color().setHex(PRAIRIE.grass, THREE.LinearSRGBColorSpace); // raw hex values, like the biome palette
 const SHADE_BASELINE = 11; // world-unit half-step for the gradient (broad landform slope)
 const SHADE_GAIN = 1.9; // gradient → brightness swing (relief contrast)
 const SHADE_BASE = 0.84; // brightness on flat ground (slopes go up/down from here)
@@ -365,10 +373,10 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
     }
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vTerrWorld;\nvarying vec3 vTerrN;${ground ? '\nattribute vec4 cover;\nvarying vec3 vCover;' : ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vTerrWorld;\nvarying vec3 vTerrN;${ground ? '\nattribute vec4 cover;\nvarying vec4 vCover;' : ''}`)
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvTerrWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;' + (ground ? '\nvCover = cover.xyz;' : ''),
+        '#include <begin_vertex>\nvTerrWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;' + (ground ? '\nvCover = cover;' : ''),
       )
       // The terrain mesh sits at the origin (identity model), so the object normal IS
       // the world normal — used for triplanar weights + slope.
