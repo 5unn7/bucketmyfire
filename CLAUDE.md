@@ -327,7 +327,9 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
   built from one trim sheet painted at load (one body + one glass material); `off` falls back to the simple originals.
 - `sky/atmosphere.ts` + `sky/PhysicalSky.ts` (fx `sky`) — Rayleigh/haze/smoke scattering solved on the CPU into a small table
   (3 rows a frame as the sun moves). The dome, lake reflections and fog colour all read it; `off` = the gradient `SkyDome`.
-- `meshes/steelBridge.ts` (fx `buildings`) must stay inside `BridgeCollider`'s volumes; the gap you fly through is gameplay.
+- `meshes/archBridge.ts` (fx `buildings`) — low concrete arch bridges; nothing above the road but a railing. Mesh and
+  `BridgeCollider` share `archUnderside()`; `World` picks a straight reach per seed and raises the banks to the deck
+  (`BRIDGE.valley`), and `terrain.ts` splits its grid finer around each site.
 - `World.prairieAt` / `world/prairie.ts` — southern SK is farmland: field ground, thinner trees, grain elevators. Look + tree cover
   only; `fuelAt` and heights ignore it.
 - `meshes/groundSurface.ts` (fx `ground`) — height-blended splatting over tiles painted at load (`world/groundTiles.ts`:

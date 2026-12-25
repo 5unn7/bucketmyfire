@@ -66,6 +66,9 @@ export function createTerrain(
   // map the ground IS the province's shape, not a square. Square maps: sizeX === sizeZ (unchanged).
   const geometry = new THREE.PlaneGeometry(world.sizeX, world.sizeZ, segments, segments);
   geometry.rotateX(-Math.PI / 2);
+  // Around each bridge the cells are split finer, so the bluffs and shoreline there hold up from close by.
+  const gridVerts = (segments + 1) ** 2;
+  const seams = refineCells(geometry, world, segments);
 
   const pos = geometry.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
@@ -86,6 +89,8 @@ export function createTerrain(
     heights[i] = h;
     pos.setY(i, h);
   }
+  // Fine vertices on the rim of a refined block sit ON the coarse edge they split, so no crack opens.
+  for (const [i, a, b, t] of seams) pos.setY(i, heights[a] + (heights[b] - heights[a]) * t);
 
   // Colour every vertex by BIOME (A2): meadow / forest / rock / shore from elevation ×
   // moisture × slope × water-distance, with (a) a RICHER-COLOUR pass — broad macro tint drift
@@ -112,6 +117,11 @@ export function createTerrain(
   // Recompute normals after displacement so the sun lights the hills + basins. (Positions are final;
   // the streamed colour pass below only writes the `color` attribute, never geometry/normals.)
   geometry.computeVertexNormals();
+  const nrm = geometry.attributes.normal as THREE.BufferAttribute;
+  for (const [i, a, b, t] of seams) {
+    const k = 1 - t;
+    nrm.setXYZ(i, nrm.getX(a) * k + nrm.getX(b) * t, nrm.getY(a) * k + nrm.getY(b) * t, nrm.getZ(a) * k + nrm.getZ(b) * t);
+  }
 
   // Per-vertex ground-cover weights for the realistic surface, streamed alongside the colours.
   const cover = ground && new THREE.BufferAttribute(new Uint8Array(pos.count * 4), 4, true);
@@ -132,7 +142,7 @@ export function createTerrain(
         const s = world.biomes.sample(vx, vz);
         let [r, g, b] = richerColor(s.color, vx, vz);
         const prairie = world.prairieAt(vx, vz);
-        cover?.setXYZW(i, s.cover[0], s.cover[1], s.cover[2] * (1 - prairie), prairie);
+        cover?.setXYZW(i, s.cover[0] * (1 - 0.65 * prairie), s.cover[1], s.cover[2] * (1 - prairie), prairie);
         if (prairie > 0) {
           const w = prairie * 0.75 * (1 - s.cover[1]) * (1 - s.cover[0]);
           r += (DRY_GRASS.r - r) * w;
@@ -153,7 +163,7 @@ export function createTerrain(
             b += (s.treeTint[2] * k - b) * w;
           }
         }
-        const shade = reliefShadeGrid(heights, i, N, stepX, stepZ);
+        const shade = i < gridVerts ? reliefShadeGrid(heights, i, N, stepX, stepZ) : reliefShadeAt(heights, vx + world.sizeX / 2, vz + world.sizeZ / 2, N, stepX, stepZ);
         colors[i * 3] = r * shade;
         colors[i * 3 + 1] = g * shade;
         colors[i * 3 + 2] = b * shade;
@@ -282,6 +292,79 @@ function reliefShadeGrid(heights: Float32Array, i: number, N: number, stepX: num
   const ez = (heights[z1 * N + ix] - heights[z0 * N + ix]) / Math.max(1e-4, (z1 - z0) * stepZ);
   const s = SHADE_BASE + (-ex * SHADE_LX - ez * SHADE_LZ) * SHADE_GAIN;
   return s < SHADE_LO ? SHADE_LO : s > SHADE_HI ? SHADE_HI : s;
+}
+
+/** The same hillshade between grid vertices, for the refined blocks. `x`/`z` run from the grid's corner. */
+function reliefShadeAt(heights: Float32Array, x: number, z: number, N: number, stepX: number, stepZ: number): number {
+  const ix = Math.min(N - 2, Math.max(0, Math.floor(x / stepX)));
+  const iz = Math.min(N - 2, Math.max(0, Math.floor(z / stepZ)));
+  const fx = x / stepX - ix;
+  const fz = z / stepZ - iz;
+  const at = (dx: number, dz: number): number => reliefShadeGrid(heights, (iz + dz) * N + ix + dx, N, stepX, stepZ);
+  return (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fz) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fz;
+}
+
+const FINE_REACH = 78; // half-size of the refined block around a bridge
+const FINE_STEP = 1.6; // target vertex spacing inside it
+
+/** A fine vertex on a refined block's rim: its index, the two coarse vertices it lies between, and how far along. */
+type Seam = readonly [vertex: number, a: number, b: number, t: number];
+
+/**
+ * Split the grid cells around every bridge into finer ones, in the same mesh (no extra draw call). Fine vertices are
+ * appended after the grid's own; the caller displaces them all, then pins the returned rim vertices.
+ */
+function refineCells(geometry: THREE.BufferGeometry, world: World, segments: number): Seam[] {
+  const seams: Seam[] = [];
+  const sites = world.bridgeSites();
+  if (!sites.length) return seams;
+  const N = segments + 1;
+  const stepX = world.sizeX / segments;
+  const stepZ = world.sizeZ / segments;
+  const kx = Math.max(1, Math.round(stepX / FINE_STEP));
+  const kz = Math.max(1, Math.round(stepZ / FINE_STEP));
+  const taken = new Set<number>(); // coarse cells replaced by fine ones
+  const extra: number[] = [];
+  const index: number[] = [];
+  const clampCell = (v: number): number => Math.min(segments, Math.max(0, v));
+  for (const s of sites) {
+    const x0 = clampCell(Math.floor((s.x - FINE_REACH + world.sizeX / 2) / stepX));
+    const x1 = clampCell(Math.ceil((s.x + FINE_REACH + world.sizeX / 2) / stepX));
+    const z0 = clampCell(Math.floor((s.z - FINE_REACH + world.sizeZ / 2) / stepZ));
+    const z1 = clampCell(Math.ceil((s.z + FINE_REACH + world.sizeZ / 2) / stepZ));
+    let clash = false;
+    for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) clash ||= taken.has(z * segments + x);
+    if (clash) continue; // overlapping blocks would leave cracks; the first one wins
+    for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) taken.add(z * segments + x);
+    const nx = (x1 - x0) * kx;
+    const nz = (z1 - z0) * kz;
+    const base = N * N + extra.length / 3;
+    const id = (i: number, j: number): number => base + j * (nx + 1) + i;
+    for (let j = 0; j <= nz; j++) {
+      for (let i = 0; i <= nx; i++) {
+        extra.push((x0 + i / kx) * stepX - world.sizeX / 2, 0, (z0 + j / kz) * stepZ - world.sizeZ / 2);
+        const cx = x0 + Math.floor(i / kx);
+        const cz = z0 + Math.floor(j / kz);
+        if (j === 0 || j === nz) seams.push([id(i, j), cz * N + cx, cz * N + Math.min(segments, cx + 1), (i % kx) / kx]);
+        else if (i === 0 || i === nx) seams.push([id(i, j), cz * N + cx, Math.min(segments, cz + 1) * N + cx, (j % kz) / kz]);
+        if (i < nx && j < nz) index.push(id(i, j), id(i, j + 1), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1), id(i + 1, j));
+      }
+    }
+  }
+  const grid = geometry.index!.array;
+  const kept: number[] = [];
+  for (let c = 0; c < segments * segments; c++) if (!taken.has(c)) for (let k = 0; k < 6; k++) kept.push(grid[c * 6 + k]);
+  const old = geometry.attributes.position.array;
+  const all = new Float32Array(old.length + extra.length);
+  all.set(old);
+  all.set(extra, old.length);
+  geometry.deleteAttribute('uv'); // nothing reads it: every terrain texture is projected in world space
+  geometry.setAttribute('position', new THREE.BufferAttribute(all, 3));
+  geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(kept.length + index.length), 1));
+  const out = geometry.index!.array as Uint32Array;
+  out.set(kept);
+  out.set(index, kept.length);
+  return seams;
 }
 
 interface ErosionMap {

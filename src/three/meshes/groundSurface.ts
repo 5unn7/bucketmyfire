@@ -176,7 +176,7 @@ export function groundBody(level: GroundLevel): string {
   }
 
   // Height-blend: the biome weight proposes, the surface height decides.
-  float rockW = clamp(max(vCover.x, smoothstep(0.16, 0.34, slope)), 0.0, 1.0);
+  float rockW = clamp(max(vCover.x, smoothstep(0.16, 0.34, slope - 0.3 * vCover.w)), 0.0, 1.0);
   float rock = smoothstep(0.44, 0.56, rockW + (rh - 0.5) * 0.7 - (bh - 0.3) * 0.35 + (macro - 0.5) * 0.45 + (ragged - 0.5) * 0.6);
   float sand = smoothstep(0.42, 0.58, vCover.y - (bh - 0.25) * 0.6 + (macro - 0.5) * 0.25) * (1.0 - rock);
   vec2 tread = texture2D(uShade, gp * uShadeInv + 0.5).rg;

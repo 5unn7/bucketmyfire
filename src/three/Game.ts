@@ -56,7 +56,7 @@ import { createCrewFigures, CrewFigures } from './meshes/crewFigures';
 import { createLandingZone, LandingZoneMesh } from './meshes/landingZone';
 import { createElevator } from './meshes/elevator';
 import { prairieTrees } from './world/prairie';
-import { createBridge, type Bridge } from './meshes/bridges';
+import { approachTracks, createBridge, type Bridge } from './meshes/bridges';
 import { CrewTransport, CrewZone } from './sim/CrewTransport';
 import { Backburn } from './sim/Backburn';
 import { FuelSim } from './sim/FuelSim';
@@ -172,6 +172,11 @@ export class Game {
   private erosion: ErosionField | null = null; // weathered terrain look; null = off
   /** How far the DRAWN ground sits from the real ground here (0 with erosion off). Visuals only. */
   private readonly drawOffset = (x: number, z: number): number => this.erosion?.offsetAt(x, z) ?? 0;
+  /** 0..1 room for a tree here: none in the clearings, nor in the shallows along a river's drawn shoreline. */
+  private readonly treeRoom = (x: number, z: number): number => {
+    const r = this.world.nearestRiver(x, z);
+    return r && r.d < r.river.width + 2 ? 0 : this.world.clearingFactor(x, z);
+  };
   private readonly heroFire = new HeroFireLights(this.scene); // B3: fixed pool of fire lights
   // C3 stakes: structures to defend (engine-agnostic state) + a fixed pool of meshes
   // synced to them each frame. Lose when every structure burns down.
@@ -506,7 +511,13 @@ export class Game {
     // A landing LZ clears a WIDE patch (no trees beside the skids); a LOW-HOVER drill spot clears only a
     // TIGHT hole (`lowHoverClearRadius`) so the conifer ring stands close — drifting into it strikes the rotor.
     const lzClearings = this.crewZones.map((z) => ({ x: z.x, z: z.z, radius: z.lowHover ? MISSIONS.lowHoverClearRadius : MISSIONS.lzClearRadius }));
-    this.world.setClearings([...settlements.map((s) => ({ x: s.x, z: s.z, radius: s.clearRadius })), ...lzClearings]);
+    // Bridge decks and their tracks stay clear of trees too, so nothing grows up through the road.
+    const tracks = bridgeSites.flatMap(approachTracks);
+    const bridgeClearings = [
+      ...tracks.flatMap((t) => t.pts),
+      ...bridgeSites.flatMap((s) => [-36, -28, -20, 20, 28, 36].map((v) => ({ x: s.x + s.az * v, z: s.z - s.ax * v }))),
+    ].map((p) => ({ x: p.x, z: p.z, radius: BRIDGE.track.clear }));
+    this.world.setClearings([...settlements.map((s) => ({ x: s.x, z: s.z, radius: s.clearRadius })), ...lzClearings, ...bridgeClearings]);
 
     // Atmosphere (B2): a gradient sky dome + aerial-perspective fog + sun/hemisphere
     // light, all configured from one time-of-day preset so they stay coherent (fog
@@ -620,7 +631,8 @@ export class Game {
     // deferred, and candidates avoid the landing pads / crew LZs so you can still set down at a base.
     if (SETTLEMENT3D.enabled) {
       const settleMat = createSettlementMaterial();
-      const avoid = this.landingPads.map((p) => ({ x: p.x, z: p.z, r: SETTLEMENT3D.padClear }));
+      const avoid: { x: number; z: number; r: number }[] = this.landingPads.map((p) => ({ x: p.x, z: p.z, r: SETTLEMENT3D.padClear }));
+      avoid.push(...bridgeClearings.map((p) => ({ x: p.x, z: p.z, r: p.radius })));
       for (const s of settlements) {
         if (defended.has(s.site)) continue;
         // A base always keeps its depot/pad clear at the centre, even when it's rendered city-tier (Prince Albert).
@@ -660,7 +672,7 @@ export class Game {
       vertexColors: true,
     });
     // Road draping height. Over a BRIDGE deck the road rides the deck TOP — so the carriageway crosses the span
-    // (fly-under tunnel still open below, truss arching over); over other water it's a low causeway; on land it
+    // (fly-under tunnel still open below, arch below); over other water it's a low causeway; on land it
     // hugs the ground. The deck footprint is the bridge's local (along-flow × across-span) box, grown by
     // deckRideMargin so the ribbon fully sits on it (roads were snapped to cross AT each bridge in World).
     const decks = bridgeSites.map((s) => ({
@@ -693,6 +705,15 @@ export class Game {
         this.scene.add(createRoadMesh(rd, roadSurfaceAt, gravelMat)); // DEFERRED
         return true;
       });
+    }
+
+    // The gravel track off each end of a bridge: level with the deck where they meet, sinking into the ground where it
+    // gives out. Render-only, like the bridge itself.
+    const trackMat = new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true });
+    for (const t of tracks) {
+      ground?.shade.wear(t.pts.map((p) => ({ x: p.x, z: p.z, radius: 4.5 })));
+      const end = t.pts[t.pts.length - 1];
+      this.scene.add(createRoadMesh(t, (x, z) => this.world.groundHeightAt(x, z) + this.drawOffset(x, z) + 0.15 - Math.max(0, 1 - Math.hypot(x - end.x, z - end.z) / 14), trackMat));
     }
 
     // Forest scattered by BIOME (A2): each candidate is accepted with the biome's tree density and
@@ -736,7 +757,7 @@ export class Game {
         const wx = spawn.x + x;
         const wz = spawn.z + z;
         const s = this.world.biomes.sample(wx, wz);
-        return { treeDensity: s.treeDensity * this.world.clearingFactor(wx, wz) * this.world.authoredFoliageMul(wx, wz) * prairieTrees(this.world, wx, wz, 'spruce'), treeTint: s.treeTint };
+        return { treeDensity: s.treeDensity * this.treeRoom(wx, wz) * this.world.authoredFoliageMul(wx, wz) * prairieTrees(this.world, wx, wz, 'spruce'), treeTint: s.treeTint };
       },
       rng: speciesRng(WORLD3D.seed ^ 0x1a2b3c4d),
       burnable: false,
@@ -787,7 +808,7 @@ export class Game {
         const t = Math.min(1, Math.max(0, (dn - nearR) / 90));
         const nearFade = t * t * (3 - 2 * t); // 0 inside nearR (the near patch owns it) → 1 just past it
         return {
-          treeDensity: s.treeDensity * this.world.clearingFactor(x, z) * this.world.authoredFoliageMul(x, z) * prairieTrees(this.world, x, z, 'spruce') * nearFade,
+          treeDensity: s.treeDensity * this.treeRoom(x, z) * this.world.authoredFoliageMul(x, z) * prairieTrees(this.world, x, z, 'spruce') * nearFade,
           treeTint: s.treeTint,
         };
       },
@@ -1133,7 +1154,7 @@ export class Game {
       sizeZ: this.world.sizeZ,
       heightAt: (x, z) => this.world.groundHeightAt(x, z),
       drawOffsetAt: this.drawOffset,
-      sample: (x, z) => ({ treeDensity: this.world.biomes.sample(x, z).treeDensity * 0.38 * this.world.clearingFactor(x, z) * prairieTrees(this.world, x, z, 'leafy'), treeTint: [0.62, 0.66, 0.33] }),
+      sample: (x, z) => ({ treeDensity: this.world.biomes.sample(x, z).treeDensity * 0.38 * this.treeRoom(x, z) * prairieTrees(this.world, x, z, 'leafy'), treeTint: [0.62, 0.66, 0.33] }),
       rng: speciesRng(WORLD3D.seed ^ 0x2bd1e995),
       species: treeLevel === 'off' ? deciduousSpecies() : leafyBirch(deciduousSpecies(), treeLevel),
       burnable: true, // C5: birch/aspen groves burn too
@@ -1149,7 +1170,7 @@ export class Game {
       sizeZ: this.world.sizeZ,
       heightAt: (x, z) => this.world.groundHeightAt(x, z),
       drawOffsetAt: this.drawOffset,
-      sample: (x, z) => ({ treeDensity: this.world.biomes.sample(x, z).treeDensity * 0.07 * this.world.clearingFactor(x, z) * prairieTrees(this.world, x, z, 'spruce'), treeTint: [0.3, 0.28, 0.25] }),
+      sample: (x, z) => ({ treeDensity: this.world.biomes.sample(x, z).treeDensity * 0.07 * this.treeRoom(x, z) * prairieTrees(this.world, x, z, 'spruce'), treeTint: [0.3, 0.28, 0.25] }),
       rng: speciesRng(WORLD3D.seed ^ 0x7f4a7c13),
       species: snagSpecies(),
       viewDist: this.treeViewDist,
@@ -2781,7 +2802,7 @@ export class Game {
     this.crashCause = 'bridge';
     for (const st of this.bridgePass) st.under = false; // a clipped pass is not a clean one
     this.heliSim.beginCrash();
-    this.chase.kick(CAMERA.kickStrike); // clipped the truss — same violent read as a tree strike
+    this.chase.kick(CAMERA.kickStrike); // clipped the bridge — same violent read as a tree strike
     this.hud.flashDamage(1);
     this.hud.setAlert(null);
     this.hud.pushComms('warning', 'Clipped the bridge. Mayday, going in!', 'alert');
@@ -2836,7 +2857,7 @@ export class Game {
     const agl = this.heliSim.agl;
     const sink = -this.heliSim.vertSpeed; // + = descending
 
-    // Bridge strike: the airframe clipped the deck, truss, or a bank pier of any bridge. (One O(1)
+    // Bridge strike: the airframe clipped the arch or deck of any bridge. (One O(1)
     // box test per bridge; harmless when there are none.) Threading cleanly UNDER returns false.
     for (const bridge of this.bridges) {
       if (bridge.collider.strike(x, belly, z)) {

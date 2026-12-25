@@ -342,7 +342,7 @@ export class MapEditor {
       if (g) this.add(g);
     }
 
-    // Bridges where roads/towns cross the rivers (truss + deck), built from the sites computed above.
+    // Bridges where roads/towns cross the rivers , built from the sites computed above.
     for (const site of bridgeSites) {
       const bridge = createBridge(site);
       this.add(bridge.group);
