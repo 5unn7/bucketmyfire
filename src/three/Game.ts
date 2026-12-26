@@ -43,6 +43,9 @@ import { WaterSpray } from './vfx/WaterSpray';
 import { DropMarker } from './vfx/DropMarker';
 import { FireHeadMarkers } from './vfx/FireHeadMarkers';
 import { SmokePlume } from './vfx/SmokePlume';
+import { SmokeColumns, type Smoke, type SkyLights } from './vfx/SmokeColumns';
+import { FlameFront } from './vfx/FlameFront';
+import { smokeSheets } from './vfx/smokeBake';
 import { Embers } from './vfx/Embers';
 import { AmbientEmbers } from './vfx/AmbientEmbers';
 import { createSkyDome } from './sky/SkyDome';
@@ -80,7 +83,9 @@ import { seedFires, structurePlan, crewZones, resolveCrewZone, igniteFromPlaceme
 import { ProvinceMode, type TownPin, type ShiftResult } from './province/ProvinceMode';
 import { provinceTownRefs } from './province/buildProvince';
 import { markFlown as markProvinceFlown, recordShift as recordProvinceShift, type ShiftSummary } from './province/career';
-import { WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, BRIDGE, GRADE, TOD_ARC, EROSION, resolveHeliClass } from './config';
+import { WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, BRIDGE, GRADE, TOD_ARC, EROSION, resolveHeliClass,
+  FLAMES,
+} from './config';
 
 // Instrument calibration factors (world units → real-world HUD units). Derived from
 // the FLIGHT caps so the gauges stay consistent if those are retuned.
@@ -154,7 +159,8 @@ export class Game {
   private readonly frame = new FrameContext(); // shared time/wind/sun uniform bus (B0)
   private readonly ripples = new Ripples(); // 8-slot water ripple pool (B1)
   private readonly spray = new WaterSpray(); // pooled water-drop spray (B4/C2)
-  private readonly smoke = new SmokePlume(this.frame); // pooled per-fire smoke plumes (B4); shares the uTime bus
+  private readonly smoke: Smoke; // pooled smoke over every fire
+  private readonly flames: FlameFront | null; // flames over the whole burning area; null = the simple ones per fire
   private readonly embers = new Embers(); // pooled per-fire sparks/embers (cinematic layer)
   private readonly ambientEmbers = new AmbientEmbers(); // subtle drifting amber motes around the camera
   private readonly audio = new HeliAudio(); // procedural rotor drone + scoop/drop/win SFX
@@ -241,6 +247,7 @@ export class Game {
   private washRippleTimer = 0; // throttles the downwash ripple rings under a low heli (C4)
   private sprayAccum = 0; // throttles drop-spray emission to SPRAY.emitInterval
   private netLeaking = false; // latest "pouring water" state (drop OR scrape-slop) → broadcast so peers spray
+  private readonly skyLights: SkyLights; // what the smoke is lit by
   private smokeAccum = 0; // throttles per-fire smoke puff bursts to SMOKE.emitInterval
   private emberAccum = 0; // throttles per-fire ember bursts to EMBERS.emitInterval
   private smokeVeil = 0; // C5: eased blinding-smoke veil opacity (camera-in-plume)
@@ -575,12 +582,18 @@ export class Game {
     for (const m of forwardDepotMeshes) m.position.y += this.drawOffset(m.position.x, m.position.z); // seat on the DRAWN ground
     const groundLevel = fxLevel('ground', tier.current.name);
     const ground = groundLevel === 'off' ? undefined : createGroundSurface(this.world, groundLevel);
+    const fireLevel = fxLevel('fire', tier.current.name);
+    this.smoke = fireLevel === 'off' ? new SmokePlume(this.frame) : new SmokeColumns(this.frame, fireLevel);
+    this.skyLights = { sun: this.sun, sky: hemi };
+    this.flames = fireLevel === 'off' ? null : new FlameFront(this.frame, fireLevel, (x, z) => (this.world.isOverWater(x, z) ? null : this.world.groundHeightAt(x, z) + this.drawOffset(x, z)));
+    if (fireLevel !== 'off') this.heroFire.gain = FLAMES.groundLight;
     const terrain = createTerrain(this.world, Math.round(tier.current.terrainSegments * segmentsMul), this.frame, {
       tex: this.fireField.texture,
       minX: this.fireField.worldMinX,
       minZ: this.fireField.worldMinZ,
       sizeX: this.fireField.worldSizeX,
       sizeZ: this.fireField.worldSizeZ,
+      coals: fireLevel === 'off' ? undefined : smokeSheets(fireLevel === 'high' ? 80 : 56).wisp,
     }, tier.current.name !== 'low', this.erosion ?? undefined, ground); // real PBR ground grain on med/high; low stays fully procedural
     this.scene.add(terrain.mesh);
     // LOAD-PERF: the heavy per-vertex BIOME colour pass is streamed off the boot critical path (the mesh
@@ -970,6 +983,7 @@ export class Game {
     this.fireHeads = new FireHeadMarkers(this.scene); // fire-head chevrons (adds itself to the scene)
     this.scene.add(this.spray.points); // pooled drop-spray particle cloud
     this.scene.add(this.smoke.points); // pooled per-fire smoke plumes
+    if (this.flames) this.scene.add(this.flames.mesh);
     this.scene.add(this.embers.points); // pooled per-fire sparks/embers
     this.scene.add(this.ambientEmbers.points); // subtle ambient amber motes (atmosphere)
 
@@ -1650,7 +1664,8 @@ export class Game {
       const m = this.fireMeshes[i];
       const f = activeFires[i];
       if (f) {
-        m.group.visible = true;
+        m.group.visible = !this.flames;
+        if (this.flames) continue;
         m.group.position.set(f.x, f.y + this.drawOffset(f.x, f.z), f.z);
         m.setIntensity(f.intensity / FIRE3D.maxIntensity);
         m.setSize(f.size); // C3.1: footprint grows with the fire's size class
@@ -1661,6 +1676,7 @@ export class Game {
         m.group.visible = false;
       }
     }
+    this.flames?.update(dt, this.fireSystem.fieldView(), this.chase.camera.position, (x, z) => this.wash.surface * Math.max(0, 1 - Math.hypot(x - washX, z - washZ) / WASH.fanRadius) * WASH.fanStrength);
     // --- Airframe health: a hard-landing IMPACT model only — a high-sink floor contact dents the
     // airframe (toughness divides it), repair grounded/slow at a base. Zero health → crash (instant
     // fail, any mission). Flying low through fire, scraping the bucket, and overspeed no longer cook
@@ -1780,7 +1796,7 @@ export class Game {
         for (let k = 0; k < puffs; k++) this.smoke.emit(s.x, crown, s.z, heat);
       }
     }
-    this.smoke.update(dt, this.wind.vx, this.wind.vz);
+    this.smoke.update(dt, this.wind.vx, this.wind.vz, this.chase.camera, this.skyLights);
 
     // Cinematic embers/sparks — stream up off the flame body of each burning fire, scaled
     // by heat, then integrate the pool (buoyant rise → arc over → bend downwind → twinkle).

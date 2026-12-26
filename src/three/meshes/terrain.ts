@@ -45,6 +45,7 @@ export interface TerrainBurn {
   minZ: number; // worldMin Z (-sizeZ/2)
   sizeX: number; // world extent X
   sizeZ: number; // world extent Z
+  coals?: THREE.Texture; // noise for glowing coal beds instead of an even wash
 }
 
 // Default segments per side (fallback). Higher resolves the carved SHORELINES and
@@ -427,6 +428,7 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
     // no recompile. uBurnMin/uBurnSize map world XZ → the field's 0..1 uv.
     if (burn) {
       shader.uniforms.uBurnTex = { value: burn.tex };
+      if (burn.coals) shader.uniforms.uCoalTex = { value: burn.coals };
       shader.uniforms.uBurnMin = { value: new THREE.Vector2(burn.minX, burn.minZ) };
       shader.uniforms.uBurnSize = { value: new THREE.Vector2(burn.sizeX, burn.sizeZ) };
     }
@@ -473,6 +475,7 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
         varying vec3 vTerrN;
         ${frame ? 'uniform float uTime, uCloudScale, uCloudSpeed, uCloudLo, uCloudHi, uCloudDark; uniform vec2 uWind;' : ''}
         ${burn ? 'uniform sampler2D uBurnTex; uniform vec2 uBurnMin, uBurnSize;' : ''}
+        ${burn?.coals ? `uniform sampler2D uCoalTex;${frame ? '' : ' uniform float uTime;'}` : ''}
         ${eroded ? 'uniform sampler2D uEroTex; uniform vec4 uEroMap; uniform vec3 uScree;' : ''}
         ${textured ? 'uniform sampler2D uGroundTex, uRockTex, uScorchTex; uniform float uTexScale, uGroundStr, uGroundMid, uRockStr, uRockBright, uScorchStr;' : ''}
         ${ground ? GROUND_PARS : ''}
@@ -599,7 +602,18 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
             diffuseColor.rgb = mix(diffuseColor.rgb, charCol, burnAmt * 0.9);
             // Ember underglow on actively-burning ground (HDR > 1 → feeds bloom): a deep orange-red
             // that brightens with heat, so the live front reads as a glowing continuous band.
-            totalEmissiveRadiance += vec3(2.6, 0.62, 0.10) * heat * heat * 1.35;
+            ${
+              burn.coals
+                ? /* glsl */ `
+            // Black ash with scattered beds of coal that breathe out of step, not an even wash.
+            float c1 = texture2D(uCoalTex, vTerrWorld.xz * 0.045).r;
+            float c2 = texture2D(uCoalTex, vTerrWorld.zx * 0.13 + 0.4).g;
+            float ember = smoothstep(0.6, 0.8, c1 * 0.55 + c2 * 0.5) * smoothstep(0.35, 0.65, texture2D(uCoalTex, vTerrWorld.xz * 0.011).b);
+            float breath = 0.65 + 0.35 * sin(uTime * 1.7 + c2 * 25.0);
+            float bed = smoothstep(0.08, 0.6, heat);
+            totalEmissiveRadiance += vec3(2.4, 0.42, 0.05) * bed * (ember * breath * 1.6 + 0.035);`
+                : 'totalEmissiveRadiance += vec3(2.6, 0.62, 0.10) * heat * heat * 1.35;'
+            }
           }
         }`
             : ''
@@ -608,5 +622,5 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
       );
   };
   material.customProgramCacheKey = () =>
-    `bmf-terrain-detail-v7${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? '-burn' : ''}${textured ? '-tex' : ''}`;
+    `bmf-terrain-detail-v7${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}`;
 }

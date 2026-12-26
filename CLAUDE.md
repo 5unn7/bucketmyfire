@@ -335,6 +335,9 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
 - `meshes/groundSurface.ts` (fx `ground`) — height-blended splatting over tiles painted at load (`world/groundTiles.ts`:
   brush, bedrock). `meshes/foliageCards.ts` (fx `trees`) — alpha-tested branch cards with the cone trees' exact collision.
 
+- `vfx/SmokeColumns.ts` + `vfx/FlameFront.ts` (fx `fire`) — six-way-lit smoke puffs (lightmaps baked at load, `vfx/smokeBake.ts`) riding an
+  entraining, wind-bent plume, and flame tongues on every burning cell of the fire field. Tuned in `PLUME`/`FLAMES`; `off` = `SmokePlume` + `FireMesh`.
+
 **Mobile-60fps invariants** (from the roadmap, enforce them): heavy generation is
 one-time at load; per-frame work is O(1); **no shader recompiles after load** (fixed
 light pools, fixed-size uniform arrays — e.g. `RIPPLE_SLOTS`, `SPRAY.max`); DPR is the one

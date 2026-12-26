@@ -20,6 +20,9 @@ export interface FireLightTarget {
 export class HeroFireLights {
   private readonly lights: THREE.PointLight[] = [];
 
+  /** Share of the full intensity (the realistic flames light the scene themselves, so they need less). */
+  gain = 1;
+
   constructor(scene: THREE.Scene) {
     for (let i = 0; i < FIRELIGHT.count; i++) {
       const light = new THREE.PointLight(FIRELIGHT.color, 0, FIRELIGHT.distance, FIRELIGHT.decay);
@@ -57,7 +60,7 @@ export class HeroFireLights {
       // the glow doesn't visibly pulse on a loop. `f.intensity` is the fire's heat
       // (intensity × size) → a bigger blaze throws more, reachier light.
       const flick = 1 + FIRELIGHT.flicker * fnoise(elapsed * 2.2 + i * 17.3);
-      light.intensity = FIRELIGHT.intensity * f.intensity * flick;
+      light.intensity = FIRELIGHT.intensity * this.gain * f.intensity * flick;
       light.distance = FIRELIGHT.distance * (0.7 + 0.5 * f.intensity); // hotter → reaches farther
     }
   }

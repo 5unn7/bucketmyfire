@@ -1737,6 +1737,39 @@ export const SMOKE = {
   flickerSpeed: 7, // temporal frequency of that base flicker (Hz-ish)
 } as const;
 
+// Smoke columns behind the "Fire and smoke" setting (vfx/SmokeColumns.ts); SMOKE above drives the plain version.
+export const PLUME = {
+  max: { low: 520, high: 1400 }, // puffs alive at once (under 4096: the depth sort packs the slot in 12 bits)
+  life: 23, // seconds a hot fire's puff lasts
+  rise: 17, // climb speed off a hot fire (units/s)
+  slowHeight: 26, // height over which the climb starts to slow (it falls with the cube root)
+  entrain: 0.17, // how fast the column widens: radius gained per unit climbed
+  seat: 13, // width of the column where it leaves a big fire
+  wind: 13, // drift at full wind (units/s)…
+  shearHeight: 90, // …which strengthens with height over this scale, bending the column over
+  shearMax: 1.8,
+  opacity: 0.9, // of a fresh puff
+  soot: 0x2a2522, // smoke colour straight off a hot fire
+  ash: 0x9a938a, // …and once it has climbed and thinned
+  sunGain: 0.95, // share of the scene's sun and sky light the smoke picks up
+  skyGain: 0.6,
+  fireGlow: 0xff5a14,
+  fireGlowGain: 1.5, // light from the flames on the smoke's underside…
+  fireGlowHeight: 9, // …fading out over this height
+} as const;
+
+// Flames behind the same setting (vfx/FlameFront.ts): tongues over every burning cell of the fire field.
+export const FLAMES = {
+  max: { low: 260, high: 700 }, // tongues alive at once
+  perCell: 4, // tongues on each burning cell while the pool lasts
+  minHeat: 0.06, // cells cooler than this only smoulder
+  height: 17, // tallest tongues over a fully hot cell (the canopy is about 8)
+  gain: 0.8, // brightness; above 1 feeds the bloom
+  hide: 0.88, // how much of the background a flame covers
+  refresh: 0.15, // seconds between re-reading the fire field
+  groundLight: 0.22, // share of FIRELIGHT.intensity once the flames carry the scene themselves
+} as const;
+
 // Heat haze / refraction (Track B4). The classic "this is HOT" shimmer: a subtle screen-space
 // refraction over the rising hot air above each fire. A LATE post pass (after tonemap) warps the
 // image UVs by panning value-noise, masked to a soft, UPWARD-biased lobe over the hottest on-screen

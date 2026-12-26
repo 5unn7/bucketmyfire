@@ -55,6 +55,13 @@ export const FX = [
     icon: 'sun',
     byTier: { low: 'off', med: 'low', high: 'high' },
   },
+  {
+    id: 'fire',
+    label: 'Fire and smoke',
+    sub: 'Flames, coals, smoke columns',
+    icon: 'fire',
+    byTier: { low: 'off', med: 'low', high: 'high' },
+  },
 ] as const satisfies readonly FxDef[];
 
 export type FxId = (typeof FX)[number]['id'];
