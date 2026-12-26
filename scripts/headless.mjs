@@ -31,13 +31,14 @@ const SHADER_RE = /THREE\.WebGLProgram|Shader Error|shader.*(compile|link)|GL_IN
 // The front door ('/') fires best-effort live-wildfire fetches (CIFFC/CWFIS/GWIS) + CARTO/Natural-Earth
 // map tiles; their failure is handled honestly in-page (degrades to "unavailable"), so a third-party
 // outage or a network-restricted CI runner must NOT false-fail this shader/boot gate — allowlist those
-// hosts. The hostname clauses only match when Chromium puts the URL in the message; a network-LAYER
+// hosts. Chromium leaves the URL out of the message ("the server responded with a status of 400 ()"), so
+// `boot` appends it: a host here is matched by name, and any other failure says what failed. A network-LAYER
 // failure (CORS / DNS / blocked egress, common on a CI runner) logs a URL-less "Failed to load
 // resource: net::ERR_*", so we allowlist that whole class too. Safe: the per-route DOM render
 // assertions (buttons / text / canvas present) stay authoritative, so a genuinely blank or crashed page
 // still fails — only the benign resource-load network noise is silenced, never a real boot/shader bug.
 const BENIGN_RE =
-  /favicon|og-image|apple-touch|manifest\.json|site\.webmanifest|cloudflareinsights|supabase|leaderboard|robots\.txt|ciffc|cwfis|cartocdn|basemaps|Failed to load resource: net::ERR_/i;
+  /favicon|og-image|apple-touch|manifest\.json|site\.webmanifest|cloudflareinsights|supabase|leaderboard|robots\.txt|ciffc|cwfis|cartocdn|basemaps|ies-ows\.jrc\.ec\.europa\.eu|geo\.weather\.gc\.ca|arcgisonline|Failed to load resource: net::ERR_/i;
 
 /** Split collected console/page messages into fatal shader errors vs. other (non-benign) errors. */
 export function classify(messages) {
@@ -56,7 +57,10 @@ export async function boot(browser, { url, viewport = { width: 1280, height: 720
   const page = await ctx.newPage();
   const messages = [];
   page.on('console', (m) => {
-    if (m.type() === 'error') messages.push(m.text().slice(0, 300));
+    if (m.type() !== 'error') return;
+    const text = m.text().slice(0, 300);
+    const from = /^Failed to load resource/.test(text) && m.location().url;
+    messages.push(from ? `${text} ${from.slice(0, 200)}` : text);
   });
   page.on('pageerror', (e) => messages.push('PAGEERROR ' + String((e && e.stack) || e).slice(0, 300)));
   page.on('crash', () => messages.push('PAGE CRASH'));
