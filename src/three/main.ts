@@ -138,14 +138,13 @@ function routeMission(): void {
     return;
   }
 
-  // The linear campaign is retired — the Living Province is the game's one open-world mode now. A
-  // resolvable `?m=<id>` is still honoured (none exist today), but headless QA (`?autostart`) and any
-  // stale campaign deep-link both boot the province so the harness + old bookmarks land on a live game.
+  // `?m=<id>` flies a mission (maps/<region>/missions.ts), name-gated like the open-world modes. Headless QA
+  // (`?autostart`) and links to missions that no longer exist boot the province, so they land on a live game.
   const selectedId = params.get('m');
   const selected = selectedId ? missionById(selectedId) : undefined;
 
   if (selected) {
-    bootMission(selected);
+    bootNamed(() => selected);
   } else if (shouldAutostart() || selectedId) {
     bootMission(buildProvince(new Date(), params.get('region') ?? undefined));
   } else if (hasNamedProfile()) {

@@ -528,7 +528,9 @@ export class Game {
     // crew LZs get a NARROW cleared patch so the heli can set its skids down without the canopy in the way.
     // A landing LZ clears a WIDE patch (no trees beside the skids); a LOW-HOVER drill spot clears only a
     // TIGHT hole (`lowHoverClearRadius`) so the conifer ring stands close — drifting into it strikes the rotor.
-    const lzClearings = this.crewZones.map((z) => ({ x: z.x, z: z.z, radius: z.lowHover ? MISSIONS.lowHoverClearRadius : MISSIONS.lzClearRadius }));
+    // Pop-up rescues (`addZone` beats) appear mid-mission but the forest is built once, so clear their spots now.
+    const popUpZones = (this.mission.script ?? []).flatMap((b) => b.actions).flatMap((a) => (a.do === 'addZone' ? [this.settleCrewZone(resolveCrewZone(this.world, a.zone))] : []));
+    const lzClearings = [...this.crewZones, ...popUpZones].map((z) => ({ x: z.x, z: z.z, radius: z.lowHover ? MISSIONS.lowHoverClearRadius : MISSIONS.lzClearRadius }));
     // Bridge decks and their tracks stay clear of trees too, so nothing grows up through the road.
     const tracks = bridgeSites.flatMap(approachTracks);
     const bridgeClearings = [
@@ -2340,16 +2342,7 @@ export class Game {
       console.warn('[mission] addZone fired but this mission has no crew transport — give it a base `zones` endpoint to enable pop-up rescues.');
       return;
     }
-    const base = resolveCrewZone(this.world, spec);
-    const depot = this.depotXZ;
-    const pad = this.helipadXZ;
-    let refined: CrewZone;
-    if (depot && pad && Math.hypot(base.x - depot.x, base.z - depot.z) < 2) {
-      refined = { ...base, x: pad.x, z: pad.z }; // a base endpoint boards on the cold-start helipad
-    } else {
-      const spot = this.findFlatSpotNear(base.x, base.z, 10);
-      refined = { ...base, x: spot.x, z: spot.z };
-    }
+    const refined = this.settleCrewZone(resolveCrewZone(this.world, spec));
     const gy = this.world.groundHeightAt(refined.x, refined.z);
     const lz = createLandingZone(!refined.single, MISSIONS.zoneSmoke, refined.single); // a base endpoint sits on the helipad → beacon-only
     lz.group.position.set(refined.x, gy, refined.z);
@@ -3059,7 +3052,8 @@ export class Game {
     // When the heli is on the deck the slung load isn't dangling under the belly — a ground crew lays
     // it out on the pad just ahead of the nose, line slack. While AGL is below `parkAgl` we PARK the
     // bucket there (upright, motion zeroed) and hand back to the pendulum once it lifts off.
-    const onGround = this.heliSim.agl < BUCKET3D.parkAgl;
+    // Never over water: a full descent there is a scoop, and parking the bucket would stop it filling.
+    const onGround = this.heliSim.agl < BUCKET3D.parkAgl && !this.world.isOverWater(this.heliSim.position.x, this.heliSim.position.z);
     let dipping = false;
     if (onGround) {
       const fx = Math.cos(this.heliSim.yaw);
@@ -3299,15 +3293,18 @@ export class Game {
    * ring so the skids meet level ground rather than a slope. Deterministic from the world seed.
    */
   private resolveCrewZones(): CrewZone[] {
+    return crewZones(this.world, this.mission).map((z) => this.settleCrewZone(z));
+  }
+
+  /** One endpoint of the above; also used for pop-up rescues, so their cleared patch and marker agree. */
+  private settleCrewZone(z: CrewZone): CrewZone {
     const depot = this.depotXZ;
     const pad = this.helipadXZ;
-    return crewZones(this.world, this.mission).map((z) => {
-      if (depot && pad && Math.hypot(z.x - depot.x, z.z - depot.z) < 2) {
-        return { ...z, x: pad.x, z: pad.z }; // the base zone boards/disembarks on the helipad
-      }
-      const spot = this.findFlatSpotNear(z.x, z.z, 10);
-      return { ...z, x: spot.x, z: spot.z };
-    });
+    if (depot && pad && Math.hypot(z.x - depot.x, z.z - depot.z) < 2) {
+      return { ...z, x: pad.x, z: pad.z }; // the base zone boards/disembarks on the helipad
+    }
+    const spot = this.findFlatSpotNear(z.x, z.z, 10);
+    return { ...z, x: spot.x, z: spot.z };
   }
 
   /** Flattest dry spot in a small ring around (cx,cz) — keeps a crew LZ near its nominal point but

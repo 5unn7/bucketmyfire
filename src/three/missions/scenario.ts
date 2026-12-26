@@ -106,9 +106,9 @@ function zonePoint(world: World, z: ZonePlacement): { x: number; z: number } {
  *  resolution AND the `addZone` beat, so a mid-mission pop-up rescue lands with the same vocabulary. */
 export function resolveCrewZone(world: World, z: ZonePlacement): CrewZone {
   let pt = zonePoint(world, z);
-  // Low-hover spots must always be on land — a clearing over a lake makes no sense.
+  // A zone away from the depot must always be on land: you cannot land on, or rope into, a lake.
   // Walk outward in rings until we find dry ground (or keep the original if none found nearby).
-  if (z.lowHover && world.isOverWater(pt.x, pt.z)) {
+  if (z.at !== 'depot' && world.isOverWater(pt.x, pt.z)) {
     outer: for (let r = 20; r <= 200; r += 20) {
       for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
         const cx = pt.x + Math.cos(a) * r;

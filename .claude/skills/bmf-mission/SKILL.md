@@ -5,7 +5,7 @@ description: >-
   mission, tweak an existing one, add an objective or fail/lose condition, place fires (spot /
   cluster / head-fire line / near a community), set up a crew-insertion or evacuation
   (slung-basket) mission, enable fuel/range pressure, add reactive radio-comms "beats", or change
-  the difficulty ramp. Missions are DATA: a `MissionDef` in `src/three/missions/catalog.ts` (pure
+  the difficulty ramp. Missions are DATA: a `MissionDef` in `src/three/maps/saskatchewan/missions.ts` (pure
   scenario — seed, placements, win/lose), with mechanic VALUES living separately in `config.ts`
   (`MISSIONS`). This skill covers the placement vocabulary, the objective/fail kinds, the
   scripted-beat system, the linear-unlock/page-reload model, and the mandatory completability
@@ -16,14 +16,14 @@ description: >-
 # Authoring a bucketmyfire mission
 
 A mission is **authored data**, not code. The campaign is the `CAMPAIGN: MissionDef[]` array in
-[src/three/missions/catalog.ts](../../../src/three/missions/catalog.ts). `Game` resolves a def's
+[src/three/maps/saskatchewan/missions.ts](../../../src/three/maps/saskatchewan/missions.ts). `Game` resolves a def's
 placement specs against the seeded `World`, then feeds a per-frame `MissionSignals` snapshot to
 the pure `MissionRuntime`, which decides win/lose. You almost never touch the runtime — you write
 a `MissionDef`.
 
 ## The one rule that keeps the layers clean
 
-- **`MissionDef` (catalog.ts) = SCENARIO only**: which seeded world, where the fires/crews/
+- **`MissionDef` (maps/<region>/missions.ts) = SCENARIO only**: which seeded world, where the fires/crews/
   structures sit, and the win/lose rules. No physics or visual numbers.
 - **`config.ts` `MISSIONS` = MECHANIC VALUES only**: LZ radius, crew dwell seconds, fuel burn
   rates, refuel radius. Shared by every mission.
@@ -101,7 +101,7 @@ DOM/audio/world.
 
 ## The recipe
 
-1. **Append a `MissionDef`** to `CAMPAIGN` in `catalog.ts`. Set `index` = the next integer
+1. **Append a `MissionDef`** to `missions` in `maps/<region>/missions.ts`. Set `index` = the next integer
    (linear unlock depends on it) and pick a **fresh `seed`** so the map feels distinct.
 2. **Place** fires/structures/zones relative to named features (above). Match `objectives` to the
    fantasy in `brief`, and add `fails` for stakes. Crew mission → `payload:'crew'` + `zones`;
