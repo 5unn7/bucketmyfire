@@ -21,6 +21,8 @@ export interface LandingZoneMesh {
    * the heli is parked on the pad — the green home column otherwise shoots straight up through the
    * parked airframe. Independent of `setState`, so ordering between the two never matters. */
   setBeaconVisible(visible: boolean): void;
+  /** Glow for finding it from afar, plain paint once you are there: `d` = distance to the camera. Call after `setState`. */
+  setViewDistance(d: number): void;
 }
 
 // Pass `home: true` for the reusable BASE pad — it then renders a distinct green, ALWAYS lit, so
@@ -81,6 +83,8 @@ export function createLandingZone(home = false, accent: number = MISSIONS.zoneSm
   // a per-frame `setState('home')` can't stomp the override and vice-versa.
   let beaconWanted = true;
   let beaconShown = true;
+  let glow = 0; // the current state's full glow and column strength, before distance fades them
+  let column = 0;
   const applyBeacon = (): void => {
     beacon.visible = beaconWanted && beaconShown;
   };
@@ -124,6 +128,8 @@ export function createLandingZone(home = false, accent: number = MISSIONS.zoneSm
       beaconWanted = on;
       beaconMat.opacity = on ? 0.34 : 0;
     }
+    glow = ringMat.emissiveIntensity;
+    column = beaconMat.opacity;
     applyBeacon();
   }
 
@@ -132,6 +138,12 @@ export function createLandingZone(home = false, accent: number = MISSIONS.zoneSm
     applyBeacon();
   }
 
+  function setViewDistance(d: number): void {
+    const far = THREE.MathUtils.smoothstep(d, MISSIONS.zoneGlowNear, MISSIONS.zoneGlowFar);
+    ringMat.emissiveIntensity = glow * (0.12 + 0.88 * far);
+    beaconMat.opacity = column * far;
+  }
+
   setState(home ? 'home' : 'inactive');
-  return { group, setState, setBeaconVisible };
+  return { group, setState, setBeaconVisible, setViewDistance };
 }

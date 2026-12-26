@@ -38,6 +38,7 @@ import {
 import { FIELD_GROUPS, REPORTED_FIELD_GROUPS, responseType, type FieldGroup } from '../../livefire/fields';
 import { filterReportedRegion, filterRegionHotspots, regionValue, parseRegion, regionOptions, deriveRegionStats, countryLabel, COUNTRIES, smokeForecastFrames, forecastLeadLabel } from '../../livefire/normalize';
 import { LIVEFIRE } from '../../config';
+import { injectMissionListStyles, missionListHtml } from '../missionList';
 import type { Hotspot, ReportedFire, ReportedFeed, FireHistoryPoint, FireActivity, FireStage, NationalSummary, BurnFeed, FeedMeta, LiveFireFeed, CountryFilter, RegionFilter, RegionStats } from '../../livefire/types';
 import type { LiveMapView, FireLayer, BasemapMode } from '../../livefire/view';
 import { BASEMAP_ORDER } from '../../livefire/view';
@@ -59,8 +60,7 @@ function currentProfile(): Profile {
 let menuCatalog: MissionDef[] = [];
 let activeOverlay: { key: string; close: () => void } | null = null;
 
-/** HomeScreen seeds the catalog the Board reads. The 8-mission campaign retired (the province is the
- *  game now), so this is empty today — kept as the seam the Board + any future map content read. */
+/** HomeScreen seeds the catalog the Board reads. */
 export function setMenuCatalog(catalog: MissionDef[]): void {
   menuCatalog = catalog;
 }
@@ -76,6 +76,8 @@ export function navigateRail(key: string): void {
       return; // hub is underneath
     case 'hangar':
       return openHangar();
+    case 'missions':
+      return openMissions();
     case 'coop':
       return openCoop();
     case 'solo':
@@ -224,10 +226,12 @@ function wireCarousel(root: HTMLElement, initial: number, onActive?: (i: number)
   return center;
 }
 
-// The 8-mission CAMPAIGN region→mission pickers (openCampaign / openMissions) were removed in the
-// Living Province cutover — the province is the front door now (the home hero + the Open Skies lobby),
-// and the campaign mission DATA is gone (maps/saskatchewan has no `missions`). The Hangar + Open Skies
-// lobby below are unchanged.
+// ============================ MISSIONS ============================
+/** The mission list. Each row is a link that boots `?m=<id>`; missions unlock in order. */
+export function openMissions(): void {
+  injectMissionListStyles();
+  overlay('missions', 'Missions', missionListHtml());
+}
 
 // ============================ HANGAR ============================
 export function openHangar(): void {

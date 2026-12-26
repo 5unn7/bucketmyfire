@@ -26,6 +26,7 @@ export class EndScreen {
   private missionIndex = -1; // 0-based campaign order (→ "Mission N / total" meta line); -1 = not a campaign mission
   private missionPlace = ''; // the home base / community name (→ the meta line); '' when unpinned
   private isCampaign = false; // true → this run is one of the 8 linear missions (drives the "N / total" + best bar)
+  private fireOut = true; // winning this mission means every fire is out (picks the closing line)
   private prevBest: number | null = null; // best score BEFORE this run — captured at briefing so the debrief can show the delta + "NEW BEST"
   private banner?: HTMLDivElement;
 
@@ -43,6 +44,7 @@ export class EndScreen {
   setContext(def: MissionDef): void {
     this.missionName = def.name;
     this.missionIndex = def.index;
+    this.fireOut = def.objectives.some((o) => o.kind === 'extinguishAll');
     this.missionPlace = def.places?.base ?? '';
     this.isCampaign = CAMPAIGN.some((m) => m.id === def.id);
     this.prevBest = bestScore(def.id); // null for a first clear; for a Daily Burn replay, the prior day-record to beat
@@ -133,6 +135,8 @@ export class EndScreen {
       } else if (d && d.structTotal > 0 && d.structSaved < d.structTotal) {
         const lost = d.structTotal - d.structSaved;
         sub = `We held the line, ${who}. The fire still took ${lost === 1 ? 'one' : lost}, but the town's standing.`;
+      } else if (!this.fireOut) {
+        sub = `Job done, ${who}. That's how it's done.`; // crew + burn-line jobs win with the fire still going
       } else if (stars >= 3) {
         sub = `Now THAT was flying, ${who}. Knocked down clean. Not a wisp left.`;
       } else {
@@ -222,6 +226,8 @@ export class EndScreen {
       if (s.won && this.end.hasNext) row.appendChild(bannerButton('NEXT ▸', 'primary', this.end.onNext));
       if (!s.won && !this.end.noRetry) row.appendChild(bannerButton('↻ RETRY', 'primary', this.end.onRetry));
       row.appendChild(bannerButton('MENU', 'ghost', this.end.onMenu));
+      // Short viewports (a phone on its side) can't fit the breakdown: pin the next move so it never needs a scroll.
+      if (shortVp) Object.assign(row.style, { position: 'sticky', bottom: '-13px', zIndex: '1', margin: '12px -22px 0', padding: '10px 22px', background: UI.cardGlassDeep });
       card.appendChild(row);
       // Secondary row — leaderboard + share (the free viral loop; OG tags already unfurl the link).
       const row2 = el('div', { display: 'flex', gap: '10px', justifyContent: 'center', marginTop: shortVp ? '8px' : '10px', flexWrap: 'wrap' });

@@ -48,7 +48,7 @@ a bucket that swings and lags) — all holding 60fps on mobile browsers.
 > `docs/FRONT-DOOR-PLAN.md` / `docs/CONTENT-STRATEGY.md` / `docs/livefire-honest-window-design.md`
 > plans.
 
-> **The game is the open-world "Living Province."** One play mode: an endless fight where dispatch
+> **The game is the open-world "Living Province."** The main mode (beside eight short missions, `?m=<id>`): an endless fight where dispatch
 > calls emerge over a climbing fire-weather curve and you hold the province's towns. It runs as
 > **Open Skies** (`?ffa`, shared daily-seed map, ghost pilots, live board), the **Living Province**
 > (`?province`, the same shared fight with a dispatch director + onboarding arc), or a private
@@ -189,7 +189,7 @@ main.ts (renderer + loop + QualityTier + Composer + campaign router)
        ├─ lighting/ .......... pooled hero fire point-lights (no recompiles)
        ├─ render/ ............ FrameContext (shared uniforms) + QualityTier + FireFieldTexture
        ├─ province/ .......... the GAME MODE: open-world dispatch (buildProvince · ProvinceMode · DispatchDirector · career · OnboardingScript)
-       ├─ missions/ .......... scenario plumbing (types/scenario/runtime/director) + freeforall + factory/ + oracle; catalog assembles 0 campaign missions now
+       ├─ missions/ .......... scenario plumbing (types/scenario/runtime/director) + freeforall + factory/ + oracle; catalog assembles the 8 Saskatchewan missions
        ├─ livefire/ .......... CIFFC+CWFIS real-data layer (client/normalize/fields) + the Leaflet FireMap (shared with the front door)
        ├─ leaderboard/ ....... env-gated Supabase client (plain fetch) + cloudSave; Open Skies adds a realtime shared lobby
        ├─ ui/ ................ HUD, home hub, onboarding/coach, leaderboard, profile/picker (the same builders the front door reuses)
@@ -363,7 +363,7 @@ PBR material struct is built before the latter, so patching there renders white.
 
 ### The Living Province (the game) — `src/three/province/`
 
-The game's one mode is an endless open-world fight over a seeded `World`.
+The game's main mode is an endless open-world fight over a seeded `World`.
 `province/buildProvince.ts` (`isProvinceId`) assembles the scenario; `ProvinceMode` +
 `DispatchDirector.ts` emit dispatch calls over a climbing fire-weather curve while you hold the
 province's towns; `career.ts` (`isOnboarded`) gates a new pilot's guided first shift
@@ -387,9 +387,11 @@ a per-frame `MissionSignals` snapshot to `missions/MissionRuntime.ts` (latches o
 `missions/oracle.ts` is the engine-agnostic "perfect player" trust anchor, and `missions/factory/`
 (`archetypes.ts` parametric templates · `generateMission` · `MapContext.ts`) deterministically
 produces `MissionDef`s; `verify:campaign` + `verify:province` prove completability OFFLINE across
-seeds — never run the oracle on a phone. `missions/catalog.ts` exports `CAMPAIGN = allMissions()`,
-which is empty today (no map ships hand-authored missions), so a `?m=<id>` deep-link or `?autostart`
-falls through to the province — old bookmarks + the headless QA harness still land on a live game.
+seeds — never run the oracle on a phone. `missions/catalog.ts` exports `CAMPAIGN = allMissions()`:
+eight short missions in `maps/saskatchewan/missions.ts` (water, crew landings, low hovers, evacuation, backburn, a two-job
+finale), listed by `ui/missionList.ts` in the hub's Missions tab and on `/campaign/`. Place them by town id + unit offsets, never
+coordinates, so they survive map changes. `verify:campaign` flies each with a human-paced pilot (`oracle.runPaced`) and also
+fails if doing nothing wins. An unknown `?m=<id>` falls through to the province, so old bookmarks still land on a live game.
 
 **3 helicopters are playable** (`meshes/heliModels.ts` registry + `ui/profile.ts` picker; physics is
 shared; unlock via career points OR spending wallet points). Audio is `audio/HeliAudio.ts` (a recorded

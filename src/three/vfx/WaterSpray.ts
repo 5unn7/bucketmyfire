@@ -6,8 +6,8 @@ import { SPRAY } from '../config';
  * pours a cloud of droplets from its mouth that fall under gravity and die on impact
  * with the surface below. It is ONE pooled `THREE.Points` added to the scene once: a
  * fixed-size ring buffer of `SPRAY.max` particles, recycled on emit — so there are no
- * per-frame allocations and no scene-graph churn. Each droplet is a soft procedural
- * disc drawn in the fragment shader (no texture, no binary asset), fading with its life.
+ * per-frame allocations and no scene-graph churn. Each particle is a few threads of
+ * water drawn in the fragment shader (no texture); where one lands, some turn into mist that spreads and hangs.
  *
  * Engine-touching by nature (it owns a Points mesh), so it lives outside `sim/`; the
  * gameplay layer just calls `emit()` while dropping and `update()` every frame.
@@ -20,6 +20,9 @@ export class WaterSpray {
   private readonly life: Float32Array; // remaining seconds (≤0 = dead)
   private readonly aLife: Float32Array; // 0..1 normalized life → shader (size + alpha)
   private readonly aSize: Float32Array; // per-particle base size jitter
+  private readonly aMist: Float32Array; // 0 = falling water, 1 = the mist it throws up where it lands
+  private readonly mistAttr: THREE.BufferAttribute;
+  private readonly light = { value: new THREE.Color(0.5, 0.5, 0.5) }; // daylight on the water, from the live sun and sky
   private cursor = 0; // ring-buffer write head
 
   private readonly posAttr: THREE.BufferAttribute;
@@ -33,6 +36,7 @@ export class WaterSpray {
     this.life = new Float32Array(n);
     this.aLife = new Float32Array(n);
     this.aSize = new Float32Array(n);
+    this.aMist = new Float32Array(n);
     // Park every particle dead and far below so it never shows until emitted.
     for (let i = 0; i < n; i++) this.positions[i * 3 + 1] = -9999;
 
@@ -40,49 +44,63 @@ export class WaterSpray {
     this.posAttr = new THREE.BufferAttribute(this.positions, 3).setUsage(THREE.DynamicDrawUsage);
     this.lifeAttr = new THREE.BufferAttribute(this.aLife, 1).setUsage(THREE.DynamicDrawUsage);
     this.sizeAttr = new THREE.BufferAttribute(this.aSize, 1).setUsage(THREE.DynamicDrawUsage);
+    this.mistAttr = new THREE.BufferAttribute(this.aMist, 1).setUsage(THREE.DynamicDrawUsage);
     geom.setAttribute('position', this.posAttr);
+    geom.setAttribute('aMist', this.mistAttr);
     geom.setAttribute('aLife', this.lifeAttr);
     geom.setAttribute('aSize', this.sizeAttr);
 
     const material = new THREE.ShaderMaterial({
-      uniforms: { uColor: { value: new THREE.Color(SPRAY.color) } },
+      uniforms: { uColor: { value: new THREE.Color(SPRAY.color) }, uLight: this.light },
       transparent: true,
       depthWrite: false, // droplets don't occlude each other or write depth
       vertexShader: /* glsl */ `
         attribute float aLife;
         attribute float aSize;
+        attribute float aMist;
         varying float vLife;
-        varying float vSize;
+        varying float vMist;
+        varying float vSeed;
         void main() {
           vLife = aLife;
-          vSize = aSize;
+          vMist = aMist;
+          vSeed = fract(aSize * 91.7);
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          // Size attenuation: shrink with distance; a fresh droplet is fattest, thinning
-          // as it ages (a stretching falling streak), so the sheet tapers as it descends.
-          gl_PointSize = aSize * (0.55 + 0.45 * aLife) * (340.0 / max(-mv.z, 1.0));
+          // Both open out as they age: falling water breaks up into a wider, thinner sheet, and mist spreads.
+          float grow = mix(1.6 - 0.9 * aLife, 2.1 - 1.4 * aLife, aMist);
+          gl_PointSize = aSize * grow * (340.0 / max(-mv.z, 1.0));
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 uColor;
+        uniform vec3 uLight;
         varying float vLife;
-        varying float vSize;
+        varying float vMist;
+        varying float vSeed;
         void main() {
-          // Vertical STREAK, not a round dot: squash x so the falloff is narrow across
-          // and long down → a curtain of falling water rather than scattered beads.
           vec2 d = gl_PointCoord - vec2(0.5);
-          float r = length(vec2(d.x * 2.6, d.y));
-          if (r > 0.5) discard;
-          float soft = smoothstep(0.5, 0.05, r);
-          // A bright specular-ish core down the spine of each streak (water catching light).
-          float core = smoothstep(0.16, 0.0, abs(d.x * 2.6)) * smoothstep(0.5, 0.1, abs(d.y));
-          vec3 col = uColor + core * 0.35;
-          float a = (soft * 0.85 + core * 0.5) * clamp(vLife, 0.0, 1.0);
-          gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
+          float a;
+          if (vMist > 0.5) {
+            a = smoothstep(0.5, 0.0, length(d)) * 0.13 * vLife;
+          } else {
+            // A handful of thin threads per sprite, each its own length, so the drop reads as strings of water.
+            float x = gl_PointCoord.x * 7.0 + vSeed * 13.0;
+            float h = fract(sin(floor(x) * 127.1 + vSeed * 311.7) * 43758.5);
+            float thread = smoothstep(0.5, 0.08, abs(fract(x) - 0.5));
+            float reach = smoothstep(0.5 * (0.45 + 0.55 * h), 0.05, abs(d.y + (h - 0.5) * 0.25));
+            float body = smoothstep(0.5, 0.0, length(vec2(d.x * 1.9, d.y)));
+            a = body * (0.035 + thread * reach * h * h * 0.8) * smoothstep(0.0, 0.35, vLife);
+          }
+          if (a < 0.004) discard;
+          gl_FragColor = vec4(uColor * uLight, a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }`,
     });
 
     this.points = new THREE.Points(geom, material);
     this.points.name = 'WaterSpray';
+    this.points.renderOrder = 2; // the lakes are see-through too: draw after them, or a drop over water vanishes
     this.points.frustumCulled = false; // particles span a moving volume; skip the cull test
   }
 
@@ -104,7 +122,15 @@ export class WaterSpray {
       this.velocities[p + 2] = heliVz * SPRAY.inherit + (Math.random() - 0.5) * SPRAY.spread;
       this.life[i] = SPRAY.life * (0.8 + Math.random() * 0.4);
       this.aSize[i] = SPRAY.size * (0.7 + Math.random() * 0.6);
+      this.aMist[i] = 0;
     }
+  }
+
+  /** Light the water like everything else in the scene, so it is white at noon and dim at dusk instead of glowing. */
+  setLight(sun: THREE.DirectionalLight, sky: THREE.HemisphereLight): void {
+    const s = sun.intensity * 0.8; // backlit drops scatter most of it on
+    const k = sky.intensity;
+    this.light.value.setRGB((sun.color.r * s + sky.color.r * k) / Math.PI, (sun.color.g * s + sky.color.g * k) / Math.PI, (sun.color.b * s + sky.color.b * k) / Math.PI);
   }
 
   /**
@@ -127,7 +153,15 @@ export class WaterSpray {
         continue;
       }
       const p = i * 3;
-      this.velocities[p + 1] -= SPRAY.gravity * dt;
+      if (this.aMist[i]) {
+        const slow = Math.exp(-2.2 * dt); // mist hangs: it loses its push and barely settles
+        this.velocities[p] *= slow;
+        this.velocities[p + 1] = this.velocities[p + 1] * slow - 0.6 * dt;
+        this.velocities[p + 2] *= slow;
+      } else {
+        // Falling water meets the air: it stops speeding up and spreads, rather than dropping like a solid.
+        this.velocities[p + 1] -= (SPRAY.gravity + this.velocities[p + 1] * SPRAY.airDrag) * dt;
+      }
       this.positions[p] += this.velocities[p] * dt;
       this.positions[p + 1] += this.velocities[p + 1] * dt;
       this.positions[p + 2] += this.velocities[p + 2] * dt;
@@ -136,6 +170,20 @@ export class WaterSpray {
       const hitSurface = this.positions[p + 1] <= surfaceAt(this.positions[p], this.positions[p + 2]);
       if (hitSurface || rem <= 0) {
         if (onImpact && hitSurface) onImpact(this.positions[p], this.positions[p + 2]);
+        if (hitSurface && !this.aMist[i] && Math.random() < SPRAY.mistChance) {
+          const a = Math.random() * Math.PI * 2;
+          const v = 2 + Math.random() * 5;
+          this.positions[p + 1] = surfaceAt(this.positions[p], this.positions[p + 2]) + 0.4;
+          this.velocities[p] = this.velocities[p] * 0.3 + Math.cos(a) * v;
+          this.velocities[p + 1] = 1.5 + Math.random() * 3;
+          this.velocities[p + 2] = this.velocities[p + 2] * 0.3 + Math.sin(a) * v;
+          this.aMist[i] = 1;
+          this.life[i] = SPRAY.life * (0.8 + Math.random() * 0.6);
+          this.aSize[i] = SPRAY.mistSize * (0.7 + Math.random() * 0.6);
+          this.aLife[i] = 1;
+          anyAlive = true;
+          continue;
+        }
         this.life[i] = 0;
         this.aLife[i] = 0;
         this.positions[p + 1] = -9999; // park it out of view
@@ -152,6 +200,7 @@ export class WaterSpray {
       this.posAttr.needsUpdate = true;
       this.lifeAttr.needsUpdate = true;
       this.sizeAttr.needsUpdate = true;
+      this.mistAttr.needsUpdate = true;
     }
     this.points.visible = anyAlive;
   }

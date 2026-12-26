@@ -43,7 +43,7 @@ function briefTaskPhrase(o: Objective): string {
       // Authored label wins (Open Skies' "Fly free…" reads better than a 1e9-second hold). Else the timer.
       return o.label ?? (o.seconds ? `Hold the line ${Math.round(o.seconds)}s.` : 'Hold the line.');
     case 'backburn':
-      return 'Lay the backburn line.';
+      return o.label ? `${o.label}.` : 'Lay the backburn line.';
   }
 }
 
@@ -181,7 +181,7 @@ export function showBriefing(
   // below — not plain grey text.
   const head = el('div', { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '12px', padding: '13px 18px', background: HOME.ember10, borderBottom: `1px solid ${UI.stroke}` });
   const headL = el('div', { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: '0' });
-  headL.appendChild(el('div', { fontFamily: MONO, fontSize: FS.micro, fontWeight: FW.bold, letterSpacing: '2.5px', color: UI.ember }, "TODAY'S BRIEFING"));
+  headL.appendChild(el('div', { fontFamily: MONO, fontSize: FS.micro, fontWeight: FW.bold, letterSpacing: '2.5px', color: UI.ember }, def.endless ? "TODAY'S BRIEFING" : `MISSION ${def.index + 1}`));
   headL.appendChild(el('div', { fontSize: FS.title, fontWeight: FW.heavy, letterSpacing: '0.3px', color: UI.emberHi }, def.name));
   head.appendChild(headL);
   if (def.timeOfDay) {
