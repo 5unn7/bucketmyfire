@@ -253,7 +253,11 @@ export const missions: MissionDef[] = [
     ],
     structures: { depot: true, groups: [{ community: 'base', cabins: 4 }] },
     zones: [{ role: 'unload', single: false, at: 'depot', label: 'the base' }],
-    objectives: [{ kind: 'extinguishAll', label: 'Put out every fire' }],
+    // The rescue counts from the start, so putting the fires out before the call comes in does not end the mission.
+    objectives: [
+      { kind: 'extinguishAll', label: 'Put out every fire' },
+      { kind: 'evacuate', n: 1, label: 'Bring everyone home' },
+    ],
     fails: [
       { kind: 'protect', min: 4, label: 'Keep 4 of 5 buildings standing' },
       { kind: 'rescue', label: 'Leave nobody behind' },
@@ -261,13 +265,11 @@ export const missions: MissionDef[] = [
     script: [
       { id: 'brief', trigger: { at: 'start' }, actions: [{ do: 'comms', speaker: 'dispatch', text: 'Two fires east of us, Water-1. Wind is supposed to turn, so keep an eye on the cabins.' }] },
       {
-        // On the clock, not on fires out: a fast pilot could clear the map in one frame and win before the call came in.
         id: 'rescue',
         trigger: { at: 'time', seconds: 40 },
         actions: [
           { do: 'comms', speaker: 'warning', text: 'Two hikers just called in, south of the fire. Land at the base, swap to the crew cabin, and go get them.', urgency: 'alert' },
           { do: 'addZone', zone: { role: 'load', single: true, at: 'nearCommunity', community: 'base', offset: 170, bearingDeg: 150, label: 'the hikers' } },
-          { do: 'addObjective', objective: { kind: 'evacuate', n: 1, label: 'Fly the hikers out' } },
         ],
       },
       {
