@@ -1,4 +1,4 @@
-import { BUCKET3D, DROP_PHYSICS, FIRE3D, WORLD3D } from '../config';
+import { BUCKET3D, DROP_PHYSICS, FIRE3D, MAPGEO, WORLD3D } from '../config';
 
 /**
  * Engine-agnostic forest-fire simulation as a CELLULAR FIELD (Track C5). Fire is modelled
@@ -90,7 +90,9 @@ export interface FireGrid {
  * DataTexture, and the campaign verifier so they can never disagree on the grid.
  */
 export function fireGridFor(sizeX: number, sizeZ: number): FireGrid {
-  const cellSize = Math.max(CELL_U, Math.sqrt((sizeX * sizeZ) / FIRE3D.maxCells));
+  // Real-distance maps keep the fine cell whatever their area: only rows that hold fire are ever visited.
+  const real = Math.max(sizeX, sizeZ) > MAPGEO.worldSizeMax;
+  const cellSize = real ? CELL_U : Math.max(CELL_U, Math.sqrt((sizeX * sizeZ) / FIRE3D.maxCells));
   const nx = Math.max(1, Math.round(sizeX / cellSize));
   const nz = Math.max(1, Math.round(sizeZ / cellSize));
   return { nx, nz, cellSize, halfX: sizeX / 2, halfZ: sizeZ / 2 };
@@ -162,7 +164,7 @@ export class FireSystem {
   private readonly cellsPerFire: number; // cells ≈ one "fire" for the scoring counters
 
   // --- Render clusters (the coarse blob grid → ≤maxActive FireStates) ---------
-  private readonly bn = FIRE3D.blobCells;
+  private readonly bn: number; // clusters per side
   private readonly bHeat: Float32Array;
   private readonly bX: Float32Array;
   private readonly bZ: Float32Array;
@@ -170,6 +172,11 @@ export class FireSystem {
   private readonly bCnt: Int32Array;
   private readonly reps: FireState[]; // reused pool (no per-frame object alloc)
   private repCount = 0;
+
+  // Per row, the span of cells that have ever held heat, pre-heat or water. Everything outside is still at zero,
+  // so the passes below visit only these spans, in the same order a full sweep would, and get the same answer.
+  private readonly liveLo: Int32Array;
+  private readonly liveHi: Int32Array;
 
   private burnedOutCells = 0;
   private extinguishedCells = 0;
@@ -214,6 +221,11 @@ export class FireSystem {
     const cellArea = this.cellSize * this.cellSize;
     this.cellsForFullSize = Math.max(1, Math.round(FIRE3D.fullSizeArea / cellArea));
     this.cellsPerFire = Math.max(1, Math.round(FIRE3D.fireArea / cellArea));
+    // A cluster is about the same size on the ground everywhere; the usual count would span 340 units on a 10 km map.
+    const side = Math.max(this.nx, this.nz);
+    this.bn = side * this.cellSize > MAPGEO.worldSizeMax ? Math.round((side * FIRE3D.blobCells) / FIRE3D.fireCells) : FIRE3D.blobCells;
+    this.liveLo = new Int32Array(this.nz).fill(this.nx);
+    this.liveHi = new Int32Array(this.nz).fill(-1);
     const N = this.nx * this.nz;
     this.fuel = new Float32Array(N);
     this.heat = new Float32Array(N);
@@ -338,7 +350,6 @@ export class FireSystem {
 
     const gnx = this.nx;
     const gnz = this.nz;
-    const N = gnx * gnz;
     // CONTAINMENT (the "tide turns" rule): once the pilot has doused `containAfter` fires, the front is
     // contained — stop throwing NEW spot fires (spotChance → 0) and throttle the creep to a slow residual
     // (containedSpreadScale). Doused cells already scorch permanently, so with no new heads the remaining
@@ -352,7 +363,7 @@ export class FireSystem {
     const wnz = wlen > 1e-4 ? wind.vz / wlen : 0;
 
     // --- Pass A: burn each lit cell, consume its fuel, deposit pre-heat on neighbours ---
-    for (let i = 0; i < N; i++) {
+    for (let row = 0; row < gnz; row++) for (let i = row * gnx + this.liveLo[row], end = row * gnx + this.liveHi[row]; i <= end; i++) {
       const h = this.heat[i];
       if (h <= 0) continue;
 
@@ -421,6 +432,7 @@ export class FireSystem {
           w *= 0.4 + 0.6 * fj;
 
           this.preheat[j] += spreadRate * h * w * inv * dt;
+          this.touch(nx, nz);
         }
       }
 
@@ -435,6 +447,7 @@ export class FireSystem {
         const sj = this.cellIndex(sx, sz);
         if (sj >= 0 && this.scorch[sj] === 0 && this.fuel[sj] >= FIRE3D.minFuel) {
           this.preheat[sj] += FIRE3D.igniteThreshold * 1.3; // very likely to catch next pass
+          this.touch(sj % gnx, (sj / gnx) | 0);
         }
       }
     }
@@ -442,7 +455,7 @@ export class FireSystem {
     // --- Pass B: ignite cells whose pre-heat crossed threshold; bleed pre-heat + dry wet ---
     const dryStep = dt / (FIRE3D.firebreakCooldownMs / 1000);
     const preKeep = Math.max(0, 1 - FIRE3D.preheatDecay * dt);
-    for (let i = 0; i < N; i++) {
+    for (let row = 0; row < gnz; row++) for (let i = row * gnx + this.liveLo[row], end = row * gnx + this.liveHi[row]; i <= end; i++) {
       if (this.wet[i] > 0) this.wet[i] = Math.max(0, this.wet[i] - dryStep);
 
       const pre = this.preheat[i];
@@ -530,6 +543,7 @@ export class FireSystem {
           if (h > res.peakHeatHit) res.peakHeatHit = h;
           this.heat[i] = after;
         }
+        this.touch(cx, cz);
         this.preheat[i] = 0; // water kills pending ignition across the whole disc (hard zero)
         // WET firebreak stays BROAD: floored so even a rim cell lays a usable holding line.
         const wetTarget = FIRE3D.firebreakStrength * Math.max(DROP_PHYSICS.coverWetFloor, cover);
@@ -623,10 +637,16 @@ export class FireSystem {
         const i = cz * this.nx + cx;
         if (this.scorch[i] === 1 || this.fuel[i] < FIRE3D.minFuel) continue;
         this.heat[i] = Math.max(this.heat[i], Math.min(this.fuel[i], heat));
+        this.touch(cx, cz);
         caught = true;
       }
     }
     return caught;
+  }
+
+  private touch(cx: number, cz: number): void {
+    if (cx < this.liveLo[cz]) this.liveLo[cz] = cx;
+    if (cx > this.liveHi[cz]) this.liveHi[cz] = cx;
   }
 
   /** World (x,z) → cell index, or -1 if outside the grid. */
@@ -655,8 +675,7 @@ export class FireSystem {
     const bcellX = (this.halfX * 2) / bn;
     const bcellZ = (this.halfZ * 2) / bn;
 
-    const N = gnx * this.nz;
-    for (let i = 0; i < N; i++) {
+    for (let row = 0; row < this.nz; row++) for (let i = row * gnx + this.liveLo[row], end = row * gnx + this.liveHi[row]; i <= end; i++) {
       const h = this.heat[i];
       if (h < FIRE3D.repCellMin) continue;
       const cx = i % gnx;

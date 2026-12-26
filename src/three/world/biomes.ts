@@ -30,6 +30,13 @@ export interface AlpineBand {
   snow: number; // snow (hex)
 }
 
+/** What really grows here, 0..1 each (see maps/groundRaster.ts). */
+export interface SurveyedCover {
+  trees(x: number, z: number): number;
+  wetland(x: number, z: number): number;
+  built(x: number, z: number): number;
+}
+
 export class Biomes {
   private readonly moisture: Noise2D;
   private readonly alpine?: AlpineBand;
@@ -42,6 +49,7 @@ export class Biomes {
     private readonly slopeAt: (x: number, z: number) => number,
     private readonly distanceToWater: (x: number, z: number) => number,
     alpine?: AlpineBand,
+    private readonly survey?: SurveyedCover, // real tree cover (baked maps): replaces the moisture noise
   ) {
     this.moisture = new Noise2D(seed);
     if (alpine) {
@@ -67,8 +75,12 @@ export class Biomes {
 
   /** Classify (x, z) into blended biome color + tree density/tint. */
   sample(x: number, z: number): BiomeSample {
-    const e = this.heightAt(x, z);
-    const s = this.slopeAt(x, z);
+    return this.classify(x, z, this.heightAt(x, z), this.slopeAt(x, z));
+  }
+
+  /** `sample` for callers that already know the ground height and slope here (a terrain grid does). */
+  classify(x: number, z: number, e: number, s: number): BiomeSample {
+    if (this.survey) return this.surveyed(this.survey, x, z, s);
     const m = this.moistureAt(x, z, e);
     const dw = this.distanceToWater(x, z); // <0 inside water, >0 on land
 
@@ -120,6 +132,28 @@ export class Biomes {
     }
 
     return { color, treeDensity: clamp01(density), treeTint: tint, cover: [bare, shoreW, forestW * (1 - swampW)] };
+  }
+
+  /** Same outputs from real cover. The noise only decides what a satellite can't: tint drift and bare rock. */
+  private surveyed(c: SurveyedCover, x: number, z: number, s: number): BiomeSample {
+    const dw = this.distanceToWater(x, z);
+    const built = c.built(x, z);
+    const trees = c.trees(x, z) * (1 - built);
+    const wet = c.wetland(x, z) * (1 - trees);
+    const n = this.moisture.fbm(x, z, { octaves: 3, frequency: 0.006, lacunarity: 2.2, gain: 0.5 });
+    const forestW = smoothstep(0.15, 0.7, trees);
+    const swampW = smoothstep(0.25, 0.7, wet);
+    // Shield country: granite breaks through on steep ground, on dry knolls, and all along the waterline.
+    const rockW = Math.max(smoothstep(BIOMES.rockSlope - 0.12, BIOMES.rockSlope + 0.12, s), smoothstep(0.34, 0.5, n) * 0.8 * (1 - swampW) * (1 - built));
+    const shoreW = dw <= 0 ? 1 : 1 - smoothstep(0, 5, dw);
+    let color = mix(COL.meadow, COL.forest, forestW);
+    let tint = mix(TINT.meadow, TINT.forest, clamp01(0.5 + n));
+    color = mix(color, COL.swamp, swampW);
+    tint = mix(tint, TINT.swamp, swampW);
+    color = mix(color, COL.rock, rockW);
+    color = mix(color, COL.shore, shoreW);
+    const density = dw < 2 ? 0 : trees * (1 - 0.7 * rockW) * smoothstep(1, 7, dw);
+    return { color, treeDensity: clamp01(density), treeTint: tint, cover: [Math.max(rockW * (1 - shoreW), dw > -3 ? shoreW * 0.75 : 0), shoreW * 0.6, forestW * (1 - swampW)] };
   }
 }
 

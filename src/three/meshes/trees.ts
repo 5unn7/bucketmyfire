@@ -61,6 +61,7 @@ export interface TreeFieldOptions {
   species?: TreeSpecies; // optional — defaults to the boreal conifer below
   burnable?: boolean; // if set, trees ignite + char + collapse when the fire field reaches them
   deferred?: boolean; // if set, return an EMPTY field + a `buildStep(budgetMs)` to mesh it across frames
+  stature?: { height: number; girth: number }; // size multipliers (real-size mode) — defaults to 1
   viewDist?: number; // chunk cull radius override (QUALITY.presets.treeViewDist) — defaults to VIEW_DIST
 }
 
@@ -218,8 +219,9 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     quaternion.setFromAxisAngle(up, yaw);
     // Slight scale variety (height varies a touch more than girth) for a natural,
     // uneven canopy. Vary by index too so it's not purely random noise.
-    const s = 0.8 + rng() * 0.5 + (i % 5) * 0.03;
-    const sy = s * (0.9 + rng() * 0.3);
+    const base = 0.8 + rng() * 0.5 + (i % 5) * 0.03;
+    const sy = base * (0.9 + rng() * 0.3) * (opts.stature?.height ?? 1);
+    const s = base * (opts.stature?.girth ?? 1);
     scale.set(s, sy, s);
 
     const matrix = new THREE.Matrix4().compose(position, quaternion, scale);
@@ -268,20 +270,27 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     foliage.receiveShadow = true;
     foliageLod.castShadow = true; // distant trees still read in the shadow pass
     for (let k = 0; k < n; k++) {
-      trunks.setMatrixAt(k, cell.mats[k]);
       foliage.setMatrixAt(k, cell.mats[k]);
-      foliageLod.setMatrixAt(k, cell.mats[k]);
       foliage.setColorAt(k, cell.cols[k]);
-      foliageLod.setColorAt(k, cell.cols[k]);
     }
+    trunks.instanceMatrix.array.set(foliage.instanceMatrix.array);
+    foliageLod.instanceMatrix.array.set(foliage.instanceMatrix.array);
+    if (foliage.instanceColor) foliageLod.instanceColor = new THREE.InstancedBufferAttribute(foliage.instanceColor.array.slice(), 3);
     trunks.instanceMatrix.needsUpdate = true;
     foliage.instanceMatrix.needsUpdate = true;
     foliageLod.instanceMatrix.needsUpdate = true;
     if (foliage.instanceColor) foliage.instanceColor.needsUpdate = true;
     if (foliageLod.instanceColor) foliageLod.instanceColor.needsUpdate = true;
-    trunks.computeBoundingSphere();
-    foliage.computeBoundingSphere();
-    foliageLod.computeBoundingSphere();
+    // One sphere around the whole stand, shared by all three (Three's own per-instance union costs a dropped frame).
+    const box = new THREE.Box3();
+    let grow = 0;
+    for (const m of cell.mats) {
+      box.expandByPoint(position.setFromMatrixPosition(m));
+      grow = Math.max(grow, m.getMaxScaleOnAxis());
+    }
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    sphere.radius += apex * grow;
+    trunks.boundingSphere = foliage.boundingSphere = foliageLod.boundingSphere = sphere;
     foliageLod.visible = false; // near chunks start on the full LOD
     group.add(trunks, foliage, foliageLod);
     chunkList.push({ trunks, foliage, foliageLod, cx: cell.cx, cz: cell.cz });
@@ -477,7 +486,7 @@ export function coniferTrunk(): { geo: THREE.BufferGeometry; mat: THREE.MeshStan
 }
 
 /** The default species — the boreal conifer (3-cone spruce + brown trunk). */
-function defaultConiferSpecies(): TreeSpecies {
+export function defaultConiferSpecies(): TreeSpecies {
   const { geo: trunkGeo, mat: trunkMat } = coniferTrunk();
   applyBark(trunkMat); // real CC0 bark (no-op when TREE_TEX is off)
   return {

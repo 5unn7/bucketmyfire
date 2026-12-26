@@ -40,10 +40,13 @@ export class Placement {
    * axis. Square maps pass one value → boundZ === bound → the rng stream + sites are byte-identical.
    */
   fireSite(rng: () => number, bound: number, minFromOrigin = 0, boundZ: number = bound, provinceMargin = 0): { x: number; z: number } | null {
+    const zone = this.world.fireZone(); // a map wider than a sortie burns around home, not anywhere
+    const cx = zone?.x ?? 0;
+    const cz = zone?.z ?? 0;
     for (let i = 0; i < 80; i++) {
-      const x = (rng() * 2 - 1) * bound;
-      const z = (rng() * 2 - 1) * boundZ;
-      if (minFromOrigin > 0 && Math.hypot(x, z) < minFromOrigin) continue;
+      const x = cx + (rng() * 2 - 1) * (zone?.r ?? bound);
+      const z = cz + (rng() * 2 - 1) * (zone?.r ?? boundZ);
+      if (minFromOrigin > 0 && Math.hypot(x - cx, z - cz) < minFromOrigin) continue;
       // On a true-shape (bounds-fit) map keep fires inside the province — the off-province band is lowered +
       // fogged, so a fire there reads as burning in the void. `provinceMargin` (≈ the fire's disc radius)
       // keeps the seed far enough in that the rendered centroid doesn't drift past the rim. No-op on square

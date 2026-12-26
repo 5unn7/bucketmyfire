@@ -105,7 +105,7 @@ export class Fauna {
   private placeLand(protos: AnimalPrototypes): void {
     if (this.disposed) return; // the pack resolved after an in-place switch — don't touch the dead scene
     const area = (this.world.sizeX / 1000) * (this.world.sizeZ / 1000);
-    const count = Math.max(6, Math.round(FAUNA.ungulatePer1000 * area));
+    const count = Math.min(FAUNA.ungulateMax, Math.max(6, Math.round(FAUNA.ungulatePer1000 * area)));
     const boundX = this.world.sizeX / 2 - 60;
     const boundZ = this.world.sizeZ / 2 - 60;
 

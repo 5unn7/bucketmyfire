@@ -3,6 +3,7 @@ import { STRUCTURES, STRUCT_FIRE } from '../config';
 import type { StructureKind } from '../sim/Structures';
 import { createFire } from './fire';
 import type { FxLevel } from '../render/fxSettings';
+import { sceneScale } from '../render/realScale';
 import { BuildingKit, buildingMaterials } from './buildingKit';
 import { airBase, logCabin } from './buildings';
 
@@ -69,7 +70,7 @@ export function createStructure(kind: StructureKind, seed = 0, level: FxLevel = 
 function buildReal(kind: StructureKind, seed: number, level: 'low' | 'high'): StructureMesh | null {
   const mats = buildingMaterials(); // its own pair, so this building chars alone
   if (!mats) return null;
-  const kit = new BuildingKit();
+  const kit = new BuildingKit().at(0, 0, 0, 0, sceneScale()[kind]);
   if (kind === 'depot') airBase(kit, level);
   else logCabin(kit, seed, level);
   const group = kit.build(mats);

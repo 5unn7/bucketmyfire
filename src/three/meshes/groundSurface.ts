@@ -30,13 +30,17 @@ export interface ForestShade {
   readonly tex: THREE.DataTexture;
   trees(list: readonly Dot[]): void;
   wear(list: readonly Dot[]): void;
+  /** Fill the tree channel from a density (0..1), for maps whose trees come and go with the camera. */
+  canopy(density: (x: number, z: number) => number): void;
 }
 
-export function createGroundSurface(world: World, level: GroundLevel): GroundSurface {
+type Extent = Pick<World, 'sizeX' | 'sizeZ'>;
+
+export function createGroundSurface(world: Extent, level: GroundLevel): GroundSurface {
   return { level, shade: createForestShade(world) };
 }
 
-function createForestShade(world: World): ForestShade {
+function createForestShade(world: Extent): ForestShade {
   const perUnit = GROUND.shadeTexels / Math.max(world.sizeX, world.sizeZ);
   const w = Math.max(4, Math.round((world.sizeX * perUnit) / 4) * 4); // rows must be 4-byte aligned
   const h = Math.max(4, Math.round(world.sizeZ * perUnit));
@@ -66,6 +70,10 @@ function createForestShade(world: World): ForestShade {
     tex,
     trees: (list) => splat(list, 0, GROUND.shadeSpread),
     wear: (list) => splat(list, 1, 1),
+    canopy: (density) => {
+      for (let j = 0, i = 0; j < h; j++) for (let k = 0; k < w; k++, i += 2) data[i] = 190 * density(((k + 0.5) / w - 0.5) * world.sizeX, ((j + 0.5) / h - 0.5) * world.sizeZ);
+      tex.needsUpdate = true;
+    },
   };
 }
 

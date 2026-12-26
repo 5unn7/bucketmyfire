@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { World } from '../World';
+import type { BiomeSample } from '../world/biomes';
 import { CLOUDS, EROSION, FOREST, PRAIRIE, TERRAIN_TEX } from '../config';
 import { FrameContext } from '../render/FrameContext';
 import { loadAlbedo } from './pbrTextures';
@@ -45,6 +46,7 @@ export interface TerrainBurn {
   minZ: number; // worldMin Z (-sizeZ/2)
   sizeX: number; // world extent X
   sizeZ: number; // world extent Z
+  min?: THREE.Vector2; // live corner, for a field texture that follows the player (overrides minX/minZ)
 }
 
 // Default segments per side (fallback). Higher resolves the carved SHORELINES and
@@ -139,30 +141,7 @@ export function createTerrain(
       for (let i = cursor; i < end; i++) {
         const vx = pos.getX(i);
         const vz = pos.getZ(i);
-        const s = world.biomes.sample(vx, vz);
-        let [r, g, b] = richerColor(s.color, vx, vz);
-        const prairie = world.prairieAt(vx, vz);
-        cover?.setXYZW(i, s.cover[0] * (1 - 0.65 * prairie), s.cover[1], s.cover[2] * (1 - prairie), prairie);
-        if (prairie > 0) {
-          const w = prairie * 0.75 * (1 - s.cover[1]) * (1 - s.cover[0]);
-          r += (DRY_GRASS.r - r) * w;
-          g += (DRY_GRASS.g - g) * w;
-          b += (DRY_GRASS.b - b) * w;
-        }
-        // Canopy floor tint (the bare-hills fix): where trees actually STAND (biome density ×
-        // the same clearing/editor thinning the forest scatter respects), pull the floor toward
-        // the darkened canopy tint. Up close it reads as understory shadow grounding the stands;
-        // past the tree cull the hills still read forested instead of bare green.
-        if (FOREST.floorCanopy > 0 && s.treeDensity > 0) {
-          const dens = s.treeDensity * (1 - prairie) * world.clearingFactor(vx, vz) * world.authoredFoliageMul(vx, vz);
-          if (dens > 0) {
-            const w = Math.min(1, dens) * FOREST.floorCanopy;
-            const k = FOREST.floorCanopyDarken;
-            r += (s.treeTint[0] * k - r) * w;
-            g += (s.treeTint[1] * k - g) * w;
-            b += (s.treeTint[2] * k - b) * w;
-          }
-        }
+        const [r, g, b] = groundColour(world, vx, vz, world.biomes.sample(vx, vz), i, cover);
         const shade = i < gridVerts ? reliefShadeGrid(heights, i, N, stepX, stepZ) : reliefShadeAt(heights, vx + world.sizeX / 2, vz + world.sizeZ / 2, N, stepX, stepZ);
         colors[i * 3] = r * shade;
         colors[i * 3 + 1] = g * shade;
@@ -176,21 +155,69 @@ export function createTerrain(
     return cursor >= pos.count;
   };
 
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.96, // matte forest floor — minimal specular
-    metalness: 0.0,
-  });
-  const eroded = erosion && { tex: erosionTexture(erosion), sizeX: world.sizeX, sizeZ: world.sizeZ };
-  if (eroded) material.addEventListener('dispose', () => eroded.tex.dispose()); // patched-in uniform → Game's sweep can't see it
-  addTerrainDetail(material, frame, burn, textured && TERRAIN_TEX.enabled, eroded, ground && { surface: ground, uniforms: groundUniforms(ground, world) });
-  if (ground) material.addEventListener('dispose', () => ground.shade.tex.dispose());
+  const material = createTerrainMaterial(world, frame, burn, textured, erosion, ground);
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'terrain';
   mesh.receiveShadow = true;
 
   return { mesh, colorStep };
+}
+
+/** The colour of the ground at one vertex (biome, macro drift, prairie, canopy floor), and its cover weights. */
+export function groundColour(
+  world: World,
+  vx: number,
+  vz: number,
+  s: BiomeSample,
+  i: number,
+  cover?: THREE.BufferAttribute,
+): [number, number, number] {
+  let [r, g, b] = richerColor(s.color, vx, vz);
+  const prairie = world.prairieAt(vx, vz);
+  cover?.setXYZW(i, s.cover[0] * (1 - 0.65 * prairie), s.cover[1], s.cover[2] * (1 - prairie), prairie);
+  if (prairie > 0) {
+    const w = prairie * 0.75 * (1 - s.cover[1]) * (1 - s.cover[0]);
+    r += (DRY_GRASS.r - r) * w;
+    g += (DRY_GRASS.g - g) * w;
+    b += (DRY_GRASS.b - b) * w;
+  }
+  // Canopy floor tint (the bare-hills fix): where trees actually STAND (biome density ×
+  // the same clearing/editor thinning the forest scatter respects), pull the floor toward
+  // the darkened canopy tint. Up close it reads as understory shadow grounding the stands;
+  // past the tree cull the hills still read forested instead of bare green.
+  if (FOREST.floorCanopy > 0 && s.treeDensity > 0) {
+    const dens = s.treeDensity * (1 - prairie) * world.clearingFactor(vx, vz) * world.authoredFoliageMul(vx, vz);
+    if (dens > 0) {
+      const w = Math.min(1, dens) * FOREST.floorCanopy;
+      const k = FOREST.floorCanopyDarken;
+      r += (s.treeTint[0] * k - r) * w;
+      g += (s.treeTint[1] * k - g) * w;
+      b += (s.treeTint[2] * k - b) * w;
+    }
+  }
+  return [r, g, b];
+}
+
+/** The one ground material. `extent` is the area the erosion and shade maps cover. */
+export function createTerrainMaterial(
+  extent: { sizeX: number; sizeZ: number; hasSnow: boolean },
+  frame?: FrameContext,
+  burn?: TerrainBurn,
+  textured = false,
+  erosion?: ErosionField,
+  ground?: GroundSurface,
+): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.96, // matte forest floor — minimal specular
+    metalness: 0.0,
+  });
+  const eroded = erosion && { tex: erosionTexture(erosion), sizeX: extent.sizeX, sizeZ: extent.sizeZ };
+  if (eroded) material.addEventListener('dispose', () => eroded.tex.dispose()); // patched-in uniform → Game's sweep can't see it
+  addTerrainDetail(material, frame, burn, textured && TERRAIN_TEX.enabled, eroded, ground && { surface: ground, uniforms: groundUniforms(ground, extent) });
+  if (ground) material.addEventListener('dispose', () => ground.shade.tex.dispose());
+  return material;
 }
 
 // --- Baked broad-relief hillshade (B5.1) -------------------------------------
@@ -202,7 +229,7 @@ const SHADE_LZ = 0.35;
 const DRY_GRASS = new THREE.Color().setHex(PRAIRIE.grass, THREE.LinearSRGBColorSpace); // raw hex values, like the biome palette
 const SHADE_BASELINE = 11; // world-unit half-step for the gradient (broad landform slope)
 const SHADE_GAIN = 1.9; // gradient → brightness swing (relief contrast)
-const SHADE_BASE = 0.84; // brightness on flat ground (slopes go up/down from here)
+export const SHADE_BASE = 0.84; // brightness on flat ground (slopes go up/down from here)
 const SHADE_LO = 0.58; // darkest shaded slope (away from the light)
 const SHADE_HI = 1.2; // brightest lit slope (toward the light)
 
@@ -276,7 +303,7 @@ function smooth01(t: number): number {
  * baseline), keeping the relief resolution-stable: the same look at every quality tier. Borders
  * clamp to the nearest in-grid neighbour and divide by the true span used (no edge artefacts).
  */
-function reliefShadeGrid(heights: Float32Array, i: number, N: number, stepX: number, stepZ: number): number {
+export function reliefShadeGrid(heights: Float32Array, i: number, N: number, stepX: number, stepZ: number): number {
   const ix = i % N;
   const iz = (i / N) | 0;
   // Per-axis neighbour stride so k·step ≈ the 11u baseline on each axis (cells differ on a rect map).
@@ -427,7 +454,7 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
     // no recompile. uBurnMin/uBurnSize map world XZ → the field's 0..1 uv.
     if (burn) {
       shader.uniforms.uBurnTex = { value: burn.tex };
-      shader.uniforms.uBurnMin = { value: new THREE.Vector2(burn.minX, burn.minZ) };
+      shader.uniforms.uBurnMin = { value: burn.min ?? new THREE.Vector2(burn.minX, burn.minZ) };
       shader.uniforms.uBurnSize = { value: new THREE.Vector2(burn.sizeX, burn.sizeZ) };
     }
     if (ground) Object.assign(shader.uniforms, ground.uniforms);

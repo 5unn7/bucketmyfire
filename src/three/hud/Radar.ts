@@ -306,11 +306,11 @@ export class Radar {
   /** Rebuild the offscreen burn raster from the field: BURNT cells → a light ash scar (the user's
    *  "light shaded region"), actively-BURNING cells → a warm front, both translucent so the
    *  terrain reads through. Cheap (n² = 16k) and only run every few frames. */
-  private rasterizeBurn(view: FireFieldView): void {
+  private rasterizeBurn(view: FireFieldView, row0: number, row1: number): void {
     if (!this.burnImg || !this.burnCtx) return;
-    const { nx, nz, heat, scorch } = view;
+    const { nx, heat, scorch } = view;
     const d = this.burnImg.data;
-    for (let i = 0; i < nx * nz; i++) {
+    for (let i = row0 * nx; i < row1 * nx; i++) {
       const o = i * 4;
       let r = 0;
       let g = 0;
@@ -337,7 +337,7 @@ export class Radar {
       d[o + 2] = b;
       d[o + 3] = a;
     }
-    this.burnCtx.putImageData(this.burnImg, 0, 0);
+    this.burnCtx.putImageData(this.burnImg, 0, 0, 0, row0, nx, row1 - row0);
   }
 
   /** Blit the burn raster onto the radar using the SAME world→screen affine as the satellite map (so it
@@ -347,9 +347,14 @@ export class Radar {
   private drawBurnOverlay(ctx: CanvasRenderingContext2D, m: number[]): void {
     const view = this.burnField;
     if (!view || !this.burnCanvas) return;
-    if (this.burnAge++ >= 6) {
+    if (view.heat.length > 100000) {
+      // A real-distance map's field: a band of rows a frame, so no single frame pays for all of it.
+      const band = Math.ceil(view.nz / 30);
+      const row = (this.burnAge++ % 30) * band;
+      if (row < view.nz) this.rasterizeBurn(view, row, Math.min(view.nz, row + band));
+    } else if (this.burnAge++ >= 6) {
       this.burnAge = 0;
-      this.rasterizeBurn(view);
+      this.rasterizeBurn(view, 0, view.nz);
     }
     const k = view.cellSize; // world units per burn-canvas pixel (one cell — square on every map)
     const [m00, m01, m10, m11, m0, m1] = m;
