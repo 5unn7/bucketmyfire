@@ -2529,11 +2529,6 @@ export function computeWorldFrame(geo: GeoFrame | null): WorldFrame {
   }
   const latCenter = (geo.latMin + geo.latMax) / 2;
   const lonCenter = (geo.lonMin + geo.lonMax) / 2;
-  if (geo.realKm && geo.unitsPerKm) {
-    // Real distances: no clamp, no fitting. The playfield is a square of that many kilometres round the centre.
-    const size = geo.realKm * geo.unitsPerKm;
-    return { latCenter, lonCenter, uPerKm: geo.unitsPerKm, sizeX: size, sizeZ: size, offsetXKm: 0, offsetZKm: 0 };
-  }
   if (geo.fit !== 'bounds') {
     const uPerKm = (WORLD3D.size * MAPGEO.fill) / ((geo.latMax - geo.latMin) * KM_PER_DEG_LAT);
     return { latCenter, lonCenter, uPerKm, sizeX: WORLD3D.size, sizeZ: WORLD3D.size, offsetXKm: 0, offsetZKm: 0 };

@@ -10,7 +10,6 @@ import { saskatchewan } from './saskatchewan';
 import { britishColumbia } from './british-columbia';
 import { alberta } from './alberta';
 import { ontario } from './ontario';
-import { laRonge } from './la-ronge';
 
 // NOTE: the `saskatchewan-true` bounds-fit test bed was DELETED in Slice 2 — `saskatchewan` itself is now
 // the true-shape, outline-masked rectangular world (its region declares geo.fit:'bounds'), so a separate
@@ -18,7 +17,7 @@ import { laRonge } from './la-ronge';
 
 // Registry ORDER is load-bearing: saskatchewan first → MAPS[0] / firstAvailable resolve to it; matches
 // the legacy world/regions.ts REGIONS insertion order so regionIds() is unchanged for the editor.
-const MAPS: readonly MapModule[] = [saskatchewan, britishColumbia, alberta, ontario, laRonge];
+const MAPS: readonly MapModule[] = [saskatchewan, britishColumbia, alberta, ontario];
 const BY_ID = new Map<string, MapModule>(MAPS.map((m) => [m.id, m]));
 
 export const DEFAULT_REGION_ID = 'saskatchewan';

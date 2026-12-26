@@ -174,10 +174,7 @@ export interface GeoFrame {
    * Default-square keeps every existing map byte-identical; a new map opts in with `fit: 'bounds'`.
    */
   fit?: 'square' | 'bounds';
-  /** A map at REAL distances: the playfield is `realKm` × `realKm` at `unitsPerKm`, scenery is drawn at real size,
-   *  and `raster` (a file under public/) supplies surveyed ground instead of noise. See maps/groundRaster.ts. */
-  realKm?: number;
-  unitsPerKm?: number;
+  /** A file under public/ that supplies ground laid out ahead of time instead of noise. See maps/groundRaster.ts. */
   raster?: string;
   /** With `fit: 'bounds'`: draw the whole region this many kilometres long (longest side) at the helicopter's own
    *  scale. The outline and the places are real; the distances between them are shortened. Scenery is real size. */

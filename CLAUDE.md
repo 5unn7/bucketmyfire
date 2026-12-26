@@ -248,9 +248,8 @@ rivers, towns and highways, shortened distances, everything between made up. Its
 `scripts/geo/bake-province.ts` from `region.ts`: after editing either, run `npm run bake:saskatchewan` and `npm run verify:world -- --update`.
 The seed no longer moves its lakes or towns, only fires and fine detail. Node scripts that build a `World` must `import './nodeMaps'` first.
 
-**`maps/la-ronge` is the map at REAL distances** (10 km across, 1u = 1.21 m; `geo.realKm` + `geo.raster`). Its ground, shoreline,
-tree cover, roads and buildings are baked from public data by `scripts/geo/` into `public/maps/la-ronge.bin` (credits beside it), fetched by
-`maps/loadMap.ts` before `new World()`, and read through `maps/groundRaster.ts` behind the same locked World API (`world.raster` is set).
+That file, `public/maps/saskatchewan.bin`, is fetched by `maps/loadMap.ts` before `new World()` and read through `maps/groundRaster.ts` behind
+the same locked World API (`world.raster` is set). A separate surveyed La Ronge map existed briefly and was removed (2026-12-26, in git history).
 Nothing on a baked map is built whole: `render/TileStream.ts` loads land (`streamedGround`), town (`surveyedTown`) and trees (`streamedTrees`)
 around the camera within `STREAMED.budgetMs` a frame, and the data runs 3 km past the border so no edge shows. Real-size trees and
 buildings (`render/realScale.ts`) are always on there. Gate: `npm run verify:area`. Every other map takes the old path unchanged.

@@ -413,7 +413,7 @@ export class Game {
     // Grow the mission's MAP (its authored region, else the player's chosen map, else the default)
     // and lay any authored place-name pins over the seeded ones so briefings match the radar.
     const geo = getRegion(mission.map ?? this.mapId).geo;
-    setRealScaleMap(!!(geo?.realKm || geo?.mapKm));
+    setRealScaleMap(!!geo?.mapKm);
     this.scale = sceneScale();
     this.stature = { height: this.scale.treeHeight, girth: this.scale.treeGirth };
     this.world = new World(mission.seed, { regionId: mission.map ?? this.mapId, pins: mission.places, homeBase: mission.homeBase });

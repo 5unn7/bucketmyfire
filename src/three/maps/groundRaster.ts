@@ -1,6 +1,5 @@
 /**
- * Baked ground: surveyed (La Ronge: scripts/geo/bake-area.py, credits in public/maps/ATTRIBUTION.txt) or laid out
- * ahead of time (Saskatchewan: scripts/geo/bake-province.ts).
+ * Baked ground: laid out ahead of time (Saskatchewan: scripts/geo/bake-province.ts).
  *
  * A map whose `geo.raster` names a baked file is not grown from noise: its hills, shorelines, islands, tree
  * cover, roads and buildings are read from here instead. Pure numbers (no Three, no DOM, no fetch), so the
