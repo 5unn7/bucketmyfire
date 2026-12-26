@@ -175,7 +175,7 @@ export function groundColour(
   cover?: THREE.BufferAttribute,
 ): [number, number, number] {
   let [r, g, b] = richerColor(s.color, vx, vz);
-  const prairie = world.prairieAt(vx, vz);
+  const prairie = world.prairieAt(vx, vz) * (1 - world.builtAt(vx, vz)) ** 2; // no crops between the houses
   cover?.setXYZW(i, s.cover[0] * (1 - 0.65 * prairie), s.cover[1], s.cover[2] * (1 - prairie), prairie);
   if (prairie > 0) {
     const w = prairie * 0.75 * (1 - s.cover[1]) * (1 - s.cover[0]);

@@ -1,7 +1,7 @@
 /**
  * HomeScreen — the branded main-menu HUB. A warm "fight"-register dispatch board: the pilot dossier
  * (callsign · rank · career · global rank · XP) + the PROVINCE Mission card (the game's open-world front
- * door), with the gear promo below and a fixed bottom RAIL (Home · Open Skies · Solo · Hangar · Shop).
+ * door), with the gear promo below and a fixed bottom RAIL (Home · Missions · Open Skies · Solo · Hangar · Shop).
  * Single-viewport / no-scroll per CLAUDE.md.
  *
  * Pure DOM over the shared `.bmf-app` stylesheet (styles.ts) — no Three. The Mission card + rail tabs open
@@ -15,6 +15,7 @@ import { careerScore, rankFor, nextRankProgress } from '../../missions/rank';
 import { isConfigured, fetchCareerStanding } from '../../leaderboard/client';
 import { setMenuCatalog, navigateRail, openSettings, openBoard, openLiveFires } from './menus';
 import { railNav } from './rail';
+import { missionsDone } from '../missionList';
 import { injectHomeStyles, spawnEmbers } from './styles';
 import { attachCardGlow } from '../fx/cardGlow';
 import { DEFS, FLAME_ONLY, HELMET, ic } from './icons';
@@ -29,8 +30,7 @@ export class HomeScreen {
 
   constructor(parent: HTMLElement, catalog: MissionDef[]) {
     injectHomeStyles();
-    // Seed the rail router: the catalog the Board reads (now empty — the campaign retired; the board
-    // keys off the live province/daily ids). No mission-fly hook anymore (no campaign cards to fly).
+    // Seed the rail router: the catalog the Board reads.
     setMenuCatalog(catalog);
     this.root = document.createElement('div');
     this.root.className = 'bmf-app home';
@@ -60,6 +60,7 @@ export class HomeScreen {
     const wallet = availablePoints(); // the spendable points balance (career minus what's been spent on aircraft)
     const rank = rankFor(pts);
     const np = nextRankProgress(pts);
+    const missions = missionsDone();
     const xpLine = np.next ? `${np.next.name} in ${np.remaining.toLocaleString('en-US')}` : 'Top rank';
 
     // The home hero is the PROVINCE front door now (the campaign retired — the province IS the game).
@@ -120,7 +121,10 @@ export class HomeScreen {
       <div class="grow" style="min-height:8px;"></div>
       <h2 class="h-big">${PROVINCE_COPY.headline}</h2>
       <p class="clamp2" style="margin-top:8px;font-size:var(--fs-body);line-height:1.42;color:var(--text-subtle);max-width:32ch;text-shadow:0 1px 6px rgba(0,0,0,0.75);">${PROVINCE_COPY.sub}</p>
-      <button class="btn ember block" style="margin-top:14px;" data-act="province">${ic('play')}${PROVINCE_COPY.cta}</button>
+      <div class="row" style="gap:10px;margin-top:14px;">
+        <button class="btn ember grow" data-act="province">${ic('play')}${PROVINCE_COPY.cta}</button>
+        <button class="btn secondary grow" style="white-space:nowrap;" data-act="missions">Missions ${missions.done}/${missions.total}</button>
+      </div>
     </div>
   </article>
   </div>
@@ -167,6 +171,8 @@ ${railNav('home')}`;
     switch (name) {
       case 'province':
         return navigateRail('coop'); // open the province lobby (pick aircraft → Fly)
+      case 'missions':
+        return navigateRail('missions');
       case 'shop':
         return navigateRail('shop'); // navigates to the standalone bucketmyfire storefront in the same tab
       case 'fires':

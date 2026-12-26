@@ -16,13 +16,15 @@ export interface GroundTile {
 export function createStreamedGround(world: World, scene: THREE.Scene, ground: THREE.Material, water: THREE.Material): TileStream<GroundTile> {
   const raster = world.raster!;
   const cfg = STREAMED;
+  const bridges = world.bridgeSites();
   const half = Math.floor((raster.half * 2) / cfg.groundTile / 2) * cfg.groundTile;
   return new TileStream<GroundTile>({
     size: cfg.groundTile,
     half,
     lodAt: (d) => cfg.groundLods.findIndex((l) => d < l.within),
     *make(cx, cz, lod, size) {
-      const seg = cfg.groundLods[lod].segments;
+      const bridged = bridges.some((b) => Math.abs(b.x - cx) < size / 2 + 60 && Math.abs(b.z - cz) < size / 2 + 60);
+      const seg = cfg.groundLods[lod].segments * (bridged ? (lod ? 2 : 3) : 1); // the raised banks need finer ground
       const step = size / seg;
       const R = seg + 3; // one extra ring each side, so normals and shading agree with the neighbour's
       const x0 = cx - size / 2;

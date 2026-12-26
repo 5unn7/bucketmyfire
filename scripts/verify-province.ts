@@ -8,6 +8,7 @@
  *
  * Run it with:  npm run verify:province
  */
+import './nodeMaps';
 import { build } from '../src/three/missions/oracle';
 import { igniteFromPlacement } from '../src/three/missions/scenario';
 import { DispatchDirector, type DispatchTown, type DispatchEvent } from '../src/three/province/DispatchDirector';

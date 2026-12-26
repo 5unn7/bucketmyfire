@@ -398,7 +398,12 @@ export class World {
             snow: this.profile.colorSnow ?? 0xf2f5fb,
           }
         : undefined,
-      this.raster ?? undefined,
+      !this.raster ? undefined : {
+        trees: (x, z) => this.raster!.trees(x, z),
+        wetland: (x, z) => this.raster!.wetland(x, z),
+        built: (x, z) => this.raster!.built(x, z),
+        open: (x, z) => this.prairieAt(x, z),
+      },
     );
     this.placement = new Placement(this);
   }
@@ -489,6 +494,11 @@ export class World {
     return t * t * (3 - 2 * t);
   }
 
+  /** 1 where a baked town stands (streets, yards, houses), fading to 0 at its edge; 0 on grown maps. */
+  builtAt(x: number, z: number): number {
+    return this.raster ? this.raster.built(x, z) : 0;
+  }
+
   /** Inverse projection (world XZ → real lat/lon) for the map editor: it paints in XZ and stores dabs as
    *  lat/lon. Exact inverse of `project` (latitude from z, then longitude using that latitude's cosine). */
   toLatLon(x: number, z: number): { lat: number; lon: number } {
@@ -548,9 +558,20 @@ export class World {
    *  `margin` requires extra clearance so a fire DISC seeded here (whose rendered centroid can drift toward
    *  the rim) still sits fully on real land — pass ≈ the fire's radius. */
   isInProvince(x: number, z: number, margin = 0): boolean {
-    if (this.raster) return Math.abs(x) < this.sizeX / 2 - margin && Math.abs(z) < this.sizeZ / 2 - margin;
+    if (this.raster && this.geo?.fit !== 'bounds') return Math.abs(x) < this.sizeX / 2 - margin && Math.abs(z) < this.sizeZ / 2 - margin;
     if (!this.geo || this.geo.fit !== 'bounds') return true;
     return this.insideProvince(x, z) < -margin;
+  }
+
+  /** Past the border of a map whose land goes on (baked ground): how far, and the direction back in. Null inside. */
+  pastBorder(x: number, z: number): { by: number; x: number; z: number } | null {
+    const by = this.insideProvince(x, z);
+    if (!this.raster || by <= 0) return null;
+    const e = 1;
+    const gx = this.insideProvince(x + e, z) - by;
+    const gz = this.insideProvince(x, z + e) - by;
+    const len = Math.hypot(gx, gz) || 1;
+    return { by, x: -gx / len, z: -gz / len };
   }
 
   /** Decorative place labels (far-north + southern reference points) projected to world XZ — pure radar labels,
@@ -633,7 +654,7 @@ export class World {
         const keep = r.pts.filter((p) => Math.hypot(p.x - s.x, p.z - s.z) < reach + r.width + v.wall + 10);
         return keep.length > 1 ? [{ width: r.width, pts: keep }] : [];
       }),
-      lakes: this.lakes.filter((l) => Math.hypot(l.x - s.x, l.z - s.z) < reach + l.r * 2.5 + v.wall),
+      lakes: this.raster ? [] : this.lakes.filter((l) => Math.hypot(l.x - s.x, l.z - s.z) < reach + l.r * 2.5 + v.wall),
     }));
   }
 
@@ -651,6 +672,7 @@ export class World {
    */
   private resolveBridgeSites(): BridgeSite[] {
     if (!BRIDGE.enabled) return [];
+    if (this.raster) return [...this.raster.bridges]; // laid out with the roads that use them
     const out: BridgeSite[] = [];
     for (const spec of BRIDGE.sites) {
       const river = this.rivers.find((r) => r.name === spec.river);
@@ -738,7 +760,7 @@ export class World {
   private surveyedLakes(raster: GroundRaster): LakeRuntime[] {
     const shape: LakeShape = { elong: 1, elongAngle: 0, harmonics: [] };
     for (const l of raster.lakes) this.rasterLakes.push({ x: l.x, z: l.z, r: l.r, waterLevel: l.level, shape, name: l.name });
-    const out = this.rasterLakes.filter((l) => Math.abs(l.x) < this.sizeX / 2 && Math.abs(l.z) < this.sizeZ / 2);
+    const out = this.rasterLakes.filter((l) => this.isInProvince(l.x, l.z));
     for (const a of this.region.anchors ?? []) {
       if (a.kind === 'community' || a.kind === 'city') continue;
       const p = this.project(a.lat, a.lon);
@@ -765,7 +787,7 @@ export class World {
   fireZone(): { x: number; z: number; r: number } | null {
     const r = this.region.fireRadiusKm;
     const home = this.communities[0];
-    return r && home ? { x: home.x, z: home.z, r: r * this.uPerKm } : null;
+    return r && home ? { x: home.x, z: home.z, r: r * (this.geo?.mapKm ? MAPGEO.realUnitsPerKm : this.uPerKm) } : null;
   }
 
   /** How much longer a call may wait here than on a small map (flights are longer). */
@@ -2009,7 +2031,10 @@ export class World {
   /** The ground with or without the bridge valleys' built-up banks (biomes judge elevation without them, so a
    *  raised bank keeps the forest or fields it had instead of turning to bare rock). */
   private shapedHeight(x: number, z: number, valleys: boolean): number {
-    if (this.raster) return this.applyPadLevels(x, z, this.surveyedHeight(this.raster, x, z));
+    if (this.raster) {
+      const g = this.surveyedHeight(this.raster, x, z);
+      return this.applyPadLevels(x, z, valleys ? this.applyBridgeValleys(x, z, g) : g);
+    }
     let h = this.baseHeight(x, z);
     let nearLakeSigned = Infinity; // signed distance to the nearest lake shoreline (− inside)
     for (const lake of this.lakes) {
@@ -2092,6 +2117,7 @@ export class World {
       const across = Math.abs(dx * b.az - dz * b.ax) - (BRIDGE.span / 2 + v.approach);
       if (along >= v.alongTaper || across >= v.acrossTaper || b.top <= h) continue;
       let rise = (1 - smootherstep(along / v.alongTaper)) * (1 - smootherstep(across / v.acrossTaper));
+      if (this.raster) rise *= smootherstep((this.raster.shore(x, z) - v.beach) / v.wall);
       for (const r of b.water) {
         if (rise <= 0) break;
         rise *= smootherstep((distToPath(x, z, r.pts) - r.width - v.beach) / v.wall);
@@ -2473,7 +2499,7 @@ function resolveGeo(region: Region): GeoFrame | null {
 }
 
 /** The resolved world frame: projection scale + recentre + playfield extents (see computeWorldFrame). */
-interface WorldFrame {
+export interface WorldFrame {
   latCenter: number;
   lonCenter: number;
   uPerKm: number;
@@ -2497,17 +2523,12 @@ interface WorldFrame {
  *
  * Null geo (procedural maps) → an identity frame at WORLD3D.size² (project() is never called there).
  */
-function computeWorldFrame(geo: GeoFrame | null): WorldFrame {
+export function computeWorldFrame(geo: GeoFrame | null): WorldFrame {
   if (!geo) {
     return { latCenter: 0, lonCenter: 0, uPerKm: 1, sizeX: WORLD3D.size, sizeZ: WORLD3D.size, offsetXKm: 0, offsetZKm: 0 };
   }
   const latCenter = (geo.latMin + geo.latMax) / 2;
   const lonCenter = (geo.lonMin + geo.lonMax) / 2;
-  if (geo.realKm && geo.unitsPerKm) {
-    // Real distances: no clamp, no fitting. The playfield is a square of that many kilometres round the centre.
-    const size = geo.realKm * geo.unitsPerKm;
-    return { latCenter, lonCenter, uPerKm: geo.unitsPerKm, sizeX: size, sizeZ: size, offsetXKm: 0, offsetZKm: 0 };
-  }
   if (geo.fit !== 'bounds') {
     const uPerKm = (WORLD3D.size * MAPGEO.fill) / ((geo.latMax - geo.latMin) * KM_PER_DEG_LAT);
     return { latCenter, lonCenter, uPerKm, sizeX: WORLD3D.size, sizeZ: WORLD3D.size, offsetXKm: 0, offsetZKm: 0 };
@@ -2531,9 +2552,11 @@ function computeWorldFrame(geo: GeoFrame | null): WorldFrame {
   // province's real bounding box at a fixed u/km. Then clamp the longest axis into
   // [worldSizeMin, worldSizeMax] — scaling u/km (aspect preserved) so a tiny province isn't a dot and a
   // giant one can't blow the fire-cell budget. SK's ~1224 km long axis × 1.63 ≈ 2000u (inside the band).
-  let uPerKm = MAPGEO.unitsPerKm;
+  let uPerKm = geo.mapKm ? (geo.mapKm * MAPGEO.realUnitsPerKm) / Math.max(widthKm, heightKm) : MAPGEO.unitsPerKm;
   const longest = Math.max(widthKm, heightKm) * uPerKm;
-  if (longest > MAPGEO.worldSizeMax) uPerKm *= MAPGEO.worldSizeMax / longest;
+  if (geo.mapKm) {
+    // The author chose the size: a province drawn this many kilometres long at the helicopter's own scale.
+  } else if (longest > MAPGEO.worldSizeMax) uPerKm *= MAPGEO.worldSizeMax / longest;
   else if (longest < MAPGEO.worldSizeMin) uPerKm *= MAPGEO.worldSizeMin / longest;
   return {
     latCenter,

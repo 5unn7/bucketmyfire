@@ -2,15 +2,15 @@ import type { MapModule } from '../types';
 import { SASKATCHEWAN } from './region';
 import { SASKATCHEWAN as SASKATCHEWAN_TERRAIN } from './terrain';
 import { card } from './card';
+import { missions } from './missions';
 
-/** Saskatchewan — the live world (world identity + terrain + picker card). The 8-mission linear
- *  campaign was retired in the Living Province cutover: the province IS the game now (pick it, fly,
- *  hold the towns over a bounded shift). Teaching folded into the province onboarding arc. The map
- *  carries no `missions`, so `allMissions()`/`CAMPAIGN` resolve empty — by design. */
+/** Saskatchewan — the live world (world identity + terrain + picker card) and the eight missions flown on it.
+ *  The open-world province shift is separate and lives in src/three/province/. */
 export const saskatchewan: MapModule = {
   id: 'saskatchewan',
   country: 'canada',
   card,
   region: SASKATCHEWAN,
   terrain: SASKATCHEWAN_TERRAIN,
+  missions,
 };

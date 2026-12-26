@@ -24,12 +24,13 @@ import * as THREE from 'three';
 import { createHelicopter, type HelicopterMesh } from '../meshes/helicopter';
 import { createBucket, type BucketMesh } from '../meshes/bucket';
 import { BucketSim } from '../sim/BucketSim';
-import { FLIGHT, FFA, BUCKET3D, SPRAY } from '../config';
+import { FLIGHT, FFA, BUCKET3D, SPRAY, resolveHeliClass } from '../config';
 import { UI } from '../ui/theme';
 import type { RemoteState } from './openSkies';
 
 // Scratch temps for posing a ghost's bucket + rope (no per-frame allocation — mobile-60fps invariant).
 const _UP = new THREE.Vector3(0, 1, 0);
+const _hook = new THREE.Vector3();
 const _anchor = new THREE.Vector3();
 const _ropeDir = new THREE.Vector3();
 const _swingQuat = new THREE.Quaternion();
@@ -45,6 +46,7 @@ const LABEL_HEIGHT = 7.5; // how far above the heli origin the label floats (cle
 interface Ghost {
   mesh: HelicopterMesh;
   // The slung bucket + its longline, posed each frame off the smoothed heli pose.
+  hook: readonly [number, number]; // this airframe's cargo hook (HELI_CLASSES)
   bucket: BucketMesh;
   bucketSim: BucketSim;
   rope: THREE.Line;
@@ -188,6 +190,7 @@ export class RemotePilots {
 
     return {
       mesh,
+      hook: resolveHeliClass(r.heli).hook,
       bucket,
       bucketSim,
       rope,
@@ -261,8 +264,9 @@ export class RemotePilots {
       return; // nothing rigged → skip the sim/pose work entirely
     }
 
-    // Cargo hook on the belly of the fuselage (same offset as the local rig).
-    _anchor.set(g.x, g.y + BUCKET3D.bellyOffset, g.z);
+    // Cargo hook under the mast, tilting with the airframe (same rig as the local one).
+    _hook.set(g.hook[0], g.hook[1], 0).applyQuaternion(g.mesh.group.quaternion).add(g.mesh.group.position);
+    _anchor.set(_hook.x, g.y + BUCKET3D.bellyOffset, _hook.z);
     const fill = THREE.MathUtils.clamp(g.fill, 0, 1);
 
     if (snap) {
@@ -289,7 +293,7 @@ export class RemotePilots {
 
     // Hang the body ALONG the longline (partial lean by swingTilt), so the lateral lag also reads as the
     // bucket swinging out. No scoop tip — a ghost never dips into a (nonexistent) lake under it.
-    _ropeDir.set(_anchor.x - bp.x, _anchor.y - bp.y, _anchor.z - bp.z).normalize();
+    _ropeDir.set(_hook.x - bp.x, _hook.y - bp.y, _hook.z - bp.z).normalize();
     _swingQuat.setFromUnitVectors(_UP, _ropeDir);
     _bucketQuat.identity().slerp(_swingQuat, BUCKET3D.swingTilt);
     g.bucket.group.quaternion.copy(_bucketQuat);
@@ -304,9 +308,9 @@ export class RemotePilots {
       const droop = sag * 4 * t * (1 - t); // parabolic bow: 0 at both ends, max at mid-span
       rp.setXYZ(
         i,
-        _anchor.x + (_swivel.x - _anchor.x) * t,
-        _anchor.y + (_swivel.y - _anchor.y) * t - droop,
-        _anchor.z + (_swivel.z - _anchor.z) * t,
+        _hook.x + (_swivel.x - _hook.x) * t,
+        _hook.y + (_swivel.y - _hook.y) * t - droop,
+        _hook.z + (_swivel.z - _hook.z) * t,
       );
     }
     rp.needsUpdate = true;

@@ -14,6 +14,7 @@
  */
 import type { MissionDef } from '../missions/types';
 import { dailySeed } from '../missions/daily';
+import { getMap } from '../maps/registry';
 import { PROVINCE_COPY, regionDisplayName } from './strings';
 
 /** UTC YYYYMMDD — the shared "which day" key (rolls over together for everyone). */
@@ -44,12 +45,12 @@ export function provinceTownRefs(regionId = 'saskatchewan'): string[] {
   if (regionId === 'saskatchewan') {
     return ['weyakwin', 'missinipe', 'stanley-mission', 'denare-beach', 'buffalo-narrows', 'beauval', 'ile-a-la-crosse'];
   }
-  if (regionId === 'la-ronge') return ['la-ronge', 'air-ronge', 'nut-point'];
   return [];
 }
 
 /** Build today's Living Province for a region. Endless + living; fly-free (no fuel); towns to hold. */
-export function buildProvince(date: Date, regionId = 'saskatchewan'): MissionDef {
+export function buildProvince(date: Date, region = 'saskatchewan'): MissionDef {
+  const regionId = getMap(region).id; // an old link to a map that is gone (?region=la-ronge) flies the default one
   const seed = (dailySeed(date) ^ 0x1209ce) >>> 0; // distinct salt from FFA/daily so the province map differs
   const towns = provinceTownRefs(regionId);
   return {
@@ -62,7 +63,7 @@ export function buildProvince(date: Date, regionId = 'saskatchewan'): MissionDef
     difficulty: 2,
     seed,
     map: regionId,
-    homeBase: regionId === 'la-ronge' ? 'la-ronge-base' : 'la-ronge', // central → ambient fires + calls land in-province
+    homeBase: 'la-ronge', // central → ambient fires + calls land in-province
     timeOfDay: 'golden',
     endless: true, // reuse the shared-clock wind + respawn-on-crash + presence + per-day board
     living: true, // → Game builds a ProvinceMode (DispatchDirector + shift/stakes) instead of the flat spawner

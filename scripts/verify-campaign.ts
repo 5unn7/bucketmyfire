@@ -17,9 +17,10 @@
 import { FireSystem, fireGridFor, CELL_U } from '../src/three/sim/FireSystem';
 import { MissionRuntime } from '../src/three/missions/MissionRuntime';
 import { CAMPAIGN } from '../src/three/missions/catalog';
-import { run, build, isCompletable } from '../src/three/missions/oracle';
+import { run, runPaced, build, isCompletable } from '../src/three/missions/oracle';
 import { generateMission } from '../src/three/missions/factory';
 import { MapContext } from '../src/three/missions/factory/MapContext';
+import './nodeMaps';
 import { World } from '../src/three/World';
 import { SIZE_CLASS } from '../src/three/missions/scenario';
 import type { MissionDef, MissionSignals } from '../src/three/missions/types';
@@ -171,6 +172,19 @@ for (const m of CAMPAIGN) {
   const goalSummary = goals.map((t) => `${t.label}=${t.status}@${t.completedAt?.toFixed(0) ?? '-'}s`).join(', ');
   console.log(`  ${r.runtime.state === 'won' ? '✓' : '✗'} ${m.name.padEnd(16)} won@${elapsed.toFixed(0)}s score ${String(r.runtime.score).padStart(6)} | ${goalSummary}`);
 
+  // --- A real person can win it: the paced pilot flies one job at a time in the starter helicopter. And doing
+  // nothing must not win it. Where there is something to lose, doing nothing must lose it, or the stakes are fake.
+  {
+    const paced = runPaced(m);
+    ok(`${m.id}: winnable at a human pace`, paced.state === 'won', `state=${paced.state} @${paced.elapsed.toFixed(0)}s, ${paced.structuresLost} buildings lost`);
+    const idle = runPaced(m, { idle: true, maxSec: 400 });
+    ok(`${m.id}: doing nothing does not win`, idle.state !== 'won', `won @${idle.elapsed.toFixed(0)}s`);
+    if ((m.fails ?? []).length > 0) ok(`${m.id}: doing nothing loses`, idle.state === 'lost', `state=${idle.state}`);
+    const rig = build(m);
+    ok(`${m.id}: landing zones on dry land`, (rig.crew?.views ?? []).every((z) => z.home || !rig.world.isOverWater(z.x, z.z)));
+    console.log(`      (human pace → ${paced.state} @${paced.elapsed.toFixed(0)}s, ${paced.drops} drops, ${paced.stars ?? 0} stars; idle → ${idle.state} @${idle.elapsed.toFixed(0)}s)`);
+  }
+
   // --- Slice 2: every RENDERED FIRE (cluster centroid — the flame mesh / smoke / light the player sees) must
   // be IN-PROVINCE on a true-shape (bounds-fit) map. The outline mask drops the off-province GROUND but leaves
   // the biome FUEL, and the completability oracle is province-blind (it douses fire wherever it is), so a fire
@@ -192,13 +206,6 @@ for (const m of CAMPAIGN) {
     const lostEvent = fr.events.some((e) => e.type === 'lost');
     ok(`${m.id}: constraint trips → lost`, fr.state === 'lost' && anyFailed && lostEvent, `state=${fr.state}`);
   }
-
-  // --- Informational: how the mission resolves with NO player action (natural burn-out etc.) ---
-  // Drive the STARVE path only for missions that hard-fail on a dry tank (`fuelOut`); else a true
-  // no-op. With fuel now universal, `m.fuel` is no longer the selector — the `fuelOut` fail is.
-  const hasFuelFail = (m.fails ?? []).some((f) => f.kind === 'fuelOut');
-  const passive = run(m, hasFuelFail ? 'starve' : 'noop');
-  console.log(`      (no action → ${passive.r.runtime.state} @${passive.elapsed.toFixed(0)}s)`);
 }
 
 // --- Rectangular (true-shape) map completability: SK is now itself a bounds-fit, outline-masked
