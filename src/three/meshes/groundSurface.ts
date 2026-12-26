@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { sceneScale } from '../render/realScale';
 import { GROUND, PRAIRIE, TERRAIN_TEX, WORLD3D } from '../config';
 import type { World } from '../World';
 import { bedrockTile, brushTile, TILE_SLOPE_RANGE, TILE_SPAN, type GroundTile } from '../world/groundTiles';
@@ -154,6 +155,7 @@ vec2 tileSlope(vec4 t){ return (t.rg - 0.5) * ${(TILE_SLOPE_RANGE * 2).toFixed(1
 export function groundBody(level: GroundLevel): string {
   const high = level === 'high';
   const f = (v: number): string => v.toFixed(4);
+  const field = sceneScale().fields;
   return /* glsl */ `
   vec2 gp = vTerrWorld.xz;
   float slope = 1.0 - clamp(terrN.y, 0.0, 1.0);
@@ -206,7 +208,7 @@ export function groundBody(level: GroundLevel): string {
   float farm = 0.0;
   vec2 rowSlope = vec2(0.0);
   if (vCover.w > 0.01) {
-    vec2 field = gp / vec2(${f(PRAIRIE.field[0])}, ${f(PRAIRIE.field[1])});
+    vec2 field = gp / vec2(${f(field[0])}, ${f(field[1])});
     vec2 id = floor(field);
     float split = step(0.55, h21(id + 3.7)); // some fields are worked as two halves
     vec2 local = fract(field);
@@ -219,7 +221,7 @@ export function groundBody(level: GroundLevel): string {
     float row = sin(across * ${f(6.2831853 / PRAIRIE.rowSpacing)}) * (1.0 - smoothstep(0.25, 0.7, wide));
     float swath = sin(across * ${f(6.2831853 / (PRAIRIE.rowSpacing * 6))}); // the wider passes of a combine
     crop *= 1.0 + 0.13 * row + 0.03 * swath + (macro - 0.5) * 0.4 + (b1.b - 0.4) * 0.35;
-    vec2 edge = (0.5 - abs(local - 0.5)) * vec2(${f(PRAIRIE.field[0])}, ${f(PRAIRIE.field[1])});
+    vec2 edge = (0.5 - abs(local - 0.5)) * vec2(${f(field[0])}, ${f(field[1])});
     float rim = min(edge.x, edge.y) + (ragged - 0.5) * 0.8;
     farm = smoothstep(0.35, 0.75, vCover.w + (macro - 0.5) * 0.3) * (1.0 - smoothstep(${f(PRAIRIE.maxSlope * 0.05)}, ${f(PRAIRIE.maxSlope * 0.16)}, slope)) * (1.0 - smoothstep(0.02, 0.15, vCover.y));
     vec3 steppe = uPrairieGrass * mix(0.75, 1.15, macro) * mix(0.8, 1.1, b1.a) * mix(0.7, 1.1, smoothstep(0.05, 0.6, bh));

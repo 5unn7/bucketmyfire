@@ -4,6 +4,7 @@ import { BUILDINGS, ROADS, STREAMED } from '../config';
 import type { FxLevel } from '../render/fxSettings';
 import { sceneScale } from '../render/realScale';
 import { TileStream } from '../render/TileStream';
+import { deckTopAt } from './bridges';
 import { BuildingKit, buildingMaterials, mkRng } from './buildingKit';
 import { townBlock, townHouse } from './buildings';
 
@@ -57,11 +58,11 @@ export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLe
       const kit = lod === 0 ? new BuildingKit() : null;
       const boxes = kit ? null : new PlainBoxes();
       for (const b of list) {
-        const [x, z, len, wid, dir] = raster.buildings[b];
+        const [x, z, len, wid, dir, tall] = raster.buildings[b];
         const rnd = mkRng(b * 7919 + 17);
         const y = world.groundHeightAt(x, z);
-        const big = len * wid > BIG;
-        const height = big ? 3 + Math.min(3, (len * wid) / 1500) + rnd() : 2.3 + rnd() * 0.7;
+        const big = !!tall || len * wid > BIG;
+        const height = tall ? tall : big ? 3 + Math.min(3, (len * wid) / 1500) + rnd() : 2.3 + rnd() * 0.7;
         if (kit) {
           const s = big ? scale.block : scale.house;
           kit.at(x, y, z, dir, s);
@@ -118,7 +119,10 @@ function* roadMesh(world: World, strips: readonly Strip[], material: THREE.Mater
   const index: number[] = [];
   const gravel = new THREE.Color(ROADS.gravelColor);
   const asphalt = new THREE.Color(STREAMED.asphalt);
+  const bridges = world.bridgeSites();
   const deck = (x: number, z: number): number => {
+    const over = deckTopAt(bridges, x, z);
+    if (over !== null) return over + 0.04;
     const water = world.waterLevelAt(x, z);
     return Math.max(world.groundHeightAt(x, z), water === null ? -Infinity : water + ROADS.bridgeLift) + STREAMED.roadLift;
   };

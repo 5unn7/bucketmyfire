@@ -68,7 +68,7 @@ function padMaterials(): PadMaterials {
   return MATS;
 }
 
-export function createHelipad(radius = 7): THREE.Group {
+export function createHelipad(radius: number = HELIPAD.radius): THREE.Group {
   const group = new THREE.Group();
   group.name = 'helipad';
   const m = padMaterials();

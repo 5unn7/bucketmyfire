@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { World, type CommunitySite } from '../World';
-import { WORLD3D, MAPGEO, ROADS, SETTLEMENT3D, BRIDGE } from '../config';
+import { WORLD3D, MAPGEO, ROADS, SETTLEMENT3D } from '../config';
 import { getRegion, regionIds } from '../maps/registry';
 import type { Region, RegionRiver, RegionLake, RegionRoad } from '../maps/types';
 import {
@@ -19,7 +19,7 @@ import { createRiverMesh } from '../meshes/river';
 import { createRoadMesh } from '../meshes/road';
 import { Lake } from '../Lake';
 import { createStructure, type StructureMesh } from '../meshes/cabin';
-import { createBridge } from '../meshes/bridges';
+import { createBridge, deckTopAt } from '../meshes/bridges';
 import { createSettlement, createSettlementMaterial, type SettlementTier } from '../meshes/settlement';
 import { createWaterMaterial } from '../water/WaterMaterial';
 import { Ripples } from '../water/Ripples';
@@ -243,9 +243,12 @@ export class MapEditor {
     // Base world. Terrain/foliage/buildings the editor owns itself (live brushes), so they're stripped
     // here; rivers + named lakes go INTO the World so they carve the ground + grow water, matching the
     // game exactly (they're cheap to rebuild and there's no live brush for them — edits are discrete).
+    // A map laid out ahead of time (geo.mapKm) is edited as its small grown version: what you change is region data, and
+    // the bake script reads that.
+    const geo = this.base.geo?.mapKm ? { ...this.base.geo, mapKm: undefined, raster: undefined } : this.base.geo;
     this.world = new World(WORLD3D.seed, {
       regionId: this.mapId,
-      region: { ...this.base, terrain: [], foliage: [], buildings: [], rivers: this.rivers, namedLakes: this.namedLakes, roads: this.roads },
+      region: { ...this.base, geo, terrain: [], foliage: [], buildings: [], rivers: this.rivers, namedLakes: this.namedLakes, roads: this.roads },
     });
     // Bridges: read the sites World already resolved in its ctor (with the dry-bank crossing search) — the
     // valleys are likewise already shaped into the ground there, so we just read the list to build the meshes
@@ -290,23 +293,9 @@ export class MapEditor {
     });
     // Roads ride the bridge DECK where they cross (same as the game) — over the deck top within the bridge's
     // local (along-flow × across-span) footprint; a low causeway over other water; the ground elsewhere.
-    const decks = bridgeSites.map((s) => ({
-      cx: s.x,
-      cz: s.z,
-      ax: s.ax,
-      az: s.az,
-      top: s.surfaceY + BRIDGE.deckClearance + BRIDGE.deckThickness,
-      halfRoad: BRIDGE.roadway / 2 + BRIDGE.deckRideMargin,
-      halfSpan: BRIDGE.span / 2 + BRIDGE.deckRideMargin,
-    }));
     const roadSurfaceAt = (x: number, z: number): number => {
-      for (const d of decks) {
-        const dx = x - d.cx;
-        const dz = z - d.cz;
-        const u = dx * d.ax + dz * d.az;
-        const v = dx * d.az - dz * d.ax;
-        if (Math.abs(u) <= d.halfRoad && Math.abs(v) <= d.halfSpan) return d.top;
-      }
+      const deck = deckTopAt(bridgeSites, x, z);
+      if (deck !== null) return deck;
       const wl = this.world.waterLevelAt(x, z);
       return wl !== null ? wl + ROADS.bridgeLift : this.world.groundHeightAt(x, z) + ROADS.lift;
     };

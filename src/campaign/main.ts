@@ -1,12 +1,12 @@
 /**
- * The Campaign page controller (`/campaign/`) — SOLO flying. Built on the SAME glass-cockpit branding
+ * The Campaign page controller (`/campaign/`) — the eight missions, then SOLO flying. Built on the SAME glass-cockpit branding
  * as the home front door (src/hub.ts) and the Prepare page: the real in-game component vocabulary
  * (injectHomeStyles → `.card`/`.cut`, `.brand`/`.iconbtn`, `.sec`/`.tag`/`.line`, `.eyebrow`) inside the
  * shared front-door chrome (frontShell → the `.bmf-app.front` scroll shell + `.fhome-bar` appbar + the
  * ambient `.scene`/`.embers`), plus the shared poster-card vocabulary (shell → `.fd-mcard`/`.fd-mgrid`,
  * corner-cut to match the in-game mission cards). One visual language across all three front pages.
  *
- * Solo IS the campaign now (the linear mission set retired): a two-step picker (choose a MAP, then an
+ * The missions (shared ui/missionList) boot `/?m=<id>`. Below them, solo: a two-step picker (choose a MAP, then an
  * AIRCRAFT) that launches a private round on the open-world province —
  * `/?province=1&region=<map>&solo=1&heli=<heli>`, which the home origin boots end-to-end. Reuses the
  * REAL catalog data (MAPS + HELIS + the unlock gate from ui/profile). Pure data + DOM, no Three.
@@ -19,6 +19,7 @@ import { injectShellStyles, applyMotionPref, buildFooter, tabbarMarkup, openNoti
 import { esc } from '../site/siteNav.mjs';
 import { injectFrontShell, frontScene, frontAppbar, spawnFrontEmbers, wireFrontAppbar } from '../site/frontShell';
 import { pickCard, wireFlyPicker, injectFlyPickerStyles } from '../site/flyPicker';
+import { injectMissionListStyles, missionListHtml, missionsDone } from '../three/ui/missionList';
 import { MAPS, HELIS, isHeliUnlocked, firstAvailable, availablePoints, buyHeli } from '../three/ui/profile';
 
 applyMotionPref();
@@ -28,6 +29,7 @@ injectHomeStyles(); // the REAL component vocabulary (.card/.cut/.brand/.iconbtn
 injectShellStyles(); // the shared footer, mobile tab bar, the corner-cut .fd-mcard/.fd-mgrid poster cards
 injectFrontShell(); // the front-door chrome (.bmf-app.front scroll shell + .fhome-bar appbar)
 injectFlyPickerStyles(); // the SHARED pick-poster carousel (.fly-strip/.fly-dots + image-forward .fd-m-* overrides)
+injectMissionListStyles(); // the mission rows, shared with the in-game Missions panel
 injectCampaignStyles(); // this page's small content layout (hero + the two-step wizard chrome)
 
 let mapId = firstAvailable(MAPS).id;
@@ -48,18 +50,28 @@ if (game) {
 }
 
 function campaignMarkup(): string {
+  const { done, total } = missionsDone();
   return `
 ${frontScene()}
 ${frontAppbar('campaign')}
 <div class="pad fhome">
   <header class="fcamp-hero fd-hero rise">
     <div class="fd-hero-main">
-      <p class="fd-hero-eyebrow">Campaign · Solo</p>
-      <h1 class="fd-hero-head">Fly solo.</h1>
-      <p class="fd-hero-sub">Pick your ground and aircraft, then fly a private round: just you, the fire, and the towns to hold.</p>
+      <p class="fd-hero-eyebrow">Campaign</p>
+      <h1 class="fd-hero-head">Eight missions.</h1>
+      <p class="fd-hero-sub">Water drops, crew landings, rescues and a burn line. Finish one to open the next, and earn new helicopters on the way.</p>
     </div>
   </header>
 
+  <section class="fcamp-wizard" aria-label="Missions">
+    <div class="fcamp-whead"><h2>Missions</h2><span class="fcamp-step">${done} of ${total} done</span></div>
+    ${missionListHtml()}
+  </section>
+
+  <section class="fcamp-solo" aria-label="Fly solo">
+    <h2>Or fly solo.</h2>
+    <p>Pick your ground and aircraft, then fly a private round: just you, the fire, and the towns to hold.</p>
+  </section>
   <section class="fcamp-wizard" id="fd-wizard"></section>
 
   ${buildFooter()}
@@ -83,7 +95,7 @@ function renderMaps(app: HTMLElement): void {
     b.addEventListener('click', () => {
       mapId = b.dataset.pick || mapId;
       renderHelis(app);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      app.querySelector('.fcamp-solo')?.scrollIntoView({ behavior: 'smooth' });
     }),
   );
   // Upcoming (locked) maps carry a "Notify me" CTA → the front-door capture modal (same shell as Contact).
@@ -119,7 +131,7 @@ function renderHelis(app: HTMLElement): void {
     `<p class="fcamp-note">Locked aircraft unlock with career points earned in Open Skies and solo flights. Earn enough and unlock them right here.</p>`;
   wizard.querySelector('#fd-back')?.addEventListener('click', () => {
     renderMaps(app);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    app.querySelector('.fcamp-solo')?.scrollIntoView({ behavior: 'smooth' });
   });
   // Live unlock: spend the wallet right here (buyHeli enforces the whole gate — a blocked buy is a
   // no-op), then re-render so the card flips to Ready and the balance chip drains.
@@ -141,6 +153,9 @@ function injectCampaignStyles(): void {
   s.id = 'fd-camp-css';
   s.textContent = `
 .bmf-app.front .fcamp-hero { padding: 2px 2px 0; }
+.bmf-app.front .fcamp-solo { margin-top: 12px; }
+.bmf-app.front .fcamp-solo h2 { font-size: var(--fs-display); font-weight: var(--fw-black); }
+.bmf-app.front .fcamp-solo p { margin-top: 6px; font-size: var(--fs-md); line-height: 1.5; color: var(--dim); }
 .bmf-app.front .fcamp-wizard { display: flex; flex-direction: column; gap: 16px; }
 .bmf-app.front .fcamp-whead { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; }
 /* Caption-style step header (mirrors .fd-sec-tag): a compact mono kicker, not a display heading — so

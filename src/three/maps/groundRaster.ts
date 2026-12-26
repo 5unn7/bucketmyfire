@@ -1,5 +1,5 @@
 /**
- * Real ground, baked from public survey data (see scripts/geo/bake-area.py and public/maps/ATTRIBUTION.txt).
+ * Baked ground: laid out ahead of time (Saskatchewan: scripts/geo/bake-province.ts).
  *
  * A map whose `geo.raster` names a baked file is not grown from noise: its hills, shorelines, islands, tree
  * cover, roads and buildings are read from here instead. Pure numbers (no Three, no DOM, no fetch), so the
@@ -24,8 +24,18 @@ export interface RasterRoad {
   pts: number[]; // x, z, x, z…
 }
 
-/** x, z, length, width, direction of the long side (world-forward = (cos, −sin)). */
-export type RasterBuilding = [number, number, number, number, number];
+/** x, z, length, width, direction of the long side (world-forward = (cos, −sin)), and a height where it matters. */
+export type RasterBuilding = [x: number, z: number, len: number, wid: number, dir: number, height?: number];
+
+/** A place a road crosses a river on an arch bridge: mid-river, unit flow direction, water level. */
+export interface RasterBridge {
+  name: string;
+  x: number;
+  z: number;
+  ax: number;
+  az: number;
+  surfaceY: number;
+}
 
 interface Header {
   n: number;
@@ -35,6 +45,7 @@ interface Header {
   lakes: RasterLake[];
   roads: RasterRoad[];
   buildings: RasterBuilding[];
+  bridges?: RasterBridge[];
 }
 
 export class GroundRaster {
@@ -44,6 +55,7 @@ export class GroundRaster {
   readonly lakes: readonly RasterLake[];
   readonly roads: readonly RasterRoad[];
   readonly buildings: readonly RasterBuilding[];
+  readonly bridges: readonly RasterBridge[];
   private readonly h: Float32Array;
   private readonly id: Uint8Array;
   private readonly sd: Uint8Array;
@@ -61,6 +73,7 @@ export class GroundRaster {
     this.lakes = head.lakes;
     this.roads = head.roads;
     this.buildings = head.buildings;
+    this.bridges = head.bridges ?? [];
     this.sdStep = head.sd;
     const N = head.n * head.n;
     let at = 4 + len;

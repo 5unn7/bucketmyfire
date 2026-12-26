@@ -45,6 +45,7 @@ export const MAPGEO = {
   // [worldSizeMin, worldSizeMax] (aspect preserved) so a tiny province isn't a postage stamp and a
   // giant one can't blow the fire-cell / draw budget.
   unitsPerKm: 1.63, // world units per real km for bounds-fit maps (SK long axis ≈ 2000u)
+  realUnitsPerKm: 826.875, // units in a kilometre at the helicopter's own scale (1 unit = 1.209 m), for maps flown at real size
   worldSizeMin: 1000, // smallest allowed longest-axis extent (units) — scale UP below this
   worldSizeMax: 3000, // largest allowed longest-axis extent (units) — scale DOWN above this (caps the budget)
   boundsFill: 0.98, // SUPERSEDED by unitsPerKm + the clamp above (kept for the radar/border comments); no longer
@@ -430,7 +431,8 @@ export const INSTRUMENTS = {
 // not the heli's, so smooth flying bombs true. Mirrors the old 2D BUCKET_PHYS.
 export const BUCKET3D = {
   ropeLength: 7, // rest hang below the cargo hook (units)
-  bellyOffset: 1.8, // how far the cargo hook sits above the skid line — rope attaches here, not the heli center
+  bellyOffset: 1.8, // height above the skid line the hang is MEASURED from (how low the bucket rides). The drawn line meets
+  // the airframe at its own cargo hook, `HELI_CLASSES[id].hook`.
   // --- Longline flex (visual sag) ---
   // A real longline isn't a rigid stick: it bows into a catenary whose depth scales
   // with load. A LIGHT bucket lets the line go soft and droop; a FULL bucket's weight
@@ -598,6 +600,7 @@ export const FIREHEAD = {
 //                   but hard to control (twitchy yaw + LOW drag = lots of momentum → it overshoots).
 export interface HeliClass {
   id: string;
+  hook: readonly [number, number]; // cargo hook in the airframe's own frame: [toward the nose, above the skids], under the rotor mast
   // --- Bucket payload (absolute) ---
   capacity: number; // litres the bucket holds (205 = half the Black Hawk)
   fillRate: number; // litres/sec while scooping (a bigger bucket fills a touch slower)
@@ -615,17 +618,17 @@ export interface HeliClass {
 
 export const HELI_CLASSES: Record<string, HeliClass> = {
   'bell-205a1': {
-    id: 'bell-205a1', capacity: 100, fillRate: 45,
+    id: 'bell-205a1', hook: [2.4, 0.5], capacity: 100, fillRate: 45,
     powerMul: 1.0, speedMul: 1.0, climbMul: 1.0, yawMul: 1.0, dragMul: 1.0, controlMul: 1.0, collectiveMul: 1.0,
     toughness: 1.0,
   },
   'bell-212': {
-    id: 'bell-212', capacity: 150, fillRate: 55,
+    id: 'bell-212', hook: [1.1, 0.42], capacity: 150, fillRate: 55,
     powerMul: 1.15, speedMul: 1.12, climbMul: 1.1, yawMul: 1.05, dragMul: 0.92, controlMul: 0.95, collectiveMul: 0.95,
     toughness: 1.15,
   },
   'uh-60': {
-    id: 'uh-60', capacity: 200, fillRate: 70,
+    id: 'uh-60', hook: [2.4, 0.5], capacity: 200, fillRate: 70,
     powerMul: 1.4, speedMul: 1.34, climbMul: 1.25, yawMul: 1.25, dragMul: 0.78, controlMul: 0.82, collectiveMul: 0.82,
     toughness: 1.3,
   },
@@ -830,6 +833,7 @@ export const FIRE3D = {
   // larger than ~2100² at the canonical cell size would exceed this; `fireGridFor` then COARSENS the cell size
   // (cellSize = max(CELL_U, √(area/maxCells))) so SK and bounds-SK are untouched and only oversized maps coarsen.
   blobCells: 24, // coarse grid the field is clustered into → up to maxActive rendered "fires"
+  townFuel: 0.7, // fuel in a baked town's streets and yards: enough for a front to reach the buildings, slower than forest
   seedHeat: 0.2, // heat a freshly-ignited cell starts at (0..1) — a weak lick that must build
   seedRadiusU: 13, // radius (WORLD UNITS) of the disc lit when a fire is seeded/spotted — start as a SPOT.
   // Authored in units (≈1 cell at CELL_U=13.125) not cells, so a coarser grid still seeds the same physical spot.
@@ -1179,6 +1183,8 @@ export const MISSIONS = {
   lowHoverRadius: 11, // horizontal acceptance radius (units) for a low-hover spot — tighter than lzRadius (the hole is small)
   lowHoverClearRadius: 19, // forest cleared within this of a low-hover spot — much TIGHTER than lzClearRadius so trees ring close
   zoneSmoke: 0x39d0ff, // marker-smoke / ring tint for an ACTIVE (next) zone (cyan)
+  zoneGlowNear: 25, // camera within this of a landing zone: plain paint, no glow or light column to look through
+  zoneGlowFar: 90, // beyond this it glows at full strength so you can find it
   zoneSmokeDone: 0x5a6b72, // tint once a zone is satisfied (greyed out)
   zoneHome: 0x5fe0a0, // persistent tint for the reusable HOME base zone — always lit, distinct green from the cyan LZs
   zoneLost: 0x8a3b34, // tint for a zone whose trapped family the fire reached first (a dead, ashen red — beacon out)
@@ -1326,6 +1332,7 @@ export const ENV = {
 // materials (one set for every pad, survives the in-place mission switch). `repeat` tiles the texture
 // across the ~7u pad; `normalScale` is the bump depth.
 export const HELIPAD = {
+  radius: 7, // deck radius (units)
   textured: true,
   concrete: 'brushed_concrete_03', // slug under public/textures/pbr/<slug>/
   concreteRepeat: 2.2,
@@ -1411,6 +1418,7 @@ export const REAL_SCALE = {
   block: 2, // storey ~1.6 m → ~3.1 m
   cabin: 1.3, // door ~1.6 m → ~2.1 m
   depot: 1.35, // the hangar becomes long enough for the helicopter
+  fields: [190, 132], // a farmhouse is 10 units long, so a field has to dwarf it
 } as const;
 
 export const TREE_CARDS = {
@@ -1690,12 +1698,15 @@ export const SPRAY = {
   perEmit: 28, // droplets spawned per emission while dropping — a thick, continuous column
   emitInterval: 0.016, // seconds between emissions while the drop is held (near every frame)
   speedDown: 16, // initial downward speed (units/s)
-  spread: 4.0, // random lateral velocity spread (units/s) — tighter so it stays a column/sheet
+  spread: 6.0, // random lateral velocity spread (units/s) — tighter so it stays a column/sheet
   inherit: 0.55, // fraction of heli horizontal velocity carried into the spray
   gravity: 42, // downward accel (units/s^2) — water falls hard and fast
   life: 1.1, // particle lifetime (seconds) — also the impact fallback
   size: 5.0, // base point size — the fragment shapes each into a vertical streak
   color: 0xeaf7ff, // bright water-white
+  airDrag: 1.6, // per-second pull of the air on falling water: levels off near gravity / airDrag units/s
+  mistChance: 0.35, // share of landing droplets that throw up mist
+  mistSize: 9, // base point size of that mist
 } as const;
 
 // Smoke plumes (Track B4) — per-fire wildfire smoke as a VOLUME. A single pooled GPU Points

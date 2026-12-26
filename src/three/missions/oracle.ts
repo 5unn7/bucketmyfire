@@ -64,7 +64,7 @@ export interface Rig {
 }
 
 /** Build the real engine-agnostic scenario sims for a mission (the same world + resolution the game builds). */
-export function build(mission: MissionDef): Rig {
+export function build(mission: MissionDef, asShipped = false): Rig {
   // Build the SAME world the game builds: pass the mission's map (region) + name pins. Without the
   // regionId the oracle would grow a NON-anchored world while the game grows the anchored one — the
   // completability gate would test a different map than ships. (Anchored-placement parity.)
@@ -83,7 +83,8 @@ export function build(mission: MissionDef): Rig {
       sizeX: world.sizeX,
       sizeZ: world.sizeZ,
     },
-    { spreadScale: mission.fire?.spreadScale }, // validate each mission at its REAL configured pace
+    // Validate each mission at its REAL configured pace. Generated missions keep the harsher default spotting/cap.
+    asShipped ? { ...mission.fire } : { spreadScale: mission.fire?.spreadScale },
   );
   seedFires(world, fire, mission, { vx: wind.vx, vz: wind.vz }, fireBoundX, fireBoundZ);
   const firesInitial = fire.activeCount;
@@ -311,5 +312,168 @@ export function isCompletable(def: MissionDef, opts: { maxSec?: number } = {}): 
     score: play.r.runtime.score,
     addedZones: play.addedZones,
     noopWins: passive.r.runtime.state === 'won',
+  };
+}
+
+// --- The PACED pilot ----------------------------------------------------------------------------
+// `run('play')` proves the objectives are reachable, but it drops several buckets a second. This one flies
+// like a steady newcomer in the starter helicopter: one job at a time, real travel, scoop and landing times,
+// and drops that land a little off. If it can win, a person can. Deterministic (no RNG).
+export const PACED = {
+  speed: 27, // average ground speed between two points (units/s); the starter tops out at 42
+  settleSec: 3, // slow down and line up at the end of every leg
+  scoopSec: 6, // descend, fill, climb out
+  landSec: 6, // descend to a stop on a pad, on top of the crew's own boarding time
+  swapSec: 3, // change between bucket and crew cabin at the base
+  litres: 100, // the starter's bucket
+  missU: 9, // how far off centre a drop lands (units)
+} as const;
+
+export interface PacedResult {
+  state: MissionState;
+  elapsed: number;
+  drops: number;
+  structuresLost: number;
+  stars: number | null;
+}
+
+export function runPaced(def: MissionDef, opts: { maxSec?: number; idle?: boolean } = {}): PacedResult {
+  const r = build(def, true);
+  const maxSec = opts.maxSec ?? 600;
+  const pos = r.depot ?? { x: 0, z: 0 };
+  let x = pos.x;
+  let z = pos.z;
+  let busy = 5; // take-off
+  let then: (() => void) | null = null;
+  let mode: 'water' | 'crew' | 'torch' = def.payload ?? 'water';
+  const loadouts = def.loadouts?.length ? def.loadouts : [mode];
+  let full = false;
+  let drops = 0;
+  let landed = false;
+
+  const go = (tx: number, tz: number, extra: number, done: () => void): void => {
+    busy = Math.hypot(tx - x, tz - z) / PACED.speed + PACED.settleSec + extra;
+    landed = false;
+    then = () => {
+      x = tx;
+      z = tz;
+      done();
+    };
+  };
+  const water = (fx: number, fz: number): { x: number; z: number } | null => {
+    for (let d = 20; d <= 900; d += 20)
+      for (let a = 0; a < 16; a++) {
+        const wx = fx + Math.cos((a * Math.PI) / 8) * d;
+        const wz = fz + Math.sin((a * Math.PI) / 8) * d;
+        if (r.world.isOverWater(wx, wz)) return { x: wx, z: wz };
+      }
+    return null;
+  };
+  const swapTo = (m: typeof mode): void => {
+    const b = r.depot ?? { x, z };
+    go(b.x, b.z, PACED.landSec + PACED.swapSec, () => {
+      mode = m;
+      full = false;
+    });
+  };
+  const decide = (): void => {
+    const zone = r.crew && r.crew.delivered < r.crew.total ? r.crew.views.find((v) => v.active) : undefined;
+    if (zone && loadouts.includes('crew')) {
+      if (mode !== 'crew') return swapTo('crew');
+      if (landed) return; // sitting on the zone while they board
+      return go(zone.x, zone.z, PACED.landSec, () => {
+        landed = true;
+      });
+    }
+    if (r.backburn && !r.backburn.complete) {
+      const next = r.backburn.views.find((p) => !p.lit)!;
+      return go(next.x, next.z, 0, () => {
+        const lit = r.backburn!.tryLight(next.x, next.z, MISSIONS.torchLightRadius);
+        if (lit) r.fire.igniteAt(lit.x, lit.z, MISSIONS.torchIgniteRadius, MISSIONS.torchIgniteHeat);
+      });
+    }
+    if (!loadouts.includes('water') || r.fire.activeCount === 0) return;
+    if (mode !== 'water') return swapTo('water');
+    // Go for the fire nearest the buildings, or nearest to us when none are at risk.
+    const fires = r.fire.active();
+    let best = fires[0];
+    let bestD = Infinity;
+    for (const f of fires) {
+      let near = Infinity;
+      for (const s of r.structures.list) if (!s.destroyed) near = Math.min(near, Math.hypot(s.x - f.x, s.z - f.z));
+      const d = near < 90 ? near - 1000 : Math.hypot(f.x - x, f.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = f;
+      }
+    }
+    if (!best) return;
+    if (!full) {
+      const w = water(best.x, best.z);
+      if (w)
+        go(w.x, w.z, PACED.scoopSec, () => {
+          full = true;
+        });
+      return;
+    }
+    const f = best;
+    go(f.x, f.z, 0, () => {
+      // Re-find that fire: it has moved while we flew.
+      let aim: { x: number; z: number } = f;
+      let d0 = Infinity;
+      for (const c of r.fire.active()) {
+        const d = Math.hypot(c.x - x, c.z - z);
+        if (d < d0) {
+          d0 = d;
+          aim = c;
+        }
+      }
+      const a = drops * 2.4; // a fixed fan of misses
+      r.fire.douse(aim.x + Math.cos(a) * PACED.missU, aim.z + Math.sin(a) * PACED.missU, BUCKET3D.dropRadius, PACED.litres, 1);
+      drops++;
+      full = false;
+    });
+  };
+
+  let elapsed = 0;
+  while (elapsed < maxSec && r.runtime.state === 'active') {
+    r.wind.update(DT * 1000);
+    if (!opts.idle) {
+      if (busy > 0) {
+        busy -= DT;
+        if (busy <= 0 && then) {
+          const f: () => void = then;
+          then = null;
+          f();
+        }
+      } else decide();
+      if (r.crew && mode === 'crew') {
+        const before = r.crew.delivered + (r.crew.carrying ? 0.5 : 0);
+        const zn = landed ? r.crew.views.find((v) => v.active) : undefined;
+        const agl = zn?.lowHover ? MISSIONS.lowHoverAglMax / 2 : zn?.hover ? MISSIONS.hoverAglMax / 2 : 0;
+        r.crew.update(DT, x, z, landed ? agl : 99, landed ? 0 : 20);
+        if (r.crew.delivered + (r.crew.carrying ? 0.5 : 0) !== before) landed = false; // done here, move on
+      }
+    }
+    r.fire.update(DT * 1000, r.wind);
+    r.structures.update(DT * 1000, r.fire.active());
+    r.crew?.checkCasualties((hx, hz) => r.fire.heatAt(hx, hz), DT);
+    elapsed += DT;
+    let sig = signals(r, elapsed);
+    for (const a of r.director.update(sig, r.runtime)) {
+      if (a.do === 'wind') r.wind.shiftTo(a.angle, a.strengthScale, a.ease);
+      else if (a.do === 'ignite') igniteFromPlacement(r.world, r.fire, a.place, { vx: r.wind.intendedVx, vz: r.wind.intendedVz }, r.fireBoundX, r.fireBoundZ);
+      else if (a.do === 'addObjective') r.runtime.addObjective(a.objective);
+      else if (a.do === 'addZone' && r.crew) r.crew.addZone(resolveCrewZone(r.world, a.zone));
+    }
+    sig = signals(r, elapsed);
+    r.runtime.update(sig);
+  }
+  return {
+    state: r.runtime.state,
+    elapsed,
+    drops,
+    structuresLost: r.structures.total - r.structures.aliveCount,
+    stars: r.runtime.breakdown?.stars ?? null,
   };
 }
