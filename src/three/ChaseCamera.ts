@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAMERA } from './config';
+import { CAMERA, MOUNTAIN } from './config';
 import { World } from './World';
 
 /** Free-look orbit input fed in from a drag ANYWHERE on the flight view (the eye button was retired).
@@ -54,8 +54,13 @@ export class ChaseCamera {
   private readonly motionScale =
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 1;
 
+  private readonly height: number = CAMERA.height;
+  private readonly lookUp: number = 0; // aim this far above the aircraft
+
   constructor(aspect: number, private readonly world: World) {
-    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, aspect, 0.1, 2000);
+    const mountains = world.raster && world.hasSnow;
+    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, aspect, mountains ? MOUNTAIN.near : 0.1, mountains ? MOUNTAIN.view : 2000);
+    if (mountains) [this.height, this.lookUp] = [MOUNTAIN.camera.height, MOUNTAIN.camera.lookUp];
     this.setAspect(aspect);
   }
 
@@ -153,7 +158,7 @@ export class ChaseCamera {
     const pull = smoothstep(CAMERA.introPullStart, 1, spool);
     if (pull > this.introT) this.introT = pull;
     const distance = lerpN(CAMERA.introDistance, CAMERA.distance, this.introT);
-    const height = lerpN(CAMERA.introHeight, CAMERA.height, this.introT);
+    const height = lerpN(CAMERA.introHeight, this.height, this.introT);
     const lookAheadBase = lerpN(CAMERA.introLookAhead, CAMERA.lookAhead, this.introT);
 
     // World-forward for this heading (matches the sim's convention).
@@ -181,7 +186,7 @@ export class ChaseCamera {
     const ahead =
       (lookAheadBase + CAMERA.bombingExtraLookAhead * this.engage) *
       Math.max(0, 1 - Math.abs(this.curYaw) / (Math.PI * 0.5));
-    this.desiredLook.set(pos.x + fx * ahead, pos.y, pos.z + fz * ahead);
+    this.desiredLook.set(pos.x + fx * ahead, pos.y + this.lookUp * this.introT * (1 - this.engage), pos.z + fz * ahead);
 
     if (!this.initialized) {
       // Snap on the first frame so we don't sweep in from the origin.

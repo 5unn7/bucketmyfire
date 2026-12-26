@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { World } from '../World';
-import { STREAMED } from '../config';
+import { MOUNTAIN, STREAMED } from '../config';
 import { TileStream } from '../render/TileStream';
 import { groundColour, reliefShadeGrid } from './terrain';
 
@@ -13,25 +13,40 @@ export interface GroundTile {
   meshes: THREE.Mesh[];
 }
 
-export function createStreamedGround(world: World, scene: THREE.Scene, ground: THREE.Material, water: THREE.Material): TileStream<GroundTile> {
+/** How a layer of tiles is cut: by default the near ground; `farShape` is the ring of mountains beyond it. */
+export interface GroundShape {
+  tile: number;
+  lods: readonly { within: number; segments: number }[];
+  skirt: number;
+  waterSegments: number;
+  far?: boolean; // coarse, slightly sunk, and carried on past the edge of the data by mirroring it
+}
+export const nearShape = (mountains: boolean): GroundShape => ({ tile: STREAMED.groundTile, lods: STREAMED.groundLods, skirt: mountains ? MOUNTAIN.skirt : STREAMED.skirt, waterSegments: STREAMED.waterSegments });
+export const farShape: GroundShape = { tile: MOUNTAIN.farTile, lods: MOUNTAIN.farLods, skirt: MOUNTAIN.farSkirt, waterSegments: 24, far: true };
+
+export function createStreamedGround(world: World, scene: THREE.Scene, ground: THREE.Material, water: THREE.Material, shape = nearShape(false)): TileStream<GroundTile> {
   const raster = world.raster!;
-  const cfg = STREAMED;
-  const bridges = world.bridgeSites();
-  const half = Math.floor((raster.half * 2) / cfg.groundTile / 2) * cfg.groundTile;
+  const cfg = shape;
+  const bridges = shape.far ? [] : world.bridgeSites();
+  const reach = raster.half + (shape.far ? shape.lods[0].within : 0);
+  const half = Math.floor((reach * 2) / cfg.tile / 2) * cfg.tile;
+  const edge = raster.half - raster.cell * 2;
+  const fold = (v: number): number => (Math.abs(v) <= edge ? v : Math.sign(v) * (2 * edge - Math.abs(v)));
+  const heightAt = shape.far ? (x: number, z: number): number => raster.height(fold(x), fold(z)) - MOUNTAIN.farSink : (x: number, z: number): number => world.groundHeightAt(x, z);
   return new TileStream<GroundTile>({
-    size: cfg.groundTile,
+    size: cfg.tile,
     half,
-    lodAt: (d) => cfg.groundLods.findIndex((l) => d < l.within),
+    lodAt: (d) => cfg.lods.findIndex((l) => d < l.within),
     *make(cx, cz, lod, size) {
       const bridged = bridges.some((b) => Math.abs(b.x - cx) < size / 2 + 60 && Math.abs(b.z - cz) < size / 2 + 60);
-      const seg = cfg.groundLods[lod].segments * (bridged ? (lod ? 2 : 3) : 1); // the raised banks need finer ground
+      const seg = cfg.lods[lod].segments * (bridged ? (lod ? 2 : 3) : 1); // the raised banks need finer ground
       const step = size / seg;
       const R = seg + 3; // one extra ring each side, so normals and shading agree with the neighbour's
       const x0 = cx - size / 2;
       const z0 = cz - size / 2;
       const h = new Float32Array(R * R);
       for (let j = 0, i = 0; j < R; j++) {
-        for (let k = 0; k < R; k++, i++) h[i] = world.groundHeightAt(x0 + (k - 1) * step, z0 + (j - 1) * step);
+        for (let k = 0; k < R; k++, i++) h[i] = heightAt(x0 + (k - 1) * step, z0 + (j - 1) * step);
         if ((j & 3) === 3) yield;
       }
       const V = seg + 1;
@@ -40,6 +55,7 @@ export function createStreamedGround(world: World, scene: THREE.Scene, ground: T
       const pos = new Float32Array(count * 3);
       const nrm = new Float32Array(count * 3);
       const col = new Float32Array(count * 3);
+      const ridge = world.hasSnow ? new THREE.BufferAttribute(new Uint8Array(count), 1, true) : null; // mountains between here and the sun
       const cover = new THREE.BufferAttribute(new Uint8Array(count * 4), 4, true);
       for (let j = 0, v = 0; j < V; j++) {
         for (let k = 0; k < V; k++, v++) {
@@ -51,7 +67,8 @@ export function createStreamedGround(world: World, scene: THREE.Scene, ground: T
           const inv = 1 / Math.hypot(gx, 1, gz);
           pos.set([x - cx, h[i], z - cz], v * 3);
           nrm.set([-gx * inv, inv, -gz * inv], v * 3);
-          const [r, g, b] = groundColour(world, x, z, world.biomes.classify(x, z, h[i], Math.hypot(gx, gz)), v, cover);
+          const [r, g, b] = groundColour(world, fold(x), fold(z), world.biomes.classify(fold(x), fold(z), h[i], Math.hypot(gx, gz)), v, cover);
+          ridge?.setX(v, Math.min(1, world.ridgeToSun(fold(x), fold(z), h[i]) / MOUNTAIN.shadeTop));
           const shade = reliefShadeGrid(h, i, R, step, step);
           col.set([r * shade, g * shade, b * shade], v * 3);
         }
@@ -77,6 +94,7 @@ export function createStreamedGround(world: World, scene: THREE.Scene, ground: T
           nrm[s * 3 + c] = nrm[a * 3 + c];
           col[s * 3 + c] = col[a * 3 + c];
         }
+        ridge?.setX(s, ridge.getX(a));
         for (let c = 0; c < 4; c++) cover.array[s * 4 + c] = cover.array[a * 4 + c];
         const next = (q + 1) % ring.length;
         index.push(a, ring[next], s, ring[next], V * V + next, s);
@@ -86,14 +104,15 @@ export function createStreamedGround(world: World, scene: THREE.Scene, ground: T
       geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       geo.setAttribute('cover', cover);
+      if (ridge) geo.setAttribute('ridge', ridge);
       geo.setIndex(index);
       geo.computeBoundingSphere();
       const land = new THREE.Mesh(geo, ground);
       land.name = 'terrain';
       land.position.set(cx, 0, cz);
-      land.receiveShadow = true;
+      land.receiveShadow = !shape.far;
       yield;
-      const lake = yield* waterTile(world, cx, cz, size, lod === 0 ? cfg.waterSegments * 2 : cfg.waterSegments, water);
+      const lake = yield* waterTile(world, cx, cz, size, shape.far ? 0 : 1, fold, lod === 0 && !shape.far ? cfg.waterSegments * 2 : cfg.waterSegments, water);
       return { meshes: lake ? [land, lake] : [land] };
     },
     show: (t) => t.meshes.forEach((m) => scene.add(m)),
@@ -105,7 +124,7 @@ export function createStreamedGround(world: World, scene: THREE.Scene, ground: T
 }
 
 /** The lake surface inside one tile: flat at each lake's own level, kept a little past the shore so land cuts the waterline. */
-function* waterTile(world: World, cx: number, cz: number, size: number, seg: number, material: THREE.Material): Generator<void, THREE.Mesh | null, void> {
+function* waterTile(world: World, cx: number, cz: number, size: number, detail: 0 | 1, fold: (v: number) => number, seg: number, material: THREE.Material): Generator<void, THREE.Mesh | null, void> {
   const raster = world.raster!;
   const step = size / seg;
   const pos: number[] = [];
@@ -120,15 +139,15 @@ function* waterTile(world: World, cx: number, cz: number, size: number, seg: num
       seen.set(key, v);
       const x = k * step - size / 2;
       const z = j * step - size / 2;
-      pos.push(x, level, z);
-      depth.push(Math.max(0, level - raster.height(cx + x, cz + z)));
+      pos.push(x, detail ? level : level - MOUNTAIN.farSink, z);
+      depth.push(Math.max(0, level - raster.height(fold(cx + x), fold(cz + z))));
     }
     return v;
   };
   for (let j = 0; j < seg; j++) {
     for (let k = 0; k < seg; k++) {
-      const x = cx + (k + 0.5) * step - size / 2;
-      const z = cz + (j + 0.5) * step - size / 2;
+      const x = fold(cx + (k + 0.5) * step - size / 2);
+      const z = fold(cz + (j + 0.5) * step - size / 2);
       if (raster.shore(x, z) > step * 1.3) continue;
       const lake = raster.nearLake(x, z);
       if (!lake) continue;
@@ -153,4 +172,22 @@ function* waterTile(world: World, cx: number, cz: number, size: number, seg: num
   mesh.position.set(cx, 0, cz);
   mesh.receiveShadow = true;
   return mesh;
+}
+
+/** A material for the far tiles: the same look, but open in the middle where the near ground already stands. */
+export function beyond(material: THREE.MeshStandardMaterial, radius: THREE.IUniform<number>): THREE.MeshStandardMaterial {
+  const inner = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    inner.call(material, shader, renderer);
+    shader.uniforms.uNearRadius = radius;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vFarXZ;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFarXZ = (modelMatrix * vec4(position, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uNearRadius;\nvarying vec2 vFarXZ;')
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (distance(vFarXZ, cameraPosition.xz) < uNearRadius) discard;');
+  };
+  const key = material.customProgramCacheKey();
+  material.customProgramCacheKey = () => `far ${material.transparent} ${key}`;
+  return material;
 }

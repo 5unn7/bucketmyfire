@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { World } from '../World';
 import type { BiomeSample } from '../world/biomes';
-import { CLOUDS, EROSION, FOREST, PRAIRIE, TERRAIN_TEX } from '../config';
+import { CLOUDS, EROSION, FOREST, MOUNTAIN, PRAIRIE, TERRAIN_TEX } from '../config';
 import { FrameContext } from '../render/FrameContext';
 import { loadAlbedo } from './pbrTextures';
 import type { ErosionField } from '../world/erosion';
@@ -202,7 +202,7 @@ export function groundColour(
 
 /** The one ground material. `extent` is the area the erosion and shade maps cover. */
 export function createTerrainMaterial(
-  extent: { sizeX: number; sizeZ: number; hasSnow: boolean },
+  extent: { sizeX: number; sizeZ: number; hasSnow: boolean; mountains?: boolean },
   frame?: FrameContext,
   burn?: TerrainBurn,
   textured = false,
@@ -216,7 +216,7 @@ export function createTerrainMaterial(
   });
   const eroded = erosion && { tex: erosionTexture(erosion), sizeX: extent.sizeX, sizeZ: extent.sizeZ };
   if (eroded) material.addEventListener('dispose', () => eroded.tex.dispose()); // patched-in uniform → Game's sweep can't see it
-  addTerrainDetail(material, frame, burn, textured && TERRAIN_TEX.enabled, eroded, ground && { surface: ground, uniforms: groundUniforms(ground, extent) });
+  addTerrainDetail(material, frame, burn, textured && TERRAIN_TEX.enabled, eroded, ground && { surface: ground, uniforms: groundUniforms(ground, extent) }, extent.mountains);
   if (ground) material.addEventListener('dispose', () => ground.shade.tex.dispose());
   return material;
 }
@@ -428,7 +428,7 @@ function erosionTexture(e: ErosionField): THREE.DataTexture {
  *    and cliffs read as rough rock while the flats stay soft grass/forest floor.
  *  - **Color mottle** on the flats breaks up the uniform per-biome fill.
  */
-function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameContext, burn?: TerrainBurn, textured = false, eroded?: ErosionMap, ground?: { surface: GroundSurface; uniforms: Record<string, THREE.IUniform> }): void {
+function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameContext, burn?: TerrainBurn, textured = false, eroded?: ErosionMap, ground?: { surface: GroundSurface; uniforms: Record<string, THREE.IUniform> }, mountains = false): void {
   const DETAIL_SCALE = 0.14; // fine grain frequency (world units → ~7u wavelength)
   const PATCH_SCALE = 0.018; // broad color-patch frequency
   const MOTTLE = 0.24; // albedo lighten/darken range on the flats
@@ -460,6 +460,8 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
       shader.uniforms.uBurnSize = { value: new THREE.Vector2(burn.sizeX, burn.sizeZ) };
     }
     if (ground) Object.assign(shader.uniforms, ground.uniforms);
+    const ridges = !!mountains && !!frame;
+    if (ridges) shader.uniforms.uSunDir = frame!.uSunDir;
     if (eroded) {
       shader.uniforms.uEroTex = { value: eroded.tex };
       // World XZ → uv, landing grid node 0 / n-1 on the first / last texel CENTRE.
@@ -485,10 +487,10 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
     }
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vTerrWorld;\nvarying vec3 vTerrN;${ground ? '\nattribute vec4 cover;\nvarying vec4 vCover;' : ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vTerrWorld;\nvarying vec3 vTerrN;${ground ? '\nattribute vec4 cover;\nvarying vec4 vCover;' : ''}${ridges ? '\nattribute float ridge;\nvarying float vRidge;' : ''}`)
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvTerrWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;' + (ground ? '\nvCover = cover;' : ''),
+        '#include <begin_vertex>\nvTerrWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;' + (ground ? '\nvCover = cover;' : '') + (ridges ? '\nvRidge = ridge;' : ''),
       )
       // The terrain mesh sits at the origin (identity model), so the object normal IS
       // the world normal — used for triplanar weights + slope.
@@ -506,6 +508,7 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
         ${eroded ? 'uniform sampler2D uEroTex; uniform vec4 uEroMap; uniform vec3 uScree;' : ''}
         ${textured ? 'uniform sampler2D uGroundTex, uRockTex, uScorchTex; uniform float uTexScale, uGroundStr, uGroundMid, uRockStr, uRockBright, uScorchStr;' : ''}
         ${ground ? GROUND_PARS : ''}
+        ${ridges ? 'varying float vRidge; uniform vec3 uSunDir;' : ''}
         float h21(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
         float vnoise(vec2 p){
           vec2 i = floor(p), f = fract(p);
@@ -647,7 +650,19 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
         }
         #include <lights_physical_fragment>`,
       );
+    if (ridges) {
+      // Horizon mapping: each vertex knows how high the ridge between it and the sun stands, so whole mountains cast
+      // shadows across their valleys, and the shadows climb as the sun sinks. No shadow map reaches that far.
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <lights_fragment_begin>',
+        THREE.ShaderChunk.lights_fragment_begin.replace(
+          'getDirectionalLightInfo( directionalLight, directLight );',
+          `getDirectionalLightInfo( directionalLight, directLight );
+          directLight.color *= smoothstep(-0.05, 0.05, uSunDir.y / max(length(uSunDir.xz), 1e-3) - vRidge * ${MOUNTAIN.shadeTop.toFixed(2)});`,
+        ),
+      );
+    }
   };
   material.customProgramCacheKey = () =>
-    `bmf-terrain-detail-v7${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}`;
+    `bmf-terrain-detail-v7${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}${mountains ? '-ridge' : ''}`;
 }

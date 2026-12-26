@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { sceneScale } from '../render/realScale';
-import { GROUND, PRAIRIE, TERRAIN_TEX, WORLD3D } from '../config';
+import { GROUND, MOUNTAIN, PRAIRIE, TERRAIN_TEX, WORLD3D } from '../config';
 import type { World } from '../World';
 import { bedrockTile, brushTile, TILE_SLOPE_RANGE, TILE_SPAN, type GroundTile } from '../world/groundTiles';
 import { loadAlbedo } from './pbrTextures';
@@ -186,7 +186,7 @@ export function groundBody(level: GroundLevel): string {
   }
 
   // Height-blend: the biome weight proposes, the surface height decides.
-  float rockW = clamp(max(vCover.x, smoothstep(0.16, 0.34, slope - 0.3 * vCover.w)), 0.0, 1.0);
+  float rockW = clamp(max(vCover.x, smoothstep(0.16, 0.34, slope - 0.3 * vCover.w - 0.25 * uSnowOn)), 0.0, 1.0);
   float rock = smoothstep(0.44, 0.56, rockW + (rh - 0.5) * 0.7 - (bh - 0.3) * 0.35 + (macro - 0.5) * 0.45 + (ragged - 0.5) * 0.6);
   float sand = smoothstep(0.42, 0.58, vCover.y - (bh - 0.25) * 0.6 + (macro - 0.5) * 0.25) * (1.0 - rock);
   vec2 tread = texture2D(uShade, gp * uShadeInv + 0.5).rg;
@@ -245,6 +245,14 @@ export function groundBody(level: GroundLevel): string {
   vec3 stone = mix(uRockA, uRockB, clamp(r1.a * 0.9 + (macro2 - 0.5) * 0.8, 0.0, 1.0));
   stone = mix(stone, uLichen, smoothstep(0.52, 0.68, r2.a + (macro - 0.5) * 0.4) * smoothstep(0.4, 0.6, rh) * 0.6);
   stone *= mix(0.4, 1.12, smoothstep(0.15, 0.55, rh)) * mix(1.0, clamp(grain, 0.4, 1.7), 0.55);
+
+  // Forest too far away for trees: dark crowns and darker gaps, coarse enough not to shimmer.
+  float woods = uSnowOn * vCover.z * smoothstep(${f(MOUNTAIN.canopy[0])}, ${f(MOUNTAIN.canopy[1])}, distance(vTerrWorld, cameraPosition));
+  if (woods > 0.0) {
+    float crowns = vnoise(gp * 0.14) * 0.6 + vnoise(gp * 0.05 + 3.1) * 0.4;
+    vec3 stand = mix(vec3(0.010, 0.020, 0.011), vec3(0.045, 0.075, 0.032), smoothstep(0.25, 0.8, crowns)) * mix(0.8, 1.25, macro);
+    veg = mix(veg, stand, woods * smoothstep(0.18, 0.4, vCover.z + (ragged - 0.5) * 0.3));
+  }
 
   vec3 beach = uSand * mix(0.8, 1.12, macro) * mix(1.0, clamp(grain, 0.5, 1.5), 0.4);
 

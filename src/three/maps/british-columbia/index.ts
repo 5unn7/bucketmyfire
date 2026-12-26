@@ -7,7 +7,7 @@ const card: MapCard = {
   name: 'British Columbia',
   tagline: 'Interior fire country',
   blurb: 'Steep Interior valleys and deep cold lakes: the Cariboo, Thompson, and Okanagan. The wind funnels through the passes and runs fire uphill fast.',
-  available: false,
+  available: true,
   accent: '#4f86a8',
   glyph: '🏔️',
   imageUrl: 'images/maps/BritishColumbia.webp',

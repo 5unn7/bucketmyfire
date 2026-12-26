@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createTerrain, createTerrainMaterial } from './meshes/terrain';
 import { getRegion } from './maps/registry';
-import { createStreamedGround } from './meshes/streamedGround';
+import { beyond, createStreamedGround, farShape, nearShape } from './meshes/streamedGround';
 import { createStreamedTrees, type StreamedTrees } from './meshes/streamedTrees';
 import { createSurveyedTown } from './meshes/surveyedTown';
 import { buildErosion, type ErosionField } from './world/erosion';
@@ -57,6 +57,7 @@ import { Embers } from './vfx/Embers';
 import { AmbientEmbers } from './vfx/AmbientEmbers';
 import { createSkyDome } from './sky/SkyDome';
 import { PhysicalSky } from './sky/PhysicalSky';
+import { useMountainAir } from './render/mountainAir';
 import { applyAtmosphere, applyAtmosphereLive, lerpPreset, makeLerpedSky, SKY_PRESETS, SUN_DISTANCE } from './sky/TimeOfDay';
 import { HeroFireLights } from './lighting/HeroFireLights';
 import type { HazeSource, LensState } from './postfx/Composer';
@@ -90,7 +91,7 @@ import { seedFires, structurePlan, crewZones, resolveCrewZone, igniteFromPlaceme
 import { ProvinceMode, type TownPin, type ShiftResult } from './province/ProvinceMode';
 import { provinceTownRefs } from './province/buildProvince';
 import { markFlown as markProvinceFlown, recordShift as recordProvinceShift, type ShiftSummary } from './province/career';
-import { WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass } from './config';
+import { WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN } from './config';
 
 // Instrument calibration factors (world units → real-world HUD units). Derived from
 // the FLIGHT caps so the gauges stay consistent if those are retuned.
@@ -163,6 +164,7 @@ export class Game {
   private deferredIdx = 0;
   private streamTurn = 0;
   private borderWarned = -Infinity; // mission time of the last "leaving the fire zone" call
+  private mountains = false; // a baked map with snow: long views, height haze, distant ridges
   private readonly streamers: ((budgetMs: number) => boolean)[] = []; // real-distance maps: ground + town loading around the player
   private obstacles: Obstacles; // bucket collision height field — rebuilt when the deferred forest finishes
   private readonly frame = new FrameContext(); // shared time/wind/sun uniform bus (B0)
@@ -580,7 +582,11 @@ export class Game {
     // azimuth too, so dawn rakes low, noon sits overhead — cache the world offset once.
     const sky = SKY_PRESETS[mission.timeOfDay ?? 'golden'];
     this.sunOffset.copy(sky.sunDir).multiplyScalar(SUN_DISTANCE);
+    this.mountains = !!this.world.raster && this.world.hasSnow;
+    useMountainAir(this.mountains);
+    if (this.mountains) this.heliSim.ceiling = MOUNTAIN.ceiling;
     applyAtmosphere(this.scene, this.sun, hemi, sky);
+    this.farFog();
     const skyLevel = fxLevel('sky', tier.current.name);
     this.realSky = skyLevel === 'off' ? null : new PhysicalSky(this.frame, sky.sunDir, skyLevel);
     this.skyDome = this.realSky?.mesh ?? createSkyDome(this.frame, sky);
@@ -649,13 +655,27 @@ export class Game {
     // (it reads World.waterLevelAt, not the lake MESH), so a not-yet-built lake disc is purely cosmetic.
     if (raster) {
       ground?.shade.canopy((x, z) => raster.trees(x, z) * this.world.clearingFactor(x, z) * (1 - this.world.prairieAt(x, z)));
-      const extent = { sizeX: raster.half * 2, sizeZ: raster.half * 2, hasSnow: this.world.hasSnow };
+      const extent = { sizeX: raster.half * 2, sizeZ: raster.half * 2, hasSnow: this.world.hasSnow, mountains: this.mountains };
       const groundMat = createTerrainMaterial(extent, this.frame, burn, grain, undefined, ground);
-      const land = createStreamedGround(this.world, this.scene, groundMat, waterMat);
+      const land = createStreamedGround(this.world, this.scene, groundMat, waterMat, nearShape(this.mountains));
       const town = createSurveyedTown(this.world, this.scene, buildings, this.landingPads.map((p) => ({ x: p.x, z: p.z, r: SETTLEMENT3D.padClear })));
       const eye = (): { x: number; z: number } => this.chase?.camera.position ?? this.heliSim.position;
       this.streamers.push((ms) => land.update(eye().x, eye().z, ms), (ms) => town.update(eye().x, eye().z, ms));
       land.update(this.heliSim.position.x, this.heliSim.position.z, 120); // the ground under the first frame
+      if (this.mountains) {
+        // Beyond the near ground: every ridge out to the horizon, in tiles four times the size.
+        const hole = { value: 0 };
+        const farGround = beyond(createTerrainMaterial(extent, this.frame, undefined, grain, undefined, ground), hole);
+        const farWater = beyond(createWaterMaterial(this.frame, this.ripples, this.realSky ?? undefined), hole);
+        const ridges = createStreamedGround(this.world, this.scene, farGround, farWater, farShape);
+        const nearEnd = STREAMED.groundLods[STREAMED.groundLods.length - 1].within;
+        this.streamers.push((ms) => {
+          const done = ridges.update(eye().x, eye().z, ms);
+          hole.value = Math.max(0, Math.min(nearEnd, land.filled) - 40);
+          return done;
+        });
+        this.deferredBuild.push(this.streamers[2]);
+      }
       const [loadLand, loadTown] = this.streamers;
       this.deferredBuild.push(loadLand, () => {
         for (const o of landmarks) o.visible = true;
@@ -864,7 +884,7 @@ export class Game {
         const nearFade = t * t * (3 - 2 * t); // 0 inside nearR (the near patch owns it) → 1 just past it
         return {
           treeDensity: s.treeDensity * this.treeRoom(x, z) * this.world.authoredFoliageMul(x, z) * prairieTrees(this.world, x, z, 'spruce') * nearFade,
-          treeTint: s.treeTint,
+          treeTint: this.shadeTree(x, z, s.treeTint),
         };
       },
       burnable: true, // C5: conifers ignite + char + collapse when the fire field reaches them
@@ -1230,7 +1250,7 @@ export class Game {
       const base = { heightAt: (x: number, z: number) => w.groundHeightAt(x, z), stature: this.stature, viewDist: this.treeViewDist };
       const cover = (x: number, z: number): number => (this.fireSystem.scorchedAt(x, z) ? 0 : w.biomes.sample(x, z).treeDensity * w.clearingFactor(x, z) * prairieTrees(w, x, z, 'leafy'));
       this.groves = this.streamTrees(
-        { ...base, burnable: true, sample: (x, z) => ({ treeDensity: cover(x, z) * 0.38, treeTint: [0.62, 0.66, 0.33] }) },
+        { ...base, burnable: true, sample: (x, z) => ({ treeDensity: cover(x, z) * 0.38 * (this.mountains ? MOUNTAIN.leafy : 1), treeTint: this.shadeTree(x, z, [0.62, 0.66, 0.33]) }) },
         treeLevel === 'off' ? deciduousSpecies() : leafyBirch(deciduousSpecies(), treeLevel),
         real(2800 * forestDensityMul), 0x2bd1e995, leafDetail, false,
       );
@@ -1269,6 +1289,11 @@ export class Game {
     this.scene.add(this.snags.object);
   }
 
+  /** In the mountains the land fades out much further off than the time-of-day presets say. */
+  private farFog(): void {
+    if (this.mountains) [(this.scene.fog as THREE.Fog).near, (this.scene.fog as THREE.Fog).far] = MOUNTAIN.fog;
+  }
+
   /** Load what's coming into range. Land, town and trees take turns, so none can starve the others. */
   private stream(budgetMs: number): void {
     const t0 = performance.now();
@@ -1289,6 +1314,15 @@ export class Game {
     }
     const push = Math.min(1.15, (out.by / STREAMED.edgeSoft) ** 2) * FLIGHT.maxSpeed;
     return { x: out.x * push, z: out.z * push };
+  }
+
+  /** On mountain maps, trees standing in a mountain's shadow are planted darker. */
+  private shadeTree(x: number, z: number, tint: [number, number, number]): [number, number, number] {
+    if (!this.mountains) return tint;
+    const s = this.frame.uSunDir.value;
+    const lit = Math.min(1, Math.max(0, (s.y / (Math.hypot(s.x, s.z) || 1) - this.world.ridgeToSun(x, z, this.world.groundHeightAt(x, z) + 6)) * 8 + 0.5));
+    const k = MOUNTAIN.shadeTree + (1 - MOUNTAIN.shadeTree) * lit;
+    return [tint[0] * k, tint[1] * k, tint[2] * k];
   }
 
   /** Plant one species around the player (real-distance maps). `solid` trees catch the bucket and the rotor. */
@@ -1966,6 +2000,7 @@ export class Game {
       const t = raw * raw * (3 - 2 * raw); // smoothstep — eases out of golden, settles into dusk
       const p = lerpPreset(SKY_PRESETS.golden, SKY_PRESETS.dusk, t, this.liveSky);
       applyAtmosphereLive(this.scene, this.sun, this.hemi, p);
+      this.farFog();
       this.sunOffset.copy(p.sunDir).multiplyScalar(SUN_DISTANCE);
       if (!this.realSky) {
         (this.skyUniforms.uZenith.value as THREE.Color).copy(p.zenith);

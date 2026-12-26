@@ -1375,6 +1375,32 @@ export const STREAMED = {
   radarPixels: 640,
 } as const;
 
+/** Mountain maps (a baked map whose terrain profile has a treeline): how far you see, and what the cliffs are made of. */
+export const MOUNTAIN = {
+  farTile: 1653.75, // 2 km: side of a distant tile (4 ground tiles)
+  farLods: [{ within: 9500, segments: 24 }], // ~69u triangles from the end of the near ground to the last ridge
+  farSkirt: 60,
+  skirt: 26, // near tiles hang down further than on the plains: neighbours differ more on a steep face
+  farSink: 5, // distant ground sits this much lower, so it never shows through the near ground it overlaps
+  view: 12500, // camera far plane
+  near: 0.8, // camera near plane: pushed out so distant shorelines don't flicker
+  sunBearing: [0.8, 0.58], // the way to the sun (x, z), near enough for every time of day: mountains shade what lies behind them
+  shadeSteps: [45, 90, 150, 230, 340, 490, 700, 980, 1350, 1850], // how far along it to look for a higher ridge
+  shadeTop: 2, // steepest ridge line stored (rise over run)
+  shadeTree: 0.55, // brightness of trees planted in shadow
+  canopy: [430, 900], // beyond the planted trees the ground itself takes on the dark, broken look of forest
+  haze: 0.0002, // blue air per unit of distance at valley-floor height…
+  hazeThin: 0.0011, // …thinning this fast with height, so peaks stand clear above it
+  fog: [7200, 9600], // the last of the land fades out over this range
+  crag: [26, 11, 4.5], // height of the ribs and gullies on steep ground (units), big to small…
+  cragWave: [150, 58, 23], // …and how far apart they are
+  cragSlope: [0.4, 1.05], // slope where they start / stand full height
+  cliff: [1.2, 1.7], // slope where forest gives way to bare rock / where nothing grows
+  leafy: 0.3, // share of birch and aspen left on mountain maps: the slopes are spruce and fir
+  ceiling: 2300, // highest the aircraft can climb (absolute height, over the highest summit)
+  camera: { height: 9.5, lookUp: 5 }, // lower and level, so the walls rise above you instead of falling away below
+} as const;
+
 export const GROUND = {
   tileTexels: { low: { brush: 512, bedrock: 256 }, high: { brush: 1024, bedrock: 512 } }, // painted once at load
   shadeTexels: 1536, // resolution of the tree-shade map along the world's long side

@@ -1,4 +1,4 @@
-import { WORLD3D, FLIGHT, LAKES3D, LAKE_SHAPE, STREAM, COMMUNITIES, ROADS, MAPGEO, BRIDGE, HELIPAD } from './config';
+import { WORLD3D, FLIGHT, LAKES3D, LAKE_SHAPE, STREAM, COMMUNITIES, ROADS, MAPGEO, BRIDGE, HELIPAD, MOUNTAIN } from './config';
 import { Noise2D, FbmParams } from './world/noise';
 import { Biomes } from './world/biomes';
 import { Placement } from './world/placement';
@@ -483,6 +483,16 @@ export class World {
   /** Does this map have mountains high enough to carry snow? */
   get hasSnow(): boolean {
     return this.profile.treeline !== undefined;
+  }
+
+  /** How high the mountains stand between here and the sun, as rise over run: the sun is hidden when it is lower. */
+  ridgeToSun(x: number, z: number, y: number): number {
+    if (!this.raster || !this.hasSnow) return 0;
+    const [ux, uz] = MOUNTAIN.sunBearing;
+    const len = Math.hypot(ux, uz);
+    let top = 0;
+    for (const d of MOUNTAIN.shadeSteps) top = Math.max(top, (this.raster.rough(x + (ux / len) * d, z + (uz / len) * d) - y) / d);
+    return top;
   }
 
   /** 0 in the northern forest, 1 on the open southern prairie (0 everywhere on maps without one). */
@@ -2081,7 +2091,22 @@ export class World {
     if (shore <= 6) return h;
     const w = Math.min(1, (shore - 6) / 40) * (1 - 0.85 * raster.built(x, z)) * (1 - 0.8 * raster.wetland(x, z));
     const n = this.noise.fbm(x, z, SURVEY_DETAIL);
-    return h + w * SURVEY_KNOLLS * Math.max(0, n + 0.25);
+    return h + w * (SURVEY_KNOLLS * Math.max(0, n + 0.25) + (this.hasSnow ? this.crags(raster, x, z) : 0));
+  }
+
+  /** Ribs, gullies and ledges on steep mountainsides, too fine for the baked grid. Made here from noise, so they cost
+   *  nothing to download; zero on gentle ground. */
+  private crags(raster: GroundRaster, x: number, z: number): number {
+    const [lo, hi] = MOUNTAIN.cragSlope;
+    const w = smoothstep((raster.steepness(x, z) - lo) / (hi - lo));
+    if (w <= 0) return 0;
+    let h = 0;
+    for (let k = 0; k < MOUNTAIN.crag.length; k++) {
+      const f = 1 / MOUNTAIN.cragWave[k];
+      const n = this.noise.simplex(x * f + k * 31.7, z * f - k * 17.3);
+      h += MOUNTAIN.crag[k] * (1 - Math.abs(n)) ** 2; // sharp ribs, round gullies
+    }
+    return h * w;
   }
 
   /**
@@ -2319,7 +2344,7 @@ export class World {
 
   /** Is a real road or building here (with a margin)? Read from a coarse mask stamped once, on first use. */
   private builtOver(raster: GroundRaster, x: number, z: number): boolean {
-    const cell = 6;
+    const cell = raster.half > 9000 ? 12 : 6; // the mask covers the whole map
     const n = Math.ceil((raster.half * 2) / cell);
     if (!this.rasterClear) {
       const mask = (this.rasterClear = new Uint8Array(n * n));

@@ -30,9 +30,9 @@ export const BRITISH_COLUMBIA: TerrainProfile = {
   mountainGain: 0.5,
   mountainExponent: 1.8, // sharpen the ridged value → broad high country with distinct summits
 
-  treeline: 46, // trees stop; above is bare scree
-  snowline: 70, // snow caps the upper ~third of a full peak
-  bandBlend: 7, // soft natural transition (not a hard ring)
+  treeline: 700, // trees stop; above is bare scree
+  snowline: 960, // snow caps the upper ~third of a full peak
+  bandBlend: 90, // soft natural transition (not a hard ring)
   colorScree: 0x8a8782, // pale weathered granite/scree (lighter than SK rock)
   colorSnow: 0xf2f5fb, // bright snow, a hair blue-cool
 };

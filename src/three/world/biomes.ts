@@ -1,4 +1,4 @@
-import { BIOMES } from '../config';
+import { BIOMES, MOUNTAIN } from '../config';
 import { Noise2D } from './noise';
 
 /**
@@ -81,7 +81,7 @@ export class Biomes {
 
   /** `sample` for callers that already know the ground height and slope here (a terrain grid does). */
   classify(x: number, z: number, e: number, s: number): BiomeSample {
-    if (this.survey) return this.surveyed(this.survey, x, z, s);
+    if (this.survey) return this.surveyed(this.survey, x, z, e, s);
     const m = this.moistureAt(x, z, e);
     const dw = this.distanceToWater(x, z); // <0 inside water, >0 on land
 
@@ -136,7 +136,7 @@ export class Biomes {
   }
 
   /** Same outputs from real cover. The noise only decides what a satellite can't: tint drift and bare rock. */
-  private surveyed(c: SurveyedCover, x: number, z: number, s: number): BiomeSample {
+  private surveyed(c: SurveyedCover, x: number, z: number, e: number, s: number): BiomeSample {
     const dw = this.distanceToWater(x, z);
     const built = c.built(x, z);
     const trees = c.trees(x, z) * (1 - built);
@@ -145,7 +145,8 @@ export class Biomes {
     const forestW = smoothstep(0.15, 0.7, trees);
     const swampW = smoothstep(0.25, 0.7, wet);
     // Shield country: granite breaks through on steep ground, on dry knolls, and all along the waterline.
-    const rockW = Math.max(smoothstep(BIOMES.rockSlope - 0.12, BIOMES.rockSlope + 0.12, s), smoothstep(0.34, 0.5, n) * 0.8 * (1 - swampW) * (1 - built) * (1 - c.open(x, z)));
+    const [bareFrom, bareTo] = this.alpine ? MOUNTAIN.cliff : [BIOMES.rockSlope - 0.12, BIOMES.rockSlope + 0.12];
+    const rockW = Math.max(smoothstep(bareFrom, bareTo, s), (this.alpine ? 0.3 : 1) * smoothstep(0.34, 0.5, n) * 0.8 * (1 - swampW) * (1 - built) * (1 - c.open(x, z)));
     const shoreW = dw <= 0 ? 1 : 1 - smoothstep(0, 5, dw);
     let color = mix(COL.meadow, COL.forest, forestW);
     let tint = mix(TINT.meadow, TINT.forest, clamp01(0.5 + n));
@@ -153,8 +154,21 @@ export class Biomes {
     tint = mix(tint, TINT.swamp, swampW);
     color = mix(color, COL.rock, rockW);
     color = mix(color, COL.shore, shoreW);
-    const density = dw < 2 ? 0 : trees * (1 - 0.7 * rockW) * smoothstep(1, 7, dw);
-    return { color, treeDensity: clamp01(density), treeTint: tint, cover: [Math.max(rockW * (1 - shoreW), dw > -3 ? shoreW * 0.75 : 0), shoreW * 0.6, forestW * (1 - swampW)] };
+    let density = dw < 2 ? 0 : trees * (1 - 0.7 * rockW) * smoothstep(1, 7, dw);
+    let bare = rockW * (1 - shoreW);
+    if (this.alpine) {
+      // Up the mountain: closed forest, then thinning krummholz, meadow and scree, then snow. The lines wander with the
+      // ground, reach higher on gentle benches than on cliffs, and snow won't lie on the steepest faces.
+      const a = this.alpine;
+      const lift = e + 150 * n - 90 * smoothstep(0.7, 1.4, s);
+      const above = smoothstep(a.treeline - a.blend, a.treeline + a.blend, lift);
+      color = mix(color, mix(COL.meadow, this.screeRgb!, smoothstep(0.3, 1, above)), above);
+      const snow = smoothstep(a.snowline - a.blend, a.snowline + a.blend, e + 190 * n) * (1 - 0.85 * smoothstep(1.05, 1.6, s));
+      color = mix(color, this.snowRgb!, snow);
+      density *= (1 - above) * (1 - smoothstep(bareFrom, bareTo, s));
+      bare = Math.max(bare, smoothstep(0.55, 1, above));
+    }
+    return { color, treeDensity: clamp01(density), treeTint: tint, cover: [Math.max(bare, dw > -3 ? shoreW * 0.75 : 0), shoreW * 0.6, forestW * (1 - swampW)] };
   }
 }
 

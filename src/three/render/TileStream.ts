@@ -23,6 +23,8 @@ export class TileStream<T> {
   private readonly n: number;
   private readonly live = new Map<number, Slot<T>>();
   private current: { key: number; lod: number; gen: Generator<void, T, void> } | null = null;
+  /** Everything closer than this is built (Infinity once all that's in range is). */
+  filled = 0;
   private idleAt = { x: Infinity, z: Infinity }; // where we last found nothing to do
 
   constructor(private readonly job: TileJob<T>) {
@@ -61,6 +63,7 @@ export class TileStream<T> {
   private pick(x: number, z: number): boolean {
     const { size, half } = this.job;
     let best = Infinity;
+    let gap = Infinity;
     let key = -1;
     let lod = 0;
     for (let j = 0; j < this.n; j++) {
@@ -82,6 +85,7 @@ export class TileStream<T> {
           if (want === have.lod) continue;
         }
         if (want < 0) continue;
+        if (!have) gap = Math.min(gap, d);
         const urgency = d + (have ? 4000 : 0);
         if (urgency < best) {
           best = urgency;
@@ -90,6 +94,7 @@ export class TileStream<T> {
         }
       }
     }
+    this.filled = gap;
     if (key < 0) return false;
     const cx = ((key % this.n) + 0.5) * size - half;
     const cz = (Math.floor(key / this.n) + 0.5) * size - half;

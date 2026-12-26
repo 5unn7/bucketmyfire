@@ -130,6 +130,35 @@ export class GroundRaster {
     return (a * (1 - 3 * s + 3 * s2 - s3) + b * (4 - 6 * s2 + 3 * s3) + c * (1 + 3 * s + 3 * s2 - 3 * s3) + d * s3) / 6;
   }
 
+  /** Ground height straight between the cells: coarser than `height`, and several times cheaper. */
+  rough(x: number, z: number): number {
+    const n = this.n;
+    const fx = clamp((x + this.half) / this.cell - 0.5, 0, n - 1.001);
+    const fz = clamp((z + this.half) / this.cell - 0.5, 0, n - 1.001);
+    const ix = fx | 0;
+    const iz = fz | 0;
+    const t = fx - ix;
+    const s = fz - iz;
+    const i = iz * n + ix;
+    const h = this.h;
+    return (h[i] * (1 - t) + h[i + 1] * t) * (1 - s) + (h[i + n] * (1 - t) + h[i + n + 1] * t) * s;
+  }
+
+  /** The largest height change per unit near this point, blended between cells (cheap; for texture, not physics). */
+  steepness(x: number, z: number): number {
+    const n = this.n;
+    const fx = clamp((x + this.half) / this.cell - 0.5, 1, n - 3.001);
+    const fz = clamp((z + this.half) / this.cell - 0.5, 1, n - 3.001);
+    const ix = fx | 0;
+    const iz = fz | 0;
+    const t = fx - ix;
+    const s = fz - iz;
+    const h = this.h;
+    const at = (i: number): number => Math.hypot(h[i + 1] - h[i - 1], h[i + n] - h[i - n]);
+    const i = iz * n + ix;
+    return ((at(i) * (1 - t) + at(i + 1) * t) * (1 - s) + (at(i + n) * (1 - t) + at(i + n + 1) * t) * s) / (2 * this.cell);
+  }
+
   /** The lake whose shore this point is near or inside, or null well away from water. */
   nearLake(x: number, z: number): RasterLake | null {
     const k = this.id[this.index(x, z)];

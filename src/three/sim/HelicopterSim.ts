@@ -37,6 +37,7 @@ export class HelicopterSim {
   yaw = 0; // heading (rad), about +Y
   bank = 0; // roll (rad), about the forward axis
   pitch = 0; // pitch (rad), about the lateral axis
+  ceiling = 0; // absolute height the aircraft may always climb to (mountain maps); 0 = only the band above the ground
   agl = FLIGHT.maxClearance; // height above the flight floor (above ground level)
   /** Downward speed (units/s) at the instant it bottomed out on the floor THIS frame, else 0.
    *  Read by Game as the hard-landing impact signal for the health/damage model. */
@@ -262,7 +263,7 @@ export class HelicopterSim {
     this.altVel += (targetAltVel - this.altVel) * altA;
     this.altitude += this.altVel * dt;
     const minAlt = floorY + FLIGHT.minClearance;
-    const maxAlt = floorY + FLIGHT.maxClearance;
+    const maxAlt = Math.max(floorY + FLIGHT.maxClearance, this.ceiling);
     // Hard-landing signal: capture the DOWNWARD speed at the instant the heli bottoms out on the
     // floor (descending into it), then arrest it. Game reads this as the impact for the damage model;
     // cleared to 0 on any frame that doesn't bottom out, so it's a one-shot per touchdown.
