@@ -1,6 +1,7 @@
 // One-off probe (not a CI gate): visualise the Cypress Hills massif baked into the SK terrain and confirm
 // Cypress Lake survives on the low flank. Bundled like verify:campaign (esbuild → Node). Run:
 //   npx esbuild scripts/probe-cypress.ts --bundle --platform=node --format=esm --outfile=scripts/.probe.mjs && node scripts/.probe.mjs
+import './nodeMaps';
 import { World } from '../src/three/World';
 import { getRegion } from '../src/three/maps/registry';
 import { MAPGEO } from '../src/three/config';

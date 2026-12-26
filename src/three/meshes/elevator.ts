@@ -8,9 +8,9 @@ import { BuildingKit, buildingMaterials, mkRng } from './buildingKit';
  * Prairie grain elevators: the tall painted wooden "sentinels" beside every southern Saskatchewan town, with a
  * drive shed, an annex and a row of steel bins. Scenery only, like the rest of the town skyline.
  */
-export function createElevator(world: World, town: { name: string; x: number; z: number }, avoid: readonly { x: number; z: number; r: number }[], drawOffset: (x: number, z: number) => number): THREE.Group | null {
+export function createElevator(world: World, town: { name: string; x: number; z: number }, avoid: readonly { x: number; z: number; r: number }[], drawOffset: (x: number, z: number) => number, ring: readonly [number, number] = PRAIRIE.elevatorRing): THREE.Group | null {
   const mats = buildingMaterials();
-  const site = mats && findSite(world, town, avoid);
+  const site = mats && findSite(world, town, avoid, ring);
   if (!mats || !site) return null;
   const rnd = mkRng(Math.floor(town.x * 13 + town.z * 7));
   const k = new BuildingKit();
@@ -83,10 +83,11 @@ function townSign(name: string): THREE.Mesh | null {
 }
 
 /** Level, dry ground just outside the town, clear of pads and roads. */
-function findSite(world: World, town: { x: number; z: number }, avoid: readonly { x: number; z: number; r: number }[]): { x: number; z: number; yaw: number } | null {
-  for (let i = 0; i < 48; i++) {
+function findSite(world: World, town: { x: number; z: number }, avoid: readonly { x: number; z: number; r: number }[], ring: readonly [number, number]): { x: number; z: number; yaw: number } | null {
+  const tries = Math.round(48 * Math.max(1, (ring[1] - ring[0]) / 90)); // a wider ring needs more looking
+  for (let i = 0; i < tries; i++) {
     const a = i * 2.39996 + town.x;
-    const r = PRAIRIE.elevatorRing[0] + (i / 48) * (PRAIRIE.elevatorRing[1] - PRAIRIE.elevatorRing[0]);
+    const r = ring[0] + (i / tries) * (ring[1] - ring[0]);
     const x = town.x + Math.cos(a) * r;
     const z = town.z + Math.sin(a) * r;
     if (!world.isInProvince(x, z, 20) || world.distanceToWater(x, z) < 16 || world.distanceToRoad(x, z) < 11) continue;

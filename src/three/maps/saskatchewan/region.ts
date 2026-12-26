@@ -42,6 +42,10 @@ const SASKATCHEWAN_GEO: GeoFrame = {
   // not a square. (Was the legacy square fit; flipping this regenerated the SK world + required the campaign
   // re-tune to km-authored placements.)
   fit: 'bounds',
+  // 10 km from north to south at the helicopter's own scale, everything in between simplified. The ground is baked:
+  // after changing anything in this file run `npm run bake:saskatchewan`.
+  mapKm: 10,
+  raster: 'maps/saskatchewan.bin',
   latMin: 49,
   latMax: 60,
   lonMin: -110, // west: the 110°W meridian (Alberta line)
@@ -236,6 +240,8 @@ const SASKATCHEWAN: Region = {
   rivers: SASKATCHEWAN_RIVERS,
   // The real tree line: spruce ends near Prince Albert, parkland thins toward Saskatoon, then it is all crops.
   prairie: { north: 53.5, south: 52.7 },
+  fireRadiusKm: 3, // about a minute's flight from home
+  callPatience: 2,
   geo: SASKATCHEWAN_GEO,
   // Map-editor round-trip slots (empty until you paste an export over the consts above).
   terrain: SASKATCHEWAN_TERRAIN,

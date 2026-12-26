@@ -179,6 +179,9 @@ export interface GeoFrame {
   realKm?: number;
   unitsPerKm?: number;
   raster?: string;
+  /** With `fit: 'bounds'`: draw the whole region this many kilometres long (longest side) at the helicopter's own
+   *  scale. The outline and the places are real; the distances between them are shortened. Scenery is real size. */
+  mapKm?: number;
 }
 
 /** One map's world identity. Extensible: terrain/biome/time-of-day slot in behind the same id. */

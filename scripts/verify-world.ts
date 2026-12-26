@@ -25,12 +25,15 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import './nodeMaps';
 import { World } from '../src/three/World';
 import { Wind } from '../src/three/sim/Wind';
 import { buildErosion } from '../src/three/world/erosion';
 import { FLIGHT } from '../src/three/config';
 
 const SEEDS = [4242, 1337]; // 4242 is the campaign rect-probe seed; 1337 a second independent world
+const GROWN = 'ontario'; // a map grown from the seed; Saskatchewan's ground is baked, and only its fine detail is seeded
+const CASES = ['saskatchewan', GROWN].flatMap((region) => SEEDS.map((seed) => ({ region, seed, key: `${region}:${seed}` })));
 const N = 12; // lattice resolution per axis → N*N sample points
 const SPAN = 0.92; // sample within ±SPAN·(size/2) so points stay inside the playfield, off the very edge
 const NO_WATER = -9999; // sentinel for waterLevelAt → null (land), so the digest is all-numeric
@@ -38,7 +41,7 @@ const R = (v: number): number => Math.round(v * 1000) / 1000;
 const BASELINE = fileURLToPath(new URL('./world-baseline.json', import.meta.url));
 
 /** Sample the locked World read-API over a fixed lattice → a flat rounded digest array. */
-function digest(seed: number, w = new World(seed, { regionId: 'saskatchewan' })): number[] {
+function digest(seed: number, region: string, w = new World(seed, { regionId: region })): number[] {
   const out: number[] = [];
   for (let i = 0; i < N; i++) {
     for (let j = 0; j < N; j++) {
@@ -72,15 +75,17 @@ function ok(name: string, cond: boolean, detail = ''): void {
 console.log('World determinism digest\n');
 
 const current: Record<string, number[]> = {};
-for (const seed of SEEDS) current[seed] = digest(seed);
+for (const c of CASES) current[c.key] = digest(c.seed, c.region);
 
 // (a) Same-seed replay is byte-identical — rebuild seed[0] and compare to its first digest.
-const replay = digest(SEEDS[0]);
-const sameSeedStable = replay.length === current[SEEDS[0]].length && replay.every((v, i) => v === current[SEEDS[0]][i]);
-ok(`world: seed ${SEEDS[0]} is byte-identical across two constructions`, sameSeedStable);
+for (const c of CASES.filter((k) => k.seed === SEEDS[0])) {
+  const replay = digest(c.seed, c.region);
+  const first = current[c.key];
+  ok(`world: ${c.key} is byte-identical across two constructions`, replay.length === first.length && replay.every((v, i) => v === first[i]));
+}
 
 // Sanity: every sampled value is finite (a NaN in the heightfield would corrupt terrain + the fire grid).
-const allFinite = SEEDS.every((s) => current[s].every((v) => Number.isFinite(v)));
+const allFinite = CASES.every((c) => current[c.key].every((v) => Number.isFinite(v)));
 ok('world: all sampled fields are finite (no NaN/Inf)', allFinite);
 
 // --- Wind shared-determinism (Open Skies) -----------------------------------------------------------
@@ -159,7 +164,7 @@ ok('wind: sub-second device clock-skew keeps peers within tolerance (slow gust, 
 // as it (1) leaves the World it read untouched, (2) never draws ground above the skids, (3) leaves places you
 // land or drive alone, and (4) is seeded, so a map always weathers the same way.
 for (const level of ['low', 'high'] as const) {
-  const w = new World(SEEDS[0], { regionId: 'saskatchewan' });
+  const w = new World(SEEDS[0], { regionId: GROWN });
   const field = buildErosion(w, SEEDS[0], level);
   const again = buildErosion(w, SEEDS[0], level);
   let maxRaise = -Infinity;
@@ -177,8 +182,8 @@ for (const level of ['low', 'high'] as const) {
   }
   const settled = Math.max(...w.communities.map((c) => Math.abs(field.offsetAt(c.x, c.z))));
   const roads = Math.max(...w.roads.flatMap((r) => r.pts.map((p) => Math.abs(field.offsetAt(p.x, p.z)))));
-  const before = current[SEEDS[0]];
-  ok(`erosion ${level}: World reads are unchanged after a build`, digest(SEEDS[0], w).every((v, i) => v === before[i]));
+  const before = current[`${GROWN}:${SEEDS[0]}`];
+  ok(`erosion ${level}: World reads are unchanged after a build`, digest(SEEDS[0], GROWN, w).every((v, i) => v === before[i]));
   ok(`erosion ${level}: finite, seeded and actually carving`, clean && stable && maxCut > 1, `cut ${maxCut.toFixed(2)}`);
   ok(`erosion ${level}: drawn ground stays under the skids`, maxRaise < FLIGHT.groundClearance, `raise ${maxRaise.toFixed(2)}`);
   ok(`erosion ${level}: towns and roads are left alone`, settled < 0.05 && roads < 0.1, `towns ${settled.toFixed(2)} roads ${roads.toFixed(2)}`);
@@ -187,7 +192,7 @@ for (const level of ['low', 'high'] as const) {
 // --update: rewrite the committed baseline and exit (the deliberate "I changed world-gen" path).
 if (process.argv.includes('--update')) {
   writeFileSync(BASELINE, JSON.stringify(current) + '\n');
-  console.log(`world: baseline UPDATED → ${BASELINE} (${SEEDS.length} seeds × ${current[SEEDS[0]].length} values)`);
+  console.log(`world: baseline UPDATED → ${BASELINE} (${CASES.length} worlds × ${current[CASES[0].key].length} values)`);
   process.exit(0);
 }
 
@@ -200,11 +205,11 @@ try {
   process.exit(1);
 }
 
-for (const seed of SEEDS) {
-  const want = golden![seed];
-  const got = current[seed];
+for (const { key } of CASES) {
+  const want = golden![key];
+  const got = current[key];
   if (!want) {
-    ok(`world: seed ${seed} present in baseline`, false, 're-run with --update');
+    ok(`world: ${key} present in baseline`, false, 're-run with --update');
     continue;
   }
   const diffs: string[] = [];
@@ -212,8 +217,8 @@ for (const seed of SEEDS) {
   for (let i = 0; i < n && diffs.length < 5; i++) {
     if (want[i] !== got[i]) diffs.push(`#${i}: want ${want[i]}, got ${got[i]}`);
   }
-  ok(`world: seed ${seed} matches baseline`, want.length === got.length && diffs.length === 0, diffs.join(' | ') || `len ${got.length} vs ${want.length}`);
-  console.log(`  ${diffs.length === 0 && want.length === got.length ? '✓' : '✗'} seed ${seed} — ${got.length} sampled values`);
+  ok(`world: ${key} matches baseline`, want.length === got.length && diffs.length === 0, diffs.join(' | ') || `len ${got.length} vs ${want.length}`);
+  console.log(`  ${diffs.length === 0 && want.length === got.length ? '✓' : '✗'} ${key} — ${got.length} sampled values`);
 }
 
 if (failures.some((f) => f.includes('matches baseline'))) {

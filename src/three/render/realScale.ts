@@ -1,4 +1,4 @@
-import { REAL_SCALE } from '../config';
+import { PRAIRIE, REAL_SCALE } from '../config';
 
 /**
  * Real-size mode: draws trees and buildings at the helicopter's own scale. Opt-in per page load with
@@ -11,9 +11,10 @@ export interface SceneScale {
   readonly block: number;
   readonly cabin: number;
   readonly depot: number;
+  readonly fields: readonly [number, number]; // one prairie field, in units
 }
 
-const GAME: SceneScale = { treeHeight: 1, treeGirth: 1, house: 1, block: 1, cabin: 1, depot: 1 };
+const GAME: SceneScale = { treeHeight: 1, treeGirth: 1, house: 1, block: 1, cabin: 1, depot: 1, fields: PRAIRIE.field };
 
 let mapIsReal = false;
 

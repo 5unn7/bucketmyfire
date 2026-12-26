@@ -20,6 +20,7 @@ import { CAMPAIGN } from '../src/three/missions/catalog';
 import { run, runPaced, build, isCompletable } from '../src/three/missions/oracle';
 import { generateMission } from '../src/three/missions/factory';
 import { MapContext } from '../src/three/missions/factory/MapContext';
+import './nodeMaps';
 import { World } from '../src/three/World';
 import { SIZE_CLASS } from '../src/three/missions/scenario';
 import type { MissionDef, MissionSignals } from '../src/three/missions/types';
