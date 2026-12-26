@@ -1658,7 +1658,7 @@ function openVisualEffects(host: HTMLElement): void {
     body:
       FX.map(
         (f) =>
-          `<div class="srow"><div class="ic">${ic(f.icon)}</div><div class="grow"><div class="t">${f.label}</div><div class="s">${f.sub}</div></div>` +
+          `<div class="srow fxrow"><div class="ic">${ic(f.icon)}</div><div class="grow"><div class="t">${f.label}</div><div class="s">${f.sub}</div></div>` +
           `<div data-fx-level="${f.id}"></div></div>`,
       ).join('') + `<div class="modal-actions"><button class="btn primary" data-fx-ok>${ic('check')}Done</button></div>`,
   });
