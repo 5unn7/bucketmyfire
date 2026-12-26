@@ -185,7 +185,7 @@ main.ts (renderer + loop + QualityTier + Composer + campaign router)
        ├─ water/ ............. shared animated water ShaderMaterial + ripple pool
        ├─ vfx/ ............... pooled GPU Points (water spray, smoke plumes, embers)
        ├─ sky/ ............... camera-following sky dome + time-of-day presets
-       ├─ postfx/ ............ EffectComposer: bloom, god-rays, heat-haze, color grade
+       ├─ postfx/ ............ EffectComposer: bloom, sunbeams, heat-haze, color grade
        ├─ lighting/ .......... pooled hero fire point-lights (no recompiles)
        ├─ render/ ............ FrameContext (shared uniforms) + QualityTier + FireFieldTexture
        ├─ province/ .......... the GAME MODE: open-world dispatch (buildProvince · ProvinceMode · DispatchDirector · career · OnboardingScript)
@@ -324,7 +324,7 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
 - `render/FrameContext.ts` — a shared uniform bus (`uTime`, `uWind`, `uSunDir`, `uWash`). Every
   animated material grabs the **same `{ value }` references** in its `onBeforeCompile`,
   so one `update()` per frame propagates to all of them with no per-material plumbing.
-- `postfx/Composer.ts` — the main loop renders **through** an EffectComposer (bloom → god-rays →
+- `postfx/Composer.ts` — the main loop renders **through** an EffectComposer (bloom → sunbeams →
   heat-haze → tonemap/color-grade), tier-gated (off on low → bare renderer; on for med/high at the
   renderer's full DPR, with MSAA on high; chosen once at load — the scene is **not** rendered
   half-res). `lighting/HeroFireLights.ts` is a **fixed pool** of point-lights repositioned onto the
@@ -348,6 +348,12 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
 
 - `vfx/SmokeColumns.ts` + `vfx/FlameFront.ts` (fx `fire`) — six-way-lit smoke puffs (lightmaps baked at load, `vfx/smokeBake.ts`) riding an
   entraining, wind-bent plume, and flame tongues on every burning cell of the fire field. Tuned in `PLUME`/`FLAMES`; `off` = `SmokePlume` + `FireMesh`.
+
+- `postfx/SunBeams.ts` (fx `beams`, `GODRAYS`) — half-res radial-blur light shafts from the sun through smoke, cloud and trees; med/high tiers only.
+- `meshes/sheen.ts` (fx `sheen`, `SHEEN`) — sky and ground mirrored in the helicopter's paint, glass and blades. `calmGlint` in `heliModels.ts`
+  keeps the airframe below the bloom threshold on every setting: no glow on the helicopter, ever.
+- `Game.updateAir` (fx `air`, `AIR`) — one `rotorLoad` 0..1 drives the tip vortices (`vfx/RotorVortices.ts`), the blade slap (`HeliAudio`) and
+  the camera shudder; the exhaust ripple is part of `postfx/HeatHaze.ts`. Wind noise follows airspeed. Keep summed audio peaks under 1.
 
 **Mobile-60fps invariants** (from the roadmap, enforce them): heavy generation is
 one-time at load; per-frame work is O(1); **no shader recompiles after load** (fixed

@@ -519,7 +519,7 @@ function buildAndRunMission(mission: MissionDef): Game {
       // flash/warm/vignette signals ride the composer's grade uniforms (med/high).
       renderer.toneMappingExposure =
         BASE_EXPOSURE * game.lens.exposure * (1 + game.lens.flash * GRADE.flashExposure);
-      composer.render(renderer, game.scene, game.camera, game.sunDir, game.hazeSources, game.lens);
+      composer.render(renderer, game.scene, game.camera, game.sunDir, game.hazeSources, game.lens, game.exhaust);
       if (params.has('qa') && !firstFrameLogged) {
         firstFrameLogged = true;
         console.log('[boot] first frame at', Math.round(performance.now() - tBoot), 'ms (since Game ctor start)');

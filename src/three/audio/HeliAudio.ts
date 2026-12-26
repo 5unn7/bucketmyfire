@@ -74,6 +74,7 @@ export class HeliAudio {
   // the game. Audio is non-essential — a failure here must never take the whole game down.
   private disabled = false;
   private rotorSrc: AudioBufferSourceNode | null = null;
+  private air: { wind: GainNode; tone: BiquadFilterNode; whistle: GainNode; slap: GainNode; sources: AudioBufferSourceNode[] } | null = null;
   private rotorBuffer: AudioBuffer | null = null;
   private startBuffer: AudioBuffer | null = null; // ~7s engine-start crank (one-shot)
   private startSrc: AudioBufferSourceNode | null = null; // the crank currently sounding (so we can cut it)
@@ -99,7 +100,8 @@ export class HeliAudio {
   private readonly unlockHandler!: () => void; // assigned only on the non-disabled path (see constructor)
   private muteHandler?: (e: KeyboardEvent) => void; // 'M'-key toggle; stored so dispose() can detach it
 
-  constructor() {
+  /** `airLevel` (fx `air`): low = wind past the cabin, high = blade slap too. */
+  constructor(private readonly airLevel: 'off' | 'low' | 'high' = 'off') {
     const Ctx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -159,6 +161,7 @@ export class HeliAudio {
     try {
       this.rotorSrc?.stop();
       this.startSrc?.stop();
+      for (const s of this.air?.sources ?? []) s.stop();
     } catch {
       /* a node that never started throws on stop() — ignore */
     }
@@ -213,6 +216,7 @@ export class HeliAudio {
       this.master.gain.linearRampToValueAtTime(this.muted ? 0 : AUDIO.masterVolume, t + AUDIO.fadeInSec);
       if (this.rotorBuffer) this.startRotor();
       else this.pendingStart = true;
+      this.startAir();
       for (const ev of ['pointerdown', 'keydown', 'touchstart'] as const) {
         window.removeEventListener(ev, this.unlockHandler);
       }
@@ -237,6 +241,62 @@ export class HeliAudio {
     src.connect(this.rotorGain);
     src.start();
     this.rotorSrc = src;
+  }
+
+  /** Start the wind and slap loops, silent until `update` opens them. */
+  private startAir(): void {
+    if (this.air || this.airLevel === 'off') return;
+    const gain = (to: AudioNode): GainNode => {
+      const g = this.ctx.createGain();
+      g.gain.value = 0;
+      g.connect(to);
+      return g;
+    };
+    const loop = (buffer: AudioBuffer, ...to: AudioNode[]): AudioBufferSourceNode => {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      for (const n of to) src.connect(n);
+      src.start();
+      return src;
+    };
+    const wind = gain(this.master);
+    const whistle = gain(this.master);
+    const slap = gain(this.master);
+    const tone = this.ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.value = AUDIO.windHz[0];
+    tone.Q.value = 0.4;
+    tone.connect(wind);
+    const edge = this.ctx.createBiquadFilter();
+    edge.type = 'bandpass';
+    edge.frequency.value = 1150;
+    edge.Q.value = 6;
+    edge.connect(whistle);
+    const sources = [loop(this.makeNoiseBuffer(3.7), tone, edge)];
+    if (this.airLevel === 'high') sources.push(loop(this.makeSlapLoop(), slap));
+    this.air = { wind, tone, whistle, slap, sources };
+  }
+
+  /** Four blade passes: each a dull thump with a crack on its front edge, no two quite alike. */
+  private makeSlapLoop(): AudioBuffer {
+    const sr = this.ctx.sampleRate;
+    const pass = Math.round(sr / AUDIO.bladePassHz);
+    const buf = this.ctx.createBuffer(1, pass * 4, sr);
+    const d = buf.getChannelData(0);
+    let low = 0;
+    for (let n = 0; n < 4; n++) {
+      const force = [1, 0.86, 0.95, 0.8][n];
+      let phase = 0;
+      for (let i = 0; i < pass; i++) {
+        const t = i / sr;
+        phase += (2 * Math.PI * (58 + 110 * Math.exp(-t * 60))) / sr;
+        low += (Math.random() * 2 - 1 - low) * 0.22;
+        const attack = Math.min(1, t / 0.003);
+        d[n * pass + i] = force * attack * (Math.sin(phase) * Math.exp(-t * 34) * 0.8 + low * Math.exp(-t * 75) * 1.1);
+      }
+    }
+    return buf;
   }
 
   /** Current mute state — the on-screen toggle reads this to pick its glyph. */
@@ -301,6 +361,7 @@ export class HeliAudio {
     scooping: boolean;
     dropping: boolean;
     won: boolean;
+    load?: number; // 0..1 how hard the rotor is pulling (hard turn, flare) — drives the blade slap
     rpm?: number; // main-rotor spin fraction 0..1 (cold start spools it up); default 1 = full
     engineHolding?: boolean; // START dial currently held — gates the crank so a release cuts it
   }): void {
@@ -338,12 +399,22 @@ export class HeliAudio {
 
     // Volume scales with effort AND the spin-up RPM: silent on the deck, swelling to the full drone
     // as the rotor comes up to speed, then the usual effort nudge once flying.
-    this.rotorGain.gain.setTargetAtTime((ROTOR_BASE_GAIN + ROTOR_LOAD_GAIN * effort) * rpm, now, ease);
+    const rush = this.air ? Math.pow(speedN, AUDIO.windCurve) : 0;
+    const drone = (ROTOR_BASE_GAIN + ROTOR_LOAD_GAIN * effort) * (1 - AUDIO.windMask * rush);
+    this.rotorGain.gain.setTargetAtTime(drone * rpm, now, ease);
     if (this.rotorSrc) {
       // The cold-start spool also pitches the loop UP from a low idle to full (ROTOR_SPOOL_RATE → 1),
       // selling the wind-up; at full RPM it's just the tiny effort-driven rate rise as before.
       const spool = ROTOR_SPOOL_RATE + (1 - ROTOR_SPOOL_RATE) * rpm;
       this.rotorSrc.playbackRate.setTargetAtTime(spool * (1 + ROTOR_RATE_LOAD * effort), now, ease);
+    }
+
+    if (this.air) {
+      const gust = 1 + AUDIO.windGust * (Math.sin(now * 0.9) * 0.6 + Math.sin(now * 2.3 + 1) * 0.4);
+      this.air.wind.gain.setTargetAtTime(AUDIO.windVolume * rush * gust, now, 0.2);
+      this.air.tone.frequency.setTargetAtTime(AUDIO.windHz[0] + (AUDIO.windHz[1] - AUDIO.windHz[0]) * speedN * gust, now, 0.2);
+      this.air.whistle.gain.setTargetAtTime(AUDIO.windWhistle * smoothstep(0.75, 1, speedN) * gust, now, 0.3);
+      this.air.slap.gain.setTargetAtTime(AUDIO.slapVolume * (p.load ?? 0) * rpm, now, 0.08);
     }
 
     // Edge-triggered one-shots.

@@ -1479,25 +1479,45 @@ export const TREE_TEX = {
 // (already tier-reduced) pixel ratio, so it's only active on med/high (low skips the composer
 // entirely). `samples` is baked into the shader at load — no runtime recompiles. The one piece
 // to frame-test on a real phone; if it ever costs too much, drop `samples` or gate to high only.
+// Fx `beams`: light shafts, built at half resolution (see postfx/SunBeams.ts).
 export const GODRAYS = {
-  enabled: true,
-  samples: 36, // ray-march steps from each pixel toward the sun (compile-time constant, MED tier). Perf
-  // pass 48→36: it's a per-fragment loop, so fewer steps = real headroom on mid phones.
-  samplesHigh: 48, // the HIGH tier buys the fuller march back (picked once at load — still never recompiles)
-  jitter: 1.0, // per-pixel march-START dither, in fractions of one step. An undersampled radial blur
-  // shows STEPPED repeats of bright edges along each shaft (banding "frames"); offsetting where each
-  // pixel's march begins (interleaved gradient noise from gl_FragCoord) turns those bands into
-  // imperceptible noise that the film grain sits on top of. 0 = the old banded look. ~3 ALU per pixel.
-  density: 0.9, // how far along the screen-vector to the sun each march reaches (0..1)
-  decay: 0.95, // per-step brightness falloff → shafts fade out with distance from the sun
-  weight: 0.5, // per-sample contribution to the accumulated shaft
-  exposure: 0.28, // overall shaft brightness added back onto the frame. Lowered from 0.45: the
-  // shafts were stacking with the sky halo + bloom into a blinding into-sun white-out that hid the
-  // whole scene; 0.28 keeps readable raking shafts without washing the frame when you face the sun.
-  threshold: 0.62, // luma a sampled pixel must exceed to seed rays (dark geometry → no shaft).
-  // Raised from 0.5 so only the genuine bright sky near the sun streams — the warm-but-mid amber
-  // haze band no longer seeds full-frame shafts (a second contributor to the into-sun wash).
-  belowHorizonFade: 0.06, // sun-dir Y below which the rays fade out (sun set / behind a hill)
+  passes: { low: 2, high: 3 }, // blur rounds; each one multiplies the reach of the last
+  taps: 7, // reads per round
+  reach: 0.92, // how far toward the sun a shaft is traced, as a share of the way there
+  decay: 0.975, // brightness kept from one read to the next
+  threshold: 0.42, // sky dimmer than this throws no beam
+  cap: 1.6, // brightest sky counted, so the sun's disc doesn't flash as trees cross it
+  spread: 0.5, // how close to the sun the light must come from (in screen heights)
+  strength: 0.95,
+  belowHorizonFade: 0.03, // sun height at which the beams are gone
+} as const;
+
+// Fx `sheen`: the helicopter mirrors the live sky (see meshes/sheen.ts).
+export const SHEEN = {
+  paint: 1.3, // strength of the clear top coat on the paint
+  glass: 3,
+  blade: 0.5,
+  facing: 0.05, // share reflected looking straight at a panel; it rises to full at a glancing angle
+  brightest: 0.5, // limit on the mirrored sky, below what the bloom picks up
+  ground: 0x2a3320, // what the belly and lower flanks mirror
+} as const;
+
+// Fx `air`: what the air does around the aircraft. The sounds live in AUDIO.
+export const AIR = {
+  loadBank: [0.32, 0.8], // bank (rad) where the rotor starts to load up → fully loaded
+  loadPull: [0.1, 0.42], // nose-up angle (rad), the same
+  loadEase: 5, // how fast the load follows, per second
+  shudder: 0.16, // camera tremble at full load (0..1 of the shake scale)
+  trailPoints: { low: 26, high: 48 },
+  trailStep: 0.03, // seconds between trail points
+  trailWidth: [0.1, 1.0], // half-width: fresh → fading out
+  trailOpacity: 0.7,
+  trailSink: 5, // units/s the wake drops behind the rotor
+  coilRate: 26, // rad/s of the twist left by each passing blade
+  coilSize: 0.42,
+  exhaust: 0.0055, // most the picture bends behind the engine (screen fraction)
+  exhaustLength: 6,
+  exhaustWidth: [0.5, 1.7], // half-width at the pipe → where it has mixed away
 } as const;
 
 // Cinematic color grade + lens (final ShaderPass after bloom/tonemap). The "lens" is where
@@ -1845,31 +1865,16 @@ export const AUDIO = {
   fadeInSec: 0.9, // master fade when audio first unlocks (first user gesture)
   paramEaseSec: 0.14, // smoothing time for dynamic param changes (kills zipper noise)
 
-  // Rotor wash — the constant bed of moving air (lowpassed noise).
-  washHz: 540, // lowpass cutoff of the wash bed
-  washVolume: 0.16,
-  washBrighten: 160, // extra cutoff (Hz) added at full speed (more air rush)
-
-  // Blade slap — the iconic "whomp-whomp." Periodic amplitude pulse of a low
-  // noise band at the 2-blade blade-pass rate. The RATE is constant.
-  bladePassHz: 10.6, // pulse rate — STAYS CONSTANT (the anti-"car-engine" rule)
-  slapBandHz: 185, // bandpass center of the thump body
-  slapBandQ: 1.3,
-  slapSharpness: 2.6, // >1 peaks the pulse into a "whomp" instead of a smooth tremolo
-  slapFloor: 0.06, // always-present chop floor under the pulse
-  slapDepthIdle: 0.16, // pulse depth at rest
-  slapDepthLoad: 0.36, // pulse depth working hard (climb/turn/speed)
-  slapVolume: 0.5,
-
-  // Turbine whine — a steady high tone sitting under everything.
-  turbineHz: 615,
-  turbineVolume: 0.05,
-
-  // Tail rotor — a subtle fast flutter buzz, high and quiet.
-  tailHz: 1500, // bandpass center
-  tailFlutterHz: 47, // flutter (tremolo) rate
-  tailFloor: 0.25,
-  tailVolume: 0.05,
+  // Air rushing past the cabin (fx `air`): filtered noise, silent in a hover, that opens up and brightens with airspeed.
+  windVolume: 1.1, // at the top-speed cap
+  windCurve: 1.8, // loudness follows airspeed to this power
+  windHz: [260, 1500], // lowpass cutoff: standing still → flat out
+  windMask: 0.3, // how far the rush covers the rotor drone at top speed
+  windWhistle: 0.12, // thin whistle round the door frames, only near top speed
+  windGust: 0.28, // how much the rush swells and fades by itself
+  // Blade slap: the "whop-whop" of blades cutting their own wake in a hard turn or a flare (fx `air` on high).
+  bladePassHz: 10.6, // constant — a rotor holds its rpm, unlike a car engine
+  slapVolume: 0.8, // at full rotor load
 
   // One-shots
   scoopVolume: 0.45,

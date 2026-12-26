@@ -62,6 +62,27 @@ export const FX = [
     icon: 'fire',
     byTier: { low: 'off', med: 'low', high: 'high' },
   },
+  {
+    id: 'beams',
+    label: 'Sunbeams',
+    sub: 'Light through smoke, clouds',
+    icon: 'spark',
+    byTier: { low: 'off', med: 'low', high: 'high' },
+  },
+  {
+    id: 'sheen',
+    label: 'Reflections',
+    sub: 'Sky on paint and glass',
+    icon: 'heli',
+    byTier: { low: 'off', med: 'low', high: 'high' },
+  },
+  {
+    id: 'air',
+    label: 'Air',
+    sub: 'Wind, rotor trails, exhaust',
+    icon: 'wind',
+    byTier: { low: 'low', med: 'high', high: 'high' },
+  },
 ] as const satisfies readonly FxDef[];
 
 export type FxId = (typeof FX)[number]['id'];

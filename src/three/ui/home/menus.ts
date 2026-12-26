@@ -1660,11 +1660,13 @@ function openVisualEffects(host: HTMLElement): void {
     sub: 'Changes show on your next flight',
     glyph: ic('spark'),
     body:
+      `<div class="fxgrid">` +
       FX.map(
         (f) =>
           `<div class="srow fxrow"><div class="ic">${ic(f.icon)}</div><div class="grow"><div class="t">${f.label}</div><div class="s">${f.sub}</div></div>` +
           `<div data-fx-level="${f.id}"></div></div>`,
-      ).join('') + `<div class="modal-actions"><button class="btn primary" data-fx-ok>${ic('check')}Done</button></div>`,
+      ).join('') +
+      `</div><div class="modal-actions"><button class="btn primary" data-fx-ok>${ic('check')}Done</button></div>`,
   });
   for (const f of FX) {
     const tabs = makeTabs(['Off', 'Low', 'High'], (i) => setFxLevel(f.id, levels[i]), 'fight');

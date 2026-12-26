@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { SHEEN } from '../config';
+import type { Sheen } from './sheen';
 import { makeGLTFLoader } from './gltfLoader';
 import { HelicopterMesh, populateProcRotorGroup, makeProcTailMount } from './helicopter';
 
@@ -230,7 +232,7 @@ export const HELI_MODELS: Record<string, HeliModelSpec> = {
  * Swap the glTF for `heliId` in behind the procedural helicopter. Unknown / undefined
  * ids fall back to the hero Bell 205A-1, so an old save or a model-less pick is safe.
  */
-export function swapInModel(heli: HelicopterMesh, heliId?: string, onReady?: () => void): void {
+export function swapInModel(heli: HelicopterMesh, heliId?: string, onReady?: () => void, sheen?: Sheen): void {
   const spec = HELI_MODELS[heliId ?? ''] ?? HELI_MODELS['bell-205a1'];
   const { group, rotor, tailRotor } = heli;
 
@@ -261,6 +263,10 @@ export function swapInModel(heli: HelicopterMesh, heliId?: string, onReady?: () 
       const bodyMat = makeBodyMat(liv);
       const bladeMat = new THREE.MeshStandardMaterial({ color: liv.blade, roughness: 0.45, metalness: 0.35 });
       const glassMat = new THREE.MeshStandardMaterial({ color: liv.glass, roughness: 0.1, metalness: 0.25, transparent: true, opacity: 0.55 });
+      glassMat.onBeforeCompile = bladeMat.onBeforeCompile = calmGlint;
+      sheen?.(bodyMat, SHEEN.paint);
+      sheen?.(glassMat, SHEEN.glass);
+      sheen?.(bladeMat, SHEEN.blade);
       model.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
@@ -717,6 +723,17 @@ function addProcTailRotor(parent: THREE.Object3D, radius: number): void {
 }
 
 /**
+ * Keep the whole airframe below the level the bloom picks up. With a low sun ahead, the roof and blades glance back
+ * light far brighter than white, and the bloom turned that into a helicopter on fire.
+ */
+function calmGlint(shader: { fragmentShader: string }): void {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <opaque_fragment>',
+    'outgoingLight /= max(1.0, dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)) / 0.6);\n#include <opaque_fragment>',
+  );
+}
+
+/**
  * The vertex-coloured BODY material. It draws the three-zone paint from the per-vertex `color`
  * attribute (baked by paintLivery), cheatline included. Paint only: nothing on the airframe emits light, because a line
  * bright enough to bloom read as a helicopter on fire.
@@ -766,6 +783,7 @@ function makeBodyMat(liv: Livery): THREE.MeshPhysicalMaterial {
             '  zc = mix(zc, uLineCol, lineM);\n' +
             '  diffuseColor.rgb = zc;\n',
         );
+    calmGlint(shader);
   };
   return mat;
 }
