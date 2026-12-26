@@ -55,6 +55,7 @@ export class Radar {
   private burnCanvas: HTMLCanvasElement | null = null;
   private burnCtx: CanvasRenderingContext2D | null = null;
   private burnImg: ImageData | null = null;
+  private burnStep = 1; // field cells per raster pixel
   private burnAge = 999; // frames since the raster was last rebuilt (force a build on first draw)
 
   constructor(minimap: HTMLCanvasElement, labels: MapLabels) {
@@ -293,13 +294,14 @@ export class Radar {
   setBurnField(view: FireFieldView): void {
     this.burnField = view;
     const c = document.createElement('canvas');
-    c.width = view.nx;
-    c.height = view.nz;
+    this.burnStep = Math.max(1, Math.round(Math.max(view.nx, view.nz) / 700)); // a huge field is drawn coarser
+    c.width = Math.ceil(view.nx / this.burnStep);
+    c.height = Math.ceil(view.nz / this.burnStep);
     const cx = c.getContext('2d');
     if (!cx) return;
     this.burnCanvas = c;
     this.burnCtx = cx;
-    this.burnImg = cx.createImageData(view.nx, view.nz);
+    this.burnImg = cx.createImageData(c.width, c.height);
     this.burnAge = 999;
   }
 
@@ -308,10 +310,13 @@ export class Radar {
    *  terrain reads through. Cheap (n² = 16k) and only run every few frames. */
   private rasterizeBurn(view: FireFieldView, row0: number, row1: number): void {
     if (!this.burnImg || !this.burnCtx) return;
-    const { nx, heat, scorch } = view;
+    const { nx, nz, heat, scorch } = view;
+    const step = this.burnStep;
+    const wide = this.burnImg.width;
     const d = this.burnImg.data;
-    for (let i = row0 * nx; i < row1 * nx; i++) {
-      const o = i * 4;
+    for (let p = row0 * wide; p < row1 * wide; p++) {
+      const o = p * 4;
+      const i = Math.min(nz - 1, ((p / wide) | 0) * step + (step >> 1)) * nx + Math.min(nx - 1, (p % wide) * step + (step >> 1));
       let r = 0;
       let g = 0;
       let b = 0;
@@ -337,7 +342,7 @@ export class Radar {
       d[o + 2] = b;
       d[o + 3] = a;
     }
-    this.burnCtx.putImageData(this.burnImg, 0, 0, 0, row0, nx, row1 - row0);
+    this.burnCtx.putImageData(this.burnImg, 0, 0, 0, row0, wide, row1 - row0);
   }
 
   /** Blit the burn raster onto the radar using the SAME world→screen affine as the satellite map (so it
@@ -349,14 +354,15 @@ export class Radar {
     if (!view || !this.burnCanvas) return;
     if (view.heat.length > 100000) {
       // A real-distance map's field: a band of rows a frame, so no single frame pays for all of it.
-      const band = Math.ceil(view.nz / 30);
+      const rows = this.burnCanvas.height;
+      const band = Math.ceil(rows / 30);
       const row = (this.burnAge++ % 30) * band;
-      if (row < view.nz) this.rasterizeBurn(view, row, Math.min(view.nz, row + band));
+      if (row < rows) this.rasterizeBurn(view, row, Math.min(rows, row + band));
     } else if (this.burnAge++ >= 6) {
       this.burnAge = 0;
-      this.rasterizeBurn(view, 0, view.nz);
+      this.rasterizeBurn(view, 0, this.burnCanvas.height);
     }
-    const k = view.cellSize; // world units per burn-canvas pixel (one cell — square on every map)
+    const k = view.cellSize * this.burnStep; // world units per burn-canvas pixel (square on every map)
     const [m00, m01, m10, m11, m0, m1] = m;
     const A = m00 * k;
     const B = m10 * k;

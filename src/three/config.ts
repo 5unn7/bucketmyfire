@@ -346,6 +346,10 @@ export const FLIGHT = {
   // in the surface-specific offset (canopy over land, scoop over water); these two
   // are an extra global band around it.
   minClearance: 0, // hover margin above the floor at full descent (0 = sit on the floor)
+  slopeRide: 8, // mountain maps: a slope rising at you slower than this (units/s) just carries the craft up
+  slopeKeep: 0.45, // share of speed kept after hitting one that rises faster
+  slopeBounce: 7, // ...and the climb (units/s) it is thrown into
+  slopeHold: 0.7, // s before the same slope can hit again
   maxClearance: 444, // ceiling above the floor at full climb → 2000 ft at ~4.5 ft/unit (LOWERED from
   // 555/2500 ft — keep INSTRUMENTS.ceilingFt in lockstep so the altimeter scale stays right). A tall
   // band you can climb into; normal flying stays low near the floor.
@@ -829,6 +833,7 @@ export const FIRE3D = {
   // resized maps keep that SAME physical cell size (nx = round(sizeX/CELL_U), nz = round(sizeZ/CELL_U)) so the
   // fire game never silently rescales — see `fireGridFor` in sim/FireSystem.ts. (bumped 128→160 earlier so the
   // bigger world keeps fire fronts crisp; the forest cut below funds the extra grid cost)
+  surveyAtLoad: 1_000_000, // above this many cells the fuel and height under them are read as fire arrives, not at load
   maxCells: 25600, // 160² — the fire-grid CELL BUDGET (mobile cap on the per-frame Float32Array cost). A province
   // larger than ~2100² at the canonical cell size would exceed this; `fireGridFor` then COARSENS the cell size
   // (cellSize = max(CELL_U, √(area/maxCells))) so SK and bounds-SK are untouched and only oversized maps coarsen.
@@ -1397,6 +1402,7 @@ export const MOUNTAIN = {
   cragSlope: [0.4, 1.05], // slope where they start / stand full height
   cliff: [1.2, 1.7], // slope where forest gives way to bare rock / where nothing grows
   leafy: 0.3, // share of birch and aspen left on mountain maps: the slopes are spruce and fir
+  warnSeconds: [1.2, 2.4], // call TERRAIN when the hill crosses the track this many seconds ahead
   ceiling: 2300, // highest the aircraft can climb (absolute height, over the highest summit)
   camera: { height: 9.5, lookUp: 5 }, // lower and level, so the walls rise above you instead of falling away below
 } as const;

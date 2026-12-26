@@ -31,9 +31,9 @@ const TOWNS: readonly MapAnchor[] = [
   { id: 'williams-lake', name: 'Williams Lake', kind: 'community', lat: 52.14, lon: -122.14 },
   { id: 'quesnel', name: 'Quesnel', kind: 'community', lat: 52.98, lon: -122.49 },
   { id: 'bella-coola', name: 'Bella Coola', kind: 'community', lat: 52.37, lon: -126.75 },
-  { id: 'tofino', name: 'Tofino', kind: 'community', lat: 49.13, lon: -125.88 },
+  { id: 'tofino', name: 'Tofino', kind: 'community', lat: 49.2, lon: -125.5 },
   { id: 'campbell-river', name: 'Campbell River', kind: 'community', lat: 50.02, lon: -125.25 },
-  { id: 'prince-rupert', name: 'Prince Rupert', kind: 'community', lat: 54.31, lon: -130.32 },
+  { id: 'prince-rupert', name: 'Prince Rupert', kind: 'community', lat: 54.3, lon: -129.75 },
   { id: 'smithers', name: 'Smithers', kind: 'community', lat: 54.78, lon: -127.17 },
   { id: 'stewart', name: 'Stewart', kind: 'community', lat: 55.94, lon: -129.99 },
   { id: 'mackenzie', name: 'Mackenzie', kind: 'community', lat: 55.34, lon: -123.09 },
@@ -86,5 +86,6 @@ export const BRITISH_COLUMBIA: Region = {
   },
   anchors: [...BASES, ...TOWNS],
   highwayRoutes: HIGHWAYS,
+  fireRadiusKm: 6, // outbreaks stay within a few minutes of the base you fly from
   geo: GEO,
 };

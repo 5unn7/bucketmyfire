@@ -42,6 +42,12 @@ export class HelicopterSim {
   /** Downward speed (units/s) at the instant it bottomed out on the floor THIS frame, else 0.
    *  Read by Game as the hard-landing impact signal for the health/damage model. */
   landingImpact = 0;
+  /** How fast the ground under the craft is coming up at it along its track (units/s), set by Game on mountain maps. With it
+   *  at 0 (everywhere else) rising ground simply carries the craft up, as it always has. */
+  terrainRise = 0;
+  /** True on the one frame the craft hit a slope it was flying into; the blow itself is in `landingImpact`. */
+  slopeHit = false;
+  private slopeHold = 0; // s before the same slope can hit again, so one brush is one knock
   /** Crash state — set once the airframe flies into the canopy (a tree strike). While `crashing` the
    *  pilot has no control: Game stops calling update() and calls updateCrash() instead, which lets the
    *  dead airframe CRUMBLE and FALL to the ground. `crashLanded` latches for the single frame it hits
@@ -129,6 +135,12 @@ export class HelicopterSim {
   }
 
   /** Horizontal speed (units/s). */
+  /** Unit direction of travel in the ground plane. */
+  get track(): [number, number] {
+    const v = Math.hypot(this.vel.x, this.vel.z) || 1;
+    return [this.vel.x / v, this.vel.z / v];
+  }
+
   get speed(): number {
     return Math.hypot(this.vel.x, this.vel.z);
   }
@@ -268,10 +280,20 @@ export class HelicopterSim {
     // floor (descending into it), then arrest it. Game reads this as the impact for the damage model;
     // cleared to 0 on any frame that doesn't bottom out, so it's a one-shot per touchdown.
     this.landingImpact = 0;
+    this.slopeHit = false;
+    this.slopeHold = Math.max(0, this.slopeHold - dt);
     if (this.altitude < minAlt) {
       if (this.altVel < 0) {
         this.landingImpact = -this.altVel;
         this.altVel = 0;
+      }
+      // A mountainside is solid: the hill coming up is the same blow as the craft coming down. It costs speed too.
+      if (this.terrainRise > FLIGHT.slopeRide && this.slopeHold === 0) {
+        this.landingImpact += this.terrainRise;
+        this.slopeHit = true;
+        this.slopeHold = FLIGHT.slopeHold;
+        this.vel.multiplyScalar(FLIGHT.slopeKeep);
+        this.altVel = Math.max(this.altVel, FLIGHT.slopeBounce);
       }
       this.altitude = minAlt;
     } else if (this.altitude > maxAlt) {

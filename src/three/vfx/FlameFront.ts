@@ -21,7 +21,7 @@ export class FlameFront {
   private readonly shape: THREE.InstancedBufferAttribute; // width, height, heat, fan
   private readonly order: Float64Array;
   private readonly shares: Uint8Array;
-  private feet = new Float32Array(0); // ground under each tongue, looked up once; NaN = not yet, -Infinity = water
+  private readonly feet = new Map<number, number>(); // ground under each tongue, looked up once; -Infinity = water
   private wait = 0;
 
   constructor(
@@ -71,10 +71,10 @@ export class FlameFront {
     this.wait -= dt;
     if (this.wait > 0) return;
     this.wait = FLAMES.refresh;
-    const { nx, nz, cellSize: cs, halfX, halfZ, heat } = field;
+    const { nx, nz, cellSize: cs, halfX, halfZ, heat, liveLo, liveHi } = field;
     let cells = 0;
     let wanted = 0;
-    for (let i = 0; i < heat.length && cells < this.order.length; i++) {
+    for (let row = 0; row < nz; row++) for (let i = row * nx + liveLo[row], end = row * nx + liveHi[row]; i <= end && cells < this.order.length; i++) {
       if (heat[i] < FLAMES.minHeat) continue;
       const x = ((i % nx) + 0.5) * cs - halfX;
       const z = (((i / nx) | 0) + 0.5) * cs - halfZ;
@@ -83,7 +83,7 @@ export class FlameFront {
     }
     const near = this.order.subarray(0, cells);
     near.sort();
-    if (this.feet.length !== heat.length * FLAMES.perCell) this.feet = new Float32Array(heat.length * FLAMES.perCell).fill(NaN);
+    if (this.feet.size > 60000) this.feet.clear();
     // Thin far cells to one or two tongues before dropping any.
     let left = this.max;
     let used = 0;
@@ -104,10 +104,11 @@ export class FlameFront {
         const x = ((i % nx) + 0.5 + (r - 0.5) * 1.15) * cs - halfX;
         const z = (((i / nx) | 0) + 0.5 + (r2 - 0.5) * 1.15) * cs - halfZ;
         const f = i * FLAMES.perCell + t;
-        if (Number.isNaN(this.feet[f])) this.feet[f] = this.groundAt(x, z) ?? -Infinity;
-        if (this.feet[f] === -Infinity) continue;
+        let foot = this.feet.get(f);
+        if (foot === undefined) this.feet.set(f, (foot = this.groundAt(x, z) ?? -Infinity));
+        if (foot === -Infinity) continue;
         const tall = FLAMES.height * (0.25 + 0.75 * h) * (0.45 + 0.9 * r3 * r3);
-        this.place.setXYZW(n, x, this.feet[f] - 0.4, z, r3 + t * 0.37);
+        this.place.setXYZW(n, x, foot - 0.4, z, r3 + t * 0.37);
         this.shape.setXYZW(n++, tall * (0.24 + 0.14 * r) + 1.2, tall, h, fan(x, z));
       }
     }
@@ -121,7 +122,7 @@ export class FlameFront {
   }
 }
 
-const CELL_BITS = 2 ** 20; // room for the largest fire grid beside a distance in one double
+const CELL_BITS = 2 ** 22; // room for the largest fire grid beside a distance in one double
 
 function hash(n: number): number {
   const s = Math.sin(n * 12.9898 + 4.1) * 43758.5453;

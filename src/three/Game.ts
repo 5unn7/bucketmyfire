@@ -1619,6 +1619,7 @@ export class Game {
         lateral = 0;
         lift = Math.min(lift, MISSIONS.starveSinkLift);
       }
+      if (this.mountains) this.heliSim.terrainRise = this.slopeAhead();
       this.heliSim.update(dt, { turn, throttle, lateral, lift }, floorY, payloadRatio, windX, windZ, this.wash.groundEffect);
 
       // Drain / refuel after the flight step (so speed + AGL reflect this frame).
@@ -3082,6 +3083,27 @@ export class Game {
    * warning, so the player gets honest, aviation-correct notice before they slam in. Returns null when
    * a strike was triggered (the crash takes over) or when there's nothing to warn about.
    */
+  /** How fast the ground is coming up at the craft along its track, units/s. Averaged over a rotor's length, so a kerb or bank is no wall. */
+  private slopeAhead(): number {
+    const { position: p, speed } = this.heliSim;
+    if (speed < 4) return 0;
+    const [vx, vz] = this.heliSim.track;
+    const reach = 14;
+    return ((this.world.groundHeightAt(p.x + vx * reach, p.z + vz * reach) - this.world.groundHeightAt(p.x, p.z)) / reach) * speed;
+  }
+
+  /** Mountain maps: will the present track run into the hill within a few seconds? */
+  private hillAhead(): boolean {
+    const { position: p, speed, vertSpeed } = this.heliSim;
+    if (speed < 12) return false;
+    const [vx, vz] = this.heliSim.track;
+    for (const s of MOUNTAIN.warnSeconds) {
+      const y = p.y + Math.max(vertSpeed, 0) * s;
+      if (this.world.groundHeightAt(p.x + vx * speed * s, p.z + vz * speed * s) > y) return true;
+    }
+    return false;
+  }
+
   private checkHazards(): string | null {
     const x = this.heliSim.position.x;
     const z = this.heliSim.position.z;
@@ -3117,6 +3139,7 @@ export class Game {
     if (sinkArmed && agl < CRASH.pullUpAlt && sink >= CRASH.sinkWarningRate) return 'PULL UP';
     if (terrainClose && agl < CRASH.pullUpAlt) return 'TERRAIN: PULL UP';
     if (terrainClose) return 'TERRAIN';
+    if (this.mountains && this.hillAhead()) return 'TERRAIN: PULL UP';
     return null;
   }
 

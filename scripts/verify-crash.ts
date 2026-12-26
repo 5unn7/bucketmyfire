@@ -160,6 +160,29 @@ const safeImpact = HEALTH.hardLandingSink - 2; // below the safe-settle line →
   ok('health: repairing at a base heals', hs.health > dented && hs.health <= 1, `dented=${dented.toFixed(3)} healed=${hs.health.toFixed(3)}`);
 }
 
+// === Mountainsides: flying into rising ground is a blow, except on maps that never report a rise ===
+{
+  const into = (slope: number, told: boolean): { hull: HealthSim; hits: number; speed: number } => {
+    const h = new HelicopterSim(0, 0);
+    const hull = new HealthSim(1);
+    let hits = 0;
+    for (let t = 0; t < 14 && !hull.dead; t += 1 / 60) {
+      const x = Math.hypot(h.position.x, h.position.z);
+      h.terrainRise = told && x > 100 ? slope * h.speed : 0; // level run-up, then the hill
+      h.update(1 / 60, { turn: 0, throttle: 1, lateral: 0, lift: 0 }, Math.max(0, x - 100) * slope);
+      hull.update(1 / 60, { impact: h.landingImpact, repairing: false });
+      if (h.slopeHit) hits++;
+    }
+    return { hull, hits, speed: h.speed };
+  };
+  ok('slope: a wall at speed wrecks the airframe', into(1.4, true).hull.fatalImpact);
+  const brush = into(0.42, true);
+  ok('slope: a steep hillside knocks and dents but is flown away from', brush.hits > 0 && !brush.hull.dead, `hits=${brush.hits} health=${brush.hull.health.toFixed(2)}`);
+  const gentle = into(0.12, true);
+  ok('slope: rolling ground still just carries the craft up', gentle.hits === 0 && gentle.hull.health === 1);
+  ok('slope: other maps are untouched', into(1.4, false).hull.health === 1);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (failures.length) {
   console.log('\nFailures:');

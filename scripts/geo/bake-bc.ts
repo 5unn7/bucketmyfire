@@ -8,33 +8,24 @@
  *
  * Run: npm run bake:british-columbia
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { gzipSync } from 'node:zlib';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { computeWorldFrame } from '../../src/three/World';
 import type { RasterLake } from '../../src/three/maps/groundRaster';
 import { BRITISH_COLUMBIA as REGION } from '../../src/three/maps/british-columbia/region';
 import { Noise2D } from '../../src/three/world/noise';
 import { elevation, naturalEarth, type LonLat } from './publicData';
+import { RADIUS, settle, type Reach, type Size, type Town } from './settle';
+import { clamp, dist, lerp, rolling, smooth, smoothLine, stream, toRing, toSeg, writeMap, type P } from './tools';
 
-type P = { x: number; z: number };
 const OUT = process.argv[2] ?? 'public/maps/british-columbia.bin';
 const CELL = 32;
-const SD = 2.4;
-const STEP = 0.1;
 const MARGIN = 2300;
 const REACH = 300;
 const RISE = 0.45; // units of height per real metre (true scale would be 0.83)
 const BOX: [number, number, number, number] = [-141, 47.3, -112.5, 60.9];
 
-const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(a, v));
-const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
-const smooth = (a: number, b: number, v: number): number => {
-  const t = clamp((v - a) / (b - a), 0, 1);
-  return t * t * (3 - 2 * t);
-};
-const dist = (a: P, b: P): number => Math.hypot(a.x - b.x, a.z - b.z);
-const noise = new Noise2D(4471);
-const fbm = (x: number, z: number, wave: number, octaves = 3): number => noise.fbm(x, z, { octaves, frequency: 1 / wave, lacunarity: 2.03, gain: 0.48 });
+const rnd = stream(0xbc36);
+const fbm = rolling(new Noise2D(4471));
 
 // --- Frame ----------------------------------------------------------------------------------------------------------
 const frame = computeWorldFrame(REGION.geo!);
@@ -104,6 +95,15 @@ function blur(src: Float32Array, r: number): Float32Array {
 }
 const FLOOR = envelope(DEM, 7, Math.min).map((m) => m * RISE);
 const CREST = envelope(DEM, 9, Math.max).map((m) => m * RISE);
+
+// --- Towns ----------------------------------------------------------------------------------------------------------
+const border = REGION.geo!.outline.map((c) => project(c.lat, c.lon));
+const CITIES = new Set(['kamloops', 'prince-george']);
+const towns: Town[] = REGION.anchors!.map((a) => {
+  const p = project(a.lat, a.lon);
+  const size: Size = a.id === 'vancouver' ? 'metro' : a.kind === 'city' || CITIES.has(a.id) ? 'city' : a.kind === 'community' ? 'hamlet' : 'town';
+  return { id: a.id, ...p, size, r: RADIUS[size], core: a.kind === 'city' ? 0 : 46, hub: p };
+});
 
 // --- Water -------------------------------------------------------------------------------------------------------------
 interface Water {
@@ -214,43 +214,83 @@ const DROP = 44; // units between pools
 interface Fall extends P { ax: number; az: number; top: number; bottom: number }
 const falls: Fall[] = [];
 const pools = new Map<number, Water>();
+interface River { name: string; pts: P[]; level: number[] }
+const rivers: River[] = [];
 for (const r of [...(await naturalEarth('ne_10m_rivers_lake_centerlines', BOX)), ...(await naturalEarth('ne_10m_rivers_north_america', BOX))]) {
   if (!RIVERS.has(r.name)) continue;
   for (const raw of r.rings.map(pts)) {
-    let line = raw;
-    if (line.length < 4) continue;
-    let real = line.map((p) => {
+    if (raw.length < 4) continue;
+    const line = smoothLine(raw, 10);
+    const real = line.map((p) => {
       let m = Infinity;
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) m = Math.min(m, DEM[cellOf({ x: p.x + dx * CELL, z: p.z + dz * CELL })]);
       return m;
     });
-    if (real[0] < real[real.length - 1]) [line, real] = [line.reverse(), real.reverse()]; // downstream order
-    // Never uphill: each point is as low as the lowest one upstream of it, then snapped to a pool.
-    for (let i = 1; i < real.length; i++) real[i] = Math.min(real[i], real[i - 1]);
+    if (real[0] < real[real.length - 1]) [line, real].forEach((l) => l.reverse()); // downstream order
+    for (let i = 1; i < real.length; i++) real[i] = Math.min(real[i], real[i - 1]); // never uphill
     const level = real.map((m, i) => {
       const c = cellOf(line[i]);
       return lakeF[c] < 0 ? waters[lakeID[c] - 1].level : Math.floor((m * RISE) / DROP) * DROP;
     });
-    for (let a = 0; a < line.length - 1; ) {
-      let b = a;
-      while (b < line.length - 1 && level[b + 1] === level[a]) b++;
-      const wet = line.slice(a, b + 1).some((p) => lakeF[cellOf(p)] < 0);
-      if (!wet && b > a) {
-        // Pools at one height share an entry in the file, wherever they are.
-        const reach = line.slice(a, Math.min(line.length, b + 2));
-        const d = new Float32Array(N * N).fill(REACH);
-        lineField(reach, REACH, d);
-        const pool = pools.get(level[a]) ?? { name: '', level: level[a], river: true };
-        pools.set(level[a], pool);
-        flood(pool, (i) => d[i] - 32 + shoreNoise(i) * 0.5, around(reach));
-      }
-      if (b < line.length - 1 && level[b] - level[b + 1] > 5) {
-        const [p, q] = [line[b], line[b + 1]];
-        const len = dist(p, q) || 1;
-        falls.push({ x: q.x, z: q.z, ax: (q.x - p.x) / len, az: (q.z - p.z) / len, top: level[b], bottom: level[b + 1] });
-      }
-      a = b + 1;
+    rivers.push({ name: `${r.name} River`, pts: line, level });
+  }
+}
+// On some reaches the river runs straight and narrow: a bridge fits.
+const reaches: Reach[] = [];
+for (const r of rivers) {
+  const K = 10;
+  for (let from = K + 4; from < r.pts.length - K - 4; ) {
+    let best = -1;
+    let bestCost = 26;
+    for (let i = from; i < Math.min(from + 32, r.pts.length - K - 4); i++) {
+      const p = r.pts[i];
+      if (lakeF[cellOf(p)] < 130 || r.level[i - K - 4] !== r.level[i + K + 4]) continue;
+      const [a, b] = [r.pts[i - K], r.pts[i + K]];
+      const cost = Math.max(...r.pts.slice(i - K, i + K).map((q) => toSeg(q, a, b).d));
+      if (cost >= bestCost || toRing(p, border) > -150) continue;
+      if (rivers.some((o) => o !== r && o.pts.some((q) => Math.abs(q.x - p.x) < 170 && dist(p, q) < 170))) continue;
+      [bestCost, best] = [cost, i];
     }
+    if (best < 0) {
+      from += 32;
+      continue;
+    }
+    const [a, b] = [r.pts[best - K], r.pts[best + K]];
+    for (let i = best - K; i <= best + K; i++) r.pts[i] = { x: lerp(a.x, b.x, (i - best + K) / (2 * K)), z: lerp(a.z, b.z, (i - best + K) / (2 * K)) };
+    const len = dist(a, b);
+    const [ax, az] = [(b.x - a.x) / len, (b.z - a.z) / len];
+    const c = r.pts[best];
+    const end = (v: number): P => ({ x: c.x + az * v, z: c.z - ax * v });
+    reaches.push({ name: '', x: c.x, z: c.z, ax, az, surfaceY: r.level[best], ends: [end(78), end(-78)] });
+    from = best + 60;
+  }
+}
+for (const { pts: line, level } of rivers) {
+  for (let a = 0; a < line.length - 1; ) {
+    let b = a;
+    while (b < line.length - 1 && level[b + 1] === level[a]) b++;
+    const inLake = line.slice(a, b + 1).some((p) => lakeF[cellOf(p)] < 0);
+    if (!inLake && b > a) {
+      // Pools at one height share an entry in the file, wherever they are.
+      const reach = line.slice(a, Math.min(line.length, b + 2));
+      const d = new Float32Array(N * N).fill(REACH);
+      lineField(reach, REACH, d);
+      const pool = pools.get(level[a]) ?? { name: '', level: level[a], river: true };
+      pools.set(level[a], pool);
+      const near = reaches.filter((q) => q.surfaceY === level[a]);
+      flood(pool, (i) => {
+        if (d[i] >= REACH) return REACH;
+        const p = at(i);
+        const pinch = near.reduce((m, q) => Math.min(m, dist(p, q)), 400);
+        return d[i] - lerp(21, 32 - shoreNoise(i) * 0.5, smooth(70, 260, pinch));
+      }, around(reach));
+    }
+    if (b < line.length - 1 && level[b] - level[b + 1] > 5) {
+      const [p, q] = [line[b], line[b + 1]];
+      const len = dist(p, q) || 1;
+      falls.push({ x: q.x, z: q.z, ax: (q.x - p.x) / len, az: (q.z - p.z) / len, top: level[b], bottom: level[b + 1] });
+    }
+    a = b + 1;
   }
 }
 for (const w of falls) for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
@@ -258,17 +298,50 @@ for (const w of falls) for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 
   const p = at(c);
   F[c] = Math.max(F[c], 40 - Math.abs((p.x - w.x) * w.ax + (p.z - w.z) * w.az));
 }
+// A crossing needs open water below it: none beside a fall, none where a town centre is about to be levelled.
+const clear = reaches.filter((b) => falls.every((w) => dist(b, w) > 160) && towns.every((t) => dist(b, t) > 170));
+reaches.splice(0, reaches.length, ...clear);
+// Towns stand on dry ground just above the water nearest them; one with none in reach gets a small lake.
+const townLevel = towns.map((t) => {
+  let best = Infinity;
+  let level = FLOOR[cellOf(t)];
+  for (let dz = -20; dz <= 20; dz++) for (let dx = -20; dx <= 20; dx++) {
+    const c = cellOf({ x: t.x + dx * CELL, z: t.z + dz * CELL });
+    const d = Math.hypot(dx, dz) * CELL;
+    if (ID[c] && F[c] < 0 && d < best) [best, level] = [d, waters[ID[c] - 1].level + 6];
+  }
+  if (best > 240) {
+    const turn = rnd() * 6.283;
+    const c = { x: t.x + Math.cos(turn) * 165, z: t.z + Math.sin(turn) * 165 };
+    flood({ name: '', level: Math.round(level - 6) }, (i) => dist(at(i), c) - 74 + shoreNoise(i), around([c]));
+  }
+  for (let dz = -5; dz <= 5; dz++) for (let dx = -5; dx <= 5; dx++) {
+    const c = cellOf({ x: t.x + dx * CELL, z: t.z + dz * CELL });
+    F[c] = Math.max(F[c], Math.min(80 - dist(at(c), t), 40));
+  }
+  return level;
+});
 console.log(`${waters.length} waters, ${falls.length} falls`);
 
 // --- Mountains: the stream power law, run to its steady state ---------------------------------------------------------------
 const wet = (i: number): boolean => ID[i] > 0 && F[i] < 10;
+const HELD = new Float32Array(N * N).fill(NaN); // ground whose height is already decided: water, towns, highway passes
+const held = (i: number): boolean => HELD[i] === HELD[i];
+for (let i = 0; i < HELD.length; i++) if (wet(i)) HELD[i] = waters[ID[i] - 1].level;
+towns.forEach((t, k) => {
+  const n = Math.ceil((t.r * 1.1) / CELL);
+  for (let dz = -n; dz <= n; dz++) for (let dx = -n; dx <= n; dx++) {
+    const c = cellOf({ x: t.x + dx * CELL, z: t.z + dz * CELL });
+    if (!wet(c) && dist(at(c), t) < t.r * 1.1) HELD[c] = townLevel[k];
+  }
+});
 const edge = (i: number): boolean => i < N || i >= N * (N - 1) || i % N === 0 || i % N === N - 1;
 const NEAR = [-N - 1, -N, -N + 1, -1, 1, N - 1, N, N + 1];
 const WIDE = NEAR.map((o) => (Math.abs(o) === 1 || Math.abs(o) === N ? CELL : CELL * Math.SQRT2));
 const relief = CREST.map((c, i) => Math.max(18, c - FLOOR[i]));
 const steep = relief.map((r) => 0.12 + r / 420); // how hard the land resists its rivers: raised or lowered until the summits fit
 let T = new Float32Array(N * N);
-for (let i = 0; i < T.length; i++) T[i] = wet(i) ? waters[ID[i] - 1].level : FLOOR[i] + 0.25 * (DEM[i] * RISE - FLOOR[i]) + 6 * fbm(at(i).x, at(i).z, 200);
+for (let i = 0; i < T.length; i++) T[i] = held(i) ? HELD[i] : FLOOR[i] + 0.25 * (DEM[i] * RISE - FLOOR[i]) + 6 * fbm(at(i).x, at(i).z, 200);
 const order = new Int32Array(N * N);
 const down = new Int32Array(N * N);
 const far = new Float32Array(N * N);
@@ -301,7 +374,7 @@ function drain(h: Float32Array): void {
   };
   down.fill(-1);
   const seen = new Uint8Array(N * N);
-  for (let i = 0; i < h.length; i++) if (wet(i) || edge(i)) {
+  for (let i = 0; i < h.length; i++) if (held(i) || edge(i)) {
     [key[i], seen[i], down[i]] = [h[i], 1, i];
     push(i);
   }
@@ -327,6 +400,62 @@ function drain(h: Float32Array): void {
     });
   }
 }
+/**
+ * Highways need passes. Find the easiest way between each pair of towns over the half-grown mountains, cut it down to a
+ * grade a truck can climb, and hold it there: the rest of the mountains then grow around it as they would round a creek.
+ */
+function passes(): void {
+  const g = new Float32Array(N * N);
+  const from = new Int32Array(N * N);
+  for (const h of REGION.highwayRoutes!) for (let k = 1; k < h.through.length; k++) {
+    const [a, b] = [h.through[k - 1], h.through[k]].map((id) => towns.find((t) => t.id === id)!);
+    const [s, e] = [cellOf(a), cellOf(b)];
+    g.fill(Infinity);
+    from.fill(-1);
+    g[s] = 0;
+    const heap: [number, number][] = [[0, s]];
+    while (heap.length) {
+      const [, c] = heap[0];
+      const last = heap.pop()!;
+      for (let i = 0; heap.length; ) {
+        let q = 2 * i + 1;
+        if (q + 1 < heap.length && heap[q + 1][0] < heap[q][0]) q++;
+        if (q >= heap.length || heap[q][0] >= last[0]) {
+          heap[i] = last;
+          break;
+        }
+        heap[i] = heap[q];
+        i = q;
+      }
+      if (c === e) break;
+      NEAR.forEach((o, n) => {
+        const m = c + o;
+        const water = ID[m] && F[m] < 24;
+        if (edge(m) || (water && !waters[ID[m] - 1].river)) return;
+        const w = g[c] + (WIDE[n] / CELL) * (water ? 14 : 1) + (Math.abs(T[m] - T[c]) / CELL) * 9;
+        if (w >= g[m]) return;
+        [g[m], from[m]] = [w, c];
+        const item: [number, number] = [w + dist(at(m), b) / CELL, m];
+        let i = heap.push(item) - 1;
+        while (i && heap[(i - 1) >> 1][0] > item[0]) [heap[i], i] = [heap[(i - 1) >> 1], (i - 1) >> 1];
+        heap[i] = item;
+      });
+    }
+    const way: number[] = [];
+    for (let c = e; c >= 0; c = from[c]) way.push(c);
+    if (way.length < 2) {
+      console.log(`  no pass from ${a.id} to ${b.id}`);
+      continue;
+    }
+    const grade = 0.11 * CELL;
+    const y = way.map((c) => (held(c) ? HELD[c] : T[c]));
+    for (let i = 1; i < y.length; i++) y[i] = Math.min(y[i], y[i - 1] + grade);
+    for (let i = y.length - 2; i >= 0; i--) y[i] = Math.min(y[i], y[i + 1] + grade);
+    way.forEach((c, i) => {
+      for (const o of [0, 1, -1, N, -N]) if (!held(c + o)) HELD[c + o] = Math.max(y[i], ID[c + o] && F[c + o] < 60 ? waters[ID[c + o] - 1].level + 4 : 0);
+    });
+  }
+}
 const ROUNDS = 44;
 // Rise over run at which rock gives way: some rock stands steeper than other rock, which is what breaks up a valley wall.
 const cliff = Float32Array.from(DEM, (_, i) => {
@@ -340,7 +469,7 @@ for (let round = 0; round < ROUNDS; round++) {
   const next = new Float32Array(N * N);
   for (let n = 0; n < order.length; n++) {
     const i = order[n];
-    next[i] = down[i] === i ? (wet(i) ? T[i] : FLOOR[i]) : next[down[i]] + far[i] * Math.min(cliff[i], steep[i] * area[i] ** -0.45);
+    next[i] = down[i] === i ? (held(i) ? HELD[i] : FLOOR[i]) : next[down[i]] + far[i] * Math.min(cliff[i], steep[i] * area[i] ** -0.45);
   }
   const settle = round < 6 ? 0.9 : 0.55;
   for (let i = 0; i < T.length; i++) T[i] = lerp(T[i], next[i], settle);
@@ -349,12 +478,13 @@ for (let round = 0; round < ROUNDS; round++) {
     const top = envelope(T, 9, Math.max);
     for (let i = 0; i < T.length; i++) steep[i] = clamp(steep[i] * clamp(relief[i] / Math.max(12, top[i] - FLOOR[i]), 0.6, 1.6) ** 0.8, 0.03, 9);
   }
+  if (round === 13) passes();
   if (round % 11 === 10) console.log(`  round ${round + 1}: highest ${T.reduce((a, b) => Math.max(a, b), 0).toFixed(0)}`);
 }
 // Soil creep: rounds shoulders and valley sides, and takes the grid's own grain out of the ridges.
 for (let k = 0; k < 2; k++) {
   const b = T.slice();
-  for (let i = 0; i < T.length; i++) if (!edge(i) && !wet(i)) T[i] = 0.36 * b[i] + 0.11 * (b[i - 1] + b[i + 1] + b[i - N] + b[i + N]) + 0.05 * (b[i - N - 1] + b[i - N + 1] + b[i + N - 1] + b[i + N + 1]);
+  for (let i = 0; i < T.length; i++) if (!edge(i) && !held(i)) T[i] = 0.36 * b[i] + 0.11 * (b[i - 1] + b[i + 1] + b[i - N] + b[i + N]) + 0.05 * (b[i - N - 1] + b[i - N + 1] + b[i + N - 1] + b[i + N + 1]);
 }
 
 // --- Banks and beds ---------------------------------------------------------------------------------------------------------
@@ -371,38 +501,61 @@ for (let i = 0; i < H.length; i++) {
   else H[i] = lerp(level + 0.2 * f, Math.max(T[i], level + 1), smooth(4, BANK, f));
 }
 
+// --- Highways, streets, buildings ---------------------------------------------------------------------------------------
+const inProvince = (p: P): number => -toRing(p, border);
+const { roads, buildings, bridges, BUILT } = settle({
+  region: REGION, sizeX: frame.sizeX, sizeZ: frame.sizeZ, N, cell: CELL, F, H, at, cellOf, latAt: (z) => unproject({ x: 0, z }).lat, inProvince, towns, reaches, rivers, fbm, rnd,
+  grid: 32, hill: 24, farmland: () => false,
+});
+
+// In a canyon the walls would stand over the bridge deck: open them out around each crossing, and lay the road level to it.
+for (const b of bridges) for (let dz = -9; dz <= 9; dz++) for (let dx = -9; dx <= 9; dx++) {
+  const c = cellOf({ x: b.x + dx * CELL, z: b.z + dz * CELL });
+  if (ID[c] && F[c] >= 0) H[c] = Math.min(H[c], b.surfaceY + 3 + 0.9 * Math.max(0, dist(at(c), b) - 130));
+}
+
 // --- Cover ------------------------------------------------------------------------------------------------------------------
 const TREES = new Uint8Array(N * N);
 const WET = new Uint8Array(N * N);
 const BARE = new Uint8Array(N * N);
+const ROADSIDE = new Uint8Array(N * N);
+for (const r of roads) if (r.n) for (let i = 2; i < r.pts.length; i += 2) {
+  const [a, b] = [{ x: r.pts[i - 2], z: r.pts[i - 1] }, { x: r.pts[i], z: r.pts[i + 1] }];
+  for (let k = 0, n = Math.ceil(dist(a, b) / 10) || 1; k <= n; k++) ROADSIDE[cellOf({ x: lerp(a.x, b.x, k / n), z: lerp(a.z, b.z, k / n) })] = 1;
+}
 for (let i = 0; i < TREES.length; i++) {
   const p = at(i);
+  const g = unproject(p);
   const stand = smooth(-0.6, 0.05, fbm(p.x, p.z + 2500, 520, 4));
-  TREES[i] = Math.round(255 * lerp(0.5, 1, stand));
+  // The dry belt: sagebrush and scattered pine on the low ground from Lillooet through Kamloops to the Okanagan.
+  const dry = smooth(-122.6, -121.6, g.lon) * (1 - smooth(-119, -118.4, g.lon)) * (1 - smooth(50.9, 51.4, g.lat)) * (1 - smooth(260, 480, T[i]));
+  TREES[i] = Math.round(255 * lerp(0.5, 1, stand) * (1 - 0.75 * dry));
+  const home = Math.max(...towns.map((t) => (Math.abs(p.x - t.x) < t.r * 1.5 && Math.abs(p.z - t.z) < t.r * 1.5 ? 0.86 * (1 - smooth(0.9, 1.15, dist(p, t) / t.r + 0.35 * fbm(p.x, p.z, 170))) : 0)));
+  BARE[i] = Math.round(255 * Math.min(1, Math.max(home, BUILT[i] * 0.9, ROADSIDE[i] * 0.3)));
 }
 
 // --- Write ------------------------------------------------------------------------------------------------------------------
-const list: RasterLake[] = waters.map((w) => ({ level: w.level, x: 0, z: 0, r: -Infinity, name: w.river ? '' : w.name }));
+// A pond a town was built over holds no water any more: leave it out.
+const wetted = new Set<number>();
+for (let i = 0; i < T.length; i++) if (ID[i] && F[i] < -3) wetted.add(ID[i]);
+const kept = waters.map((_, k) => k + 1).filter((k) => wetted.has(k));
+const renumber = new Uint8Array(256);
+kept.forEach((k, n) => (renumber[k] = n + 1));
+for (let i = 0; i < T.length; i++) {
+  if (ID[i] && !renumber[ID[i]]) F[i] = REACH;
+  ID[i] = renumber[ID[i]];
+}
+const list: RasterLake[] = kept.map((k) => waters[k - 1]).map((w) => ({ level: w.level, x: 0, z: 0, r: -Infinity, name: w.river ? '' : w.name }));
 for (let i = 0; i < T.length; i++) {
   const l = ID[i] && list[ID[i] - 1];
   if (l && -F[i] > l.r) Object.assign(l, { ...at(i), r: -F[i] });
 }
 for (const l of list) l.r = Math.max(6, Math.round(l.r));
-const head = JSON.stringify({ n: N, cell: CELL, step: STEP, sd: SD, lakes: list, roads: [], buildings: [], bridges: [] });
-const json = Buffer.from(head + ' '.repeat((4 - (Buffer.byteLength(head) % 4)) % 4));
-const len = Buffer.alloc(4);
-len.writeUInt32LE(json.length);
-const q = (i: number): number => Math.round(H[i] / STEP);
-const delta = new Int16Array(N * N);
-for (let i = 0; i < delta.length; i++) delta[i] = q(i) - (i % N ? q(i - 1) : i ? q(i - N) : 0);
-const shore = Uint8Array.from(F, (f) => clamp(Math.round(128 + f / SD), 0, 255));
-const gz = gzipSync(Buffer.concat([len, json, Buffer.from(delta.buffer), ID, shore, TREES, WET, BARE]), { level: 9 });
-mkdirSync(OUT.replace(/[^/]*$/, '') || '.', { recursive: true });
-writeFileSync(OUT, gz);
-console.log(`${OUT}: ${(gz.length / 1024).toFixed(0)} KB`);
-for (const a of REGION.anchors!) {
-  const c = cellOf(project(a.lat, a.lon));
-  console.log(`  ${a.id}: ground ${H[c].toFixed(0)}, water ${F[c].toFixed(0)}, peaks ${CREST[c].toFixed(0)}`);
+const kb = writeMap(OUT, N, CELL, { lakes: list, roads, buildings, bridges }, { H, ID, F, TREES, WET, BARE });
+console.log(`${OUT}: ${kb} KB, ${roads.filter((r) => r.n).length} highways, ${bridges.length} of ${reaches.length} bridge sites, ${buildings.length} buildings, highest ${H.reduce((a, b) => Math.max(a, b), 0).toFixed(0)}`);
+for (const [k, t] of towns.entries()) {
+  const c = cellOf(t);
+  console.log(`  ${t.id}: ground ${H[c].toFixed(0)} (level ${townLevel[k].toFixed(0)}), water ${F[c].toFixed(0)}, peaks ${CREST[c].toFixed(0)}`);
 }
 if (process.env.PREVIEW) {
   // A shaded picture of the whole map, as a PPM.
@@ -411,6 +564,10 @@ if (process.env.PREVIEW) {
     const s = clamp(0.62 + ((H[i] - (H[i + 1] ?? H[i])) * 0.5 + (H[i] - (H[i + N] ?? H[i])) * 0.5) / CELL * 0.7, 0.1, 1.3);
     const c = ID[i] && F[i] < 0 ? [40, 90, 150] : H[i] > 900 ? [235, 240, 250] : H[i] > 720 ? [150, 145, 135] : [70, 105, 60];
     c.forEach((v, k) => (rgb[i * 3 + k] = clamp(v * (F[i] < 0 && ID[i] ? 1 : s), 0, 255)));
+  }
+  for (const r of roads) for (let i = 2; i < r.pts.length; i += 2) {
+    const [a, b] = [{ x: r.pts[i - 2], z: r.pts[i - 1] }, { x: r.pts[i], z: r.pts[i + 1] }];
+    for (let k = 0, n = Math.ceil(dist(a, b) / 16) || 1; k <= n; k++) [255, 190, 60].forEach((v, q) => (rgb[cellOf({ x: lerp(a.x, b.x, k / n), z: lerp(a.z, b.z, k / n) }) * 3 + q] = v));
   }
   writeFileSync(process.env.PREVIEW, Buffer.concat([Buffer.from(`P6 ${N} ${N} 255\n`), rgb]));
 }
