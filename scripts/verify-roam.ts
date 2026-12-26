@@ -4,6 +4,7 @@
  */
 import './nodeMaps';
 import { FLIGHT, HELI_CLASSES, ROAM } from '../src/three/config';
+import { HelicopterSim } from '../src/three/sim/HelicopterSim';
 import { World } from '../src/three/World';
 import { getMap } from '../src/three/maps/registry';
 import { buildRoam, isRoamId, ROAM_MAPS } from '../src/three/roam/buildRoam';
@@ -117,6 +118,31 @@ const fly = (sim: StuntSim, secs: number, at: (t: number) => Partial<StuntFrame>
   const { done } = fly(s, 6, (t) => ({ yaw: t * 1.4 }));
   check(done.join() === 'spin', 'a full turn at speed is one spin');
   check(fly(new StuntSim(flat), 6, (t) => ({ yaw: Math.sin(t * 2) })).done.length === 0, 'weaving is not');
+}
+// The turning and diving stunts, flown by the real aircraft on a keyboard (which gives 0.9 of the stick for a turn, 0.6 for throttle).
+for (const [id, cls] of Object.entries(HELI_CLASSES)) {
+  const flown = (secs: number, height: number, input: (t: number, agl: number) => { turn: number; lift: number }): string[] => {
+    const h = new HelicopterSim(0, 0, cls);
+    h.land(0, 0, height);
+    const s = new StuntSim(flat);
+    s.pot = 100; // a combo already going, which a spin must be able to join
+    s.chain = 1;
+    return fly(s, secs, (t) => {
+      const i = input(t, h.position.y);
+      h.update(DT, { turn: t < 4 ? 0 : i.turn, throttle: 0.6, lateral: 0, lift: t < 4 ? 0 : i.lift }, 0);
+      if (t < 4) return { landed: false, bridges: 0, agl: 200, speed: 0, over: 'water' };
+      return { x: h.position.x, y: h.position.y, z: h.position.z, speed: h.speed, climb: h.vertSpeed, yaw: h.yaw, agl: h.position.y, track: h.track };
+    }).done;
+  };
+  check(flown(16, 200, () => ({ turn: 0.9, lift: 0 })).includes('spin'), `${id}: can fly a spin`);
+  check(flown(30, 260, (_t, agl) => ({ turn: 0, lift: agl > 55 ? -1 : 1 })).includes('dive'), `${id}: can fly a dive`);
+}
+{
+  const s = new StuntSim(flat);
+  const slowest = FLIGHT.yawRate * 0.9 * Math.min(...Object.values(HELI_CLASSES).map((c) => c.yawMul));
+  fly(s, 3, () => ({ agl: 8 }));
+  const { done, banked } = fly(s, 11, (t) => ({ yaw: t * slowest }));
+  check(done.join() === 'spin' && banked === 0 && s.chain === 2, 'a spin started inside a combo joins it');
 }
 {
   const y = (t: number): number => Math.max(20, 220 - t * 25);

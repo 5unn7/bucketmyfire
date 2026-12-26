@@ -2136,7 +2136,7 @@ export const ROAM = {
     canyonReach: 95, // walls within this on both sides...
     canyonWall: 22, // ...standing this far above the rotor
     canyonSpeed: 26,
-    spinRate: 0.8, // rad/s of steady turn that keeps a spin going
+    spinRate: 0.5, // rad/s of steady turn that keeps a spin going; every helicopter must beat it (FLIGHT.yawRate 0.72, keys give 0.9 of that)
     spinSpeed: 14,
     spinPay: 200,
     diveRate: 12, // descending at least this fast...

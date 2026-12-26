@@ -72,7 +72,8 @@ export class StuntSim {
     if (f.landed && !this.wasLanded && this.isSummit(f)) this.score('summit', S.peakPay, news);
     this.wasLanded = f.landed;
     this.prevYaw = f.yaw;
-    if (this.pot > 0 && !this.running && (this.quiet >= S.comboSec || (f.landed && this.quiet > 1))) {
+    const spinning = Math.abs(this.turned) > Math.PI / 2; // a full turn outlasts comboSec, so one under way holds the combo open
+    if (this.pot > 0 && !this.running && !spinning && (this.quiet >= S.comboSec || (f.landed && this.quiet > 1))) {
       news.banked = this.worth;
       this.best = Math.max(this.best, news.banked);
       this.clear();
