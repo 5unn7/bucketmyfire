@@ -21,7 +21,7 @@ import { createRealDock, createRealPad } from './meshes/airfield';
 import { applyFoliageSway, type LeafDetail } from './meshes/foliageWind';
 import { loadAlbedo } from './meshes/pbrTextures';
 import { createHelicopter, HelicopterMesh } from './meshes/helicopter';
-import { createBucket, BucketMesh } from './meshes/bucket';
+import { createCargoHook, createBucket, BucketMesh } from './meshes/bucket';
 import { HelicopterSim } from './sim/HelicopterSim';
 import { BucketSim } from './sim/BucketSim';
 import { Wind } from './sim/Wind';
@@ -106,7 +106,8 @@ const _swingQuat = new THREE.Quaternion();
 const _tipQuat = new THREE.Quaternion();
 const _bucketQuat = new THREE.Quaternion();
 const _swivel = new THREE.Vector3();
-const _bellyAnchor = new THREE.Vector3(); // cargo hook world position (belly of heli, above skid line)
+const _hook = new THREE.Vector3(); // cargo hook in the world: on the belly under the mast, moving with the airframe's tilt
+const _bellyAnchor = new THREE.Vector3(); // what the pendulum hangs from: over the hook, at the height the hang is measured from
 
 /**
  * The 3D scene + per-frame orchestration. Owns the Three scene graph (sky, light,
@@ -319,6 +320,8 @@ export class Game {
   private lowFuelAlert: string | null = null; // persistent centred caption while on the reserve (cleared on refuel/shutdown)
   private fuelLost = false; // Game-level dry-tank loss (universal, not just `fuelOut` missions) — routes the fuel end-banner cause
   private readonly slung: THREE.Group; // the mesh hanging on the longline (bucket or crew basket)
+  private readonly heliHook: readonly [number, number]; // this airframe's cargo hook, see HELI_CLASSES
+  private readonly cargoHook = createCargoHook(); // the hook itself, on the belly
   private readonly slungAnchorY: number; // its swivel-head local Y (rope attach point)
   private readonly depotXZ: { x: number; z: number } | null; // HOME base/depot site (cold-start + crew base + radar anchor)
   private readonly baseSites: { x: number; z: number }[] = []; // ALL lakeside bases (home + forward refuel pads) — drives nearest-base refuel + RTB
@@ -986,7 +989,8 @@ export class Game {
     const p = this.heliSim.position;
     this.bucketSim = new BucketSim(p.x, p.y, p.z);
     this.bucket = createBucket();
-    this.scene.add(this.bucket.group);
+    this.scene.add(this.bucket.group, this.cargoHook);
+    this.heliHook = resolveHeliClass(this.heliId).hook;
     // Payload: water missions sling the Bambi bucket. Crew missions carry the crew IN THE CABIN —
     // the heli LANDS to load/unload — so there's no slung load and no longline at all; the bucket
     // is hidden and the rope (below) is switched off. `slung` is left pointing at the hidden bucket
@@ -995,7 +999,7 @@ export class Game {
     this.slungAnchorY = this.bucket.topAnchorY;
     // Only a WATER mission slings the bucket. Crew ride in the cabin; the torch (helitorch) lays fire
     // from the aircraft itself — both hide the bucket + rope (the slung-bucket block is water-gated).
-    if (this.payloadMode !== 'water') this.bucket.group.visible = false;
+    if (this.payloadMode !== 'water') this.bucket.group.visible = this.cargoHook.visible = false;
     // The longline is drawn as a short chain of segments so it can BOW into a
     // catenary (a single straight segment can't sag). Endpoints + sag are set every
     // frame in update(); the depth of the sag scales with how full the bucket is.
@@ -1030,10 +1034,7 @@ export class Game {
         this.scene.add(lz.group);
         this.lzMeshes.push(lz);
         if (!z.single) this.homeBeacons.push({ zone: lz, x: z.x, z: z.z }); // the green HOME column — dim it while parked on the pad
-        const figs = createCrewFigures();
-        figs.group.position.set(z.x, gy, z.z);
-        this.scene.add(figs.group);
-        this.crewFigures.push(figs);
+        this.addCrewFigures(z, gy);
       }
       this.crew = new CrewTransport(this.crewZones, this.mission.startLoaded ?? false);
     }
@@ -1667,7 +1668,7 @@ export class Game {
         if (!figs) continue;
         if (i === activeZone) {
           // Crew on the move: walk INTO the heli at a LOAD zone, OUT of it at an UNLOAD zone.
-          figs.setMode(v.role === 'load' ? 'boarding' : 'disembarking', prog);
+          figs.setMode(v.role === 'load' ? 'boarding' : 'disembarking', prog, this.heliSim.position);
         } else {
           // Idle figures, decoupled from which zone is the single LIT target (so an evac shows ALL
           // the waiting families, not just the next one). A LOAD zone shows crew while it still has
@@ -1719,6 +1720,12 @@ export class Game {
         b.zone.setBeaconVisible(!onPad);
       }
     }
+
+    // Markers glow so you can find them from far off, and fade to plain paint as you arrive.
+    const eye = this.chase.camera.position;
+    for (const m of this.lzMeshes) m.setViewDistance(eye.distanceTo(m.group.position));
+    for (const m of this.backburnMeshes) m.setViewDistance(eye.distanceTo(m.group.position));
+    for (const b of this.homeBeacons) b.zone.setViewDistance(eye.distanceTo(b.zone.group.position));
 
     // --- C3 fire dynamics: burn + fuel depletion + wind/slope spread; fires damage any
     // structures they reach. The MISSION decides win/lose (below), not these directly. ---
@@ -2069,6 +2076,7 @@ export class Game {
         this.heliSim.velZ + this.wind.vz * DROP_PHYSICS.windDriftGain,
       );
     }
+    this.spray.setLight(this.sun, this.hemi);
     this.spray.update(dt, (x, z) => this.surfaceAt(x, z), (x, z) => {
       if (this.world.isOverWater(x, z) && Math.random() < 0.15) this.ripples.spawn(x, z, WATER.dipStrength);
     });
@@ -2344,13 +2352,22 @@ export class Game {
     this.scene.add(lz.group);
     this.lzMeshes.push(lz);
     if (!refined.single) this.homeBeacons.push({ zone: lz, x: refined.x, z: refined.z });
-    const figs = createCrewFigures();
-    figs.group.position.set(refined.x, gy, refined.z);
-    this.scene.add(figs.group);
-    this.crewFigures.push(figs);
+    this.addCrewFigures(refined, gy);
     this.crewZones.push(refined);
     this.landingPads.push({ x: refined.x, z: refined.z }); // ease the flight floor so the skids meet ground here
     this.crew.addZone(refined);
+  }
+
+  /** The people at a landing zone: a family where someone is being picked up in the field, fire crew otherwise. */
+  private addCrewFigures(z: CrewZone, gy: number): void {
+    const family = this.mission.objectives.some((o) => o.kind === 'evacuate') || (z.single && z.role === 'load');
+    const pad = this.helipadXZ;
+    // The home pad's deck stands above the ground around it; everywhere else they walk on the drawn terrain.
+    const onPad = (x: number, y: number): boolean => !!pad && Math.hypot(x - pad.x, y - pad.z) < HELIPAD.radius;
+    const figs = createCrewFigures({ family, groundAt: (x, y) => (onPad(x, y) ? this.world.groundHeightAt(pad!.x, pad!.z) + FLIGHT.landClearance : this.world.groundHeightAt(x, y) + this.drawOffset(x, y)) });
+    figs.group.position.set(z.x, gy, z.z);
+    this.scene.add(figs.group);
+    this.crewFigures.push(figs);
   }
 
   /** Build the per-frame snapshot the mission evaluator reads (Game already tracks all of it). */
@@ -2817,7 +2834,7 @@ export class Game {
       this.bucketFull = false;
       this.dumping = false;
       this.dropActive = false;
-      this.bucket.group.visible = true;
+      this.bucket.group.visible = this.cargoHook.visible = true;
       this.rope.visible = true;
       const hp = this.heliSim.position;
       this.bucketSim.parkAt(hp.x, hp.y - BUCKET3D.ropeLength, hp.z);
@@ -3037,13 +3054,13 @@ export class Game {
     frozen: boolean,
   ): { scooping: boolean; scraping: boolean; dropping: boolean; overWater: boolean } {
     const fillRatio = this.water / this.capacity;
-    // Cargo hook on the belly of the fuselage — above the skid line by bellyOffset.
-    // This is where the longline attaches, not the heli's center/skid position.
-    _bellyAnchor.set(
-      this.heliSim.position.x,
-      this.heliSim.position.y + BUCKET3D.bellyOffset,
-      this.heliSim.position.z,
-    );
+    // The load hangs under the rotor mast, so it pulls straight down through the lift. The hook tilts with the
+    // airframe; the hang height does not, so how low you fly to scoop never depends on your pitch.
+    const g = this.heli.group;
+    _hook.set(this.heliHook[0], this.heliHook[1], 0).applyQuaternion(g.quaternion).add(g.position);
+    this.cargoHook.position.copy(_hook);
+    this.cargoHook.quaternion.copy(g.quaternion);
+    _bellyAnchor.set(_hook.x, this.heliSim.position.y + BUCKET3D.bellyOffset, _hook.z);
     // When the heli is on the deck the slung load isn't dangling under the belly — a ground crew lays
     // it out on the pad just ahead of the nose, line slack. While AGL is below `parkAgl` we PARK the
     // bucket there (upright, motion zeroed) and hand back to the pendulum once it lifts off.
@@ -3085,9 +3102,9 @@ export class Game {
     } else {
       _ropeDir
         .set(
-          _bellyAnchor.x - bp.x,
-          _bellyAnchor.y - bp.y,
-          _bellyAnchor.z - bp.z,
+          _hook.x - bp.x,
+          _hook.y - bp.y,
+          _hook.z - bp.z,
         )
         .normalize();
       _swingQuat.setFromUnitVectors(_UP, _ropeDir); // full hang-along-the-rope tilt
@@ -3100,9 +3117,9 @@ export class Game {
     // puts it, so derive its WORLD position from the bucket transform. Then draw the rope as a sagging
     // catenary that EASES with load — a light bucket bows soft, a full one pulls it taut and straight.
     _swivel.set(0, this.slungAnchorY, 0).applyQuaternion(_bucketQuat).add(bp);
-    const sx = _bellyAnchor.x;
-    const sy = _bellyAnchor.y;
-    const sz = _bellyAnchor.z;
+    const sx = _hook.x;
+    const sy = _hook.y;
+    const sz = _hook.z;
     const ex = _swivel.x;
     const ey = _swivel.y;
     const ez = _swivel.z;
@@ -3216,7 +3233,8 @@ export class Game {
     return (
       this.heliSim.agl <= MISSIONS.landAgl &&
       this.heliSim.speed <= MISSIONS.landSpeed &&
-      Math.hypot(p.x - this.depotXZ.x, p.z - this.depotXZ.z) <= MISSIONS.lzRadius
+      // Beside the depot or anywhere on the pad: the pad sits ~12 units off the depot, so testing the depot alone left out its far side.
+      [this.depotXZ, this.helipadXZ].some((c) => c && Math.hypot(p.x - c.x, p.z - c.z) <= MISSIONS.lzRadius)
     );
   }
 
@@ -3231,7 +3249,7 @@ export class Game {
     this.payloadMode = this.loadouts[this.loadoutIdx];
     const water = this.payloadMode === 'water';
     this.bucketAttached = water; // a swap at base always re-rigs a FRESH bucket (clears any prior jettison)
-    this.bucket.group.visible = water;
+    this.bucket.group.visible = this.cargoHook.visible = water;
     this.rope.visible = water;
     this.water = 0;
     this.bucketFull = false;
@@ -3258,7 +3276,7 @@ export class Game {
     this.dumping = false;
     this.dropActive = false;
     this.beginDropTally();
-    this.bucket.group.visible = false;
+    this.bucket.group.visible = this.cargoHook.visible = false;
     this.rope.visible = false;
     this.dropMarker.hide();
     this.hud.pushComms('warning', 'Bucket released.', 'warn');
@@ -3275,7 +3293,7 @@ export class Game {
     this.bucketAttached = true;
     this.water = 0;
     this.bucketFull = false;
-    this.bucket.group.visible = true;
+    this.bucket.group.visible = this.cargoHook.visible = true;
     this.rope.visible = true;
     this.hud.pushComms('dispatch', 'Fresh bucket rigged. Fill from the lake.', 'info');
     this.audio.playSquelch('info');
