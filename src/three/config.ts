@@ -45,6 +45,7 @@ export const MAPGEO = {
   // [worldSizeMin, worldSizeMax] (aspect preserved) so a tiny province isn't a postage stamp and a
   // giant one can't blow the fire-cell / draw budget.
   unitsPerKm: 1.63, // world units per real km for bounds-fit maps (SK long axis ≈ 2000u)
+  realUnitsPerKm: 826.875, // units in a kilometre at the helicopter's own scale (1 unit = 1.209 m), for maps flown at real size
   worldSizeMin: 1000, // smallest allowed longest-axis extent (units) — scale UP below this
   worldSizeMax: 3000, // largest allowed longest-axis extent (units) — scale DOWN above this (caps the budget)
   boundsFill: 0.98, // SUPERSEDED by unitsPerKm + the clamp above (kept for the radar/border comments); no longer
@@ -1411,6 +1412,7 @@ export const REAL_SCALE = {
   block: 2, // storey ~1.6 m → ~3.1 m
   cabin: 1.3, // door ~1.6 m → ~2.1 m
   depot: 1.35, // the hangar becomes long enough for the helicopter
+  fields: [190, 132], // a farmhouse is 10 units long, so a field has to dwarf it
 } as const;
 
 export const TREE_CARDS = {

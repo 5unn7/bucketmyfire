@@ -35,6 +35,7 @@ export interface SurveyedCover {
   trees(x: number, z: number): number;
   wetland(x: number, z: number): number;
   built(x: number, z: number): number;
+  open(x: number, z: number): number; // farmland: no granite breaking through
 }
 
 export class Biomes {
@@ -144,7 +145,7 @@ export class Biomes {
     const forestW = smoothstep(0.15, 0.7, trees);
     const swampW = smoothstep(0.25, 0.7, wet);
     // Shield country: granite breaks through on steep ground, on dry knolls, and all along the waterline.
-    const rockW = Math.max(smoothstep(BIOMES.rockSlope - 0.12, BIOMES.rockSlope + 0.12, s), smoothstep(0.34, 0.5, n) * 0.8 * (1 - swampW) * (1 - built));
+    const rockW = Math.max(smoothstep(BIOMES.rockSlope - 0.12, BIOMES.rockSlope + 0.12, s), smoothstep(0.34, 0.5, n) * 0.8 * (1 - swampW) * (1 - built) * (1 - c.open(x, z)));
     const shoreW = dw <= 0 ? 1 : 1 - smoothstep(0, 5, dw);
     let color = mix(COL.meadow, COL.forest, forestW);
     let tint = mix(TINT.meadow, TINT.forest, clamp01(0.5 + n));

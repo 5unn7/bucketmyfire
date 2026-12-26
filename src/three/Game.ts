@@ -64,7 +64,7 @@ import { createCrewFigures, CrewFigures } from './meshes/crewFigures';
 import { createLandingZone, LandingZoneMesh } from './meshes/landingZone';
 import { createElevator } from './meshes/elevator';
 import { prairieTrees } from './world/prairie';
-import { approachTracks, createBridge, type Bridge } from './meshes/bridges';
+import { approachTracks, createBridge, deckTopAt, type Bridge } from './meshes/bridges';
 import { CrewTransport, CrewZone } from './sim/CrewTransport';
 import { Backburn } from './sim/Backburn';
 import { FuelSim } from './sim/FuelSim';
@@ -409,7 +409,8 @@ export class Game {
     // into the ctor now that they take the per-mission seed / wind override.)
     // Grow the mission's MAP (its authored region, else the player's chosen map, else the default)
     // and lay any authored place-name pins over the seeded ones so briefings match the radar.
-    setRealScaleMap(!!getRegion(mission.map ?? this.mapId).geo?.realKm);
+    const geo = getRegion(mission.map ?? this.mapId).geo;
+    setRealScaleMap(!!(geo?.realKm || geo?.mapKm));
     this.scale = sceneScale();
     this.stature = { height: this.scale.treeHeight, girth: this.scale.treeGirth };
     this.world = new World(mission.seed, { regionId: mission.map ?? this.mapId, pins: mission.places, homeBase: mission.homeBase });
@@ -530,7 +531,7 @@ export class Game {
     // TIGHT hole (`lowHoverClearRadius`) so the conifer ring stands close — drifting into it strikes the rotor.
     const lzClearings = this.crewZones.map((z) => ({ x: z.x, z: z.z, radius: z.lowHover ? MISSIONS.lowHoverClearRadius : MISSIONS.lzClearRadius }));
     // Bridge decks and their tracks stay clear of trees too, so nothing grows up through the road.
-    const tracks = bridgeSites.flatMap(approachTracks);
+    const tracks = this.world.raster ? [] : bridgeSites.flatMap(approachTracks); // baked maps have real roads over theirs
     const bridgeClearings = [
       ...tracks.flatMap((t) => t.pts),
       ...bridgeSites.flatMap((s) => [-36, -28, -20, 20, 28, 36].map((v) => ({ x: s.x + s.az * v, z: s.z - s.ax * v }))),
@@ -628,7 +629,7 @@ export class Game {
     // chunk of the boot freeze. Streamed in a few per frame after first frame. Scooping is unaffected
     // (it reads World.waterLevelAt, not the lake MESH), so a not-yet-built lake disc is purely cosmetic.
     if (raster) {
-      ground?.shade.canopy((x, z) => raster.trees(x, z) * this.world.clearingFactor(x, z));
+      ground?.shade.canopy((x, z) => raster.trees(x, z) * this.world.clearingFactor(x, z) * (1 - this.world.prairieAt(x, z)));
       const extent = { sizeX: raster.half * 2, sizeZ: raster.half * 2, hasSnow: this.world.hasSnow };
       const groundMat = createTerrainMaterial(extent, this.frame, burn, grain, undefined, ground);
       const land = createStreamedGround(this.world, this.scene, groundMat, waterMat);
@@ -701,6 +702,17 @@ export class Game {
       }
     }
 
+    // Baked towns come with their own streets and houses (surveyedTown), so only the elevator is added, at their edge.
+    for (const s of raster && buildings !== 'off' ? settlements : []) {
+      if (this.world.prairieAt(s.x, s.z) <= 0.6) continue;
+      this.deferredBuild.push(() => {
+        const houses = raster!.buildings.filter(([x, z]) => Math.hypot(x - s.x, z - s.z) < 560).map(([x, z, len]) => ({ x, z, r: len / 2 + 4 }));
+        const g = createElevator(this.world, s, [...houses, ...bridgeSites.map((b) => ({ x: b.x, z: b.z, r: 90 }))], this.drawOffset, [70, 540]);
+        if (g) this.scene.add(g);
+        return true;
+      });
+    }
+
     // Highways (A5): draped GRAVEL ribbons linking the communities. The deck DRAPES on the
     // terrain (ground+lift), riding a low causeway over any water it crosses — it does not
     // carve the World heightfield, so flight/scoop are unaffected. One shared vertex-coloured
@@ -716,27 +728,8 @@ export class Game {
     // (fly-under tunnel still open below, arch below); over other water it's a low causeway; on land it
     // hugs the ground. The deck footprint is the bridge's local (along-flow × across-span) box, grown by
     // deckRideMargin so the ribbon fully sits on it (roads were snapped to cross AT each bridge in World).
-    const decks = bridgeSites.map((s) => ({
-      cx: s.x,
-      cz: s.z,
-      ax: s.ax,
-      az: s.az,
-      top: s.surfaceY + BRIDGE.deckClearance + BRIDGE.deckThickness,
-      halfRoad: BRIDGE.roadway / 2 + BRIDGE.deckRideMargin, // along-flow (deck depth)
-      halfSpan: BRIDGE.span / 2 + BRIDGE.deckRideMargin, // across-span (deck length)
-    }));
-    const deckAt = (x: number, z: number): number | null => {
-      for (const d of decks) {
-        const dx = x - d.cx;
-        const dz = z - d.cz;
-        const u = dx * d.ax + dz * d.az; // along the flow (deck depth)
-        const v = dx * d.az - dz * d.ax; // across the span (deck length)
-        if (Math.abs(u) <= d.halfRoad && Math.abs(v) <= d.halfSpan) return d.top;
-      }
-      return null;
-    };
     const roadSurfaceAt = (x: number, z: number): number => {
-      const deck = deckAt(x, z);
+      const deck = deckTopAt(bridgeSites, x, z);
       if (deck !== null) return deck;
       const wl = this.world.waterLevelAt(x, z);
       return wl !== null ? wl + ROADS.bridgeLift : this.world.groundHeightAt(x, z) + ROADS.lift;
@@ -1203,7 +1196,7 @@ export class Game {
       const real = (n: number): number => (STREAMED.treeDensity * n * (area / 360000)) / area; // same mix as the one-piece maps
       const w = this.world;
       const base = { heightAt: (x: number, z: number) => w.groundHeightAt(x, z), stature: this.stature, viewDist: this.treeViewDist };
-      const cover = (x: number, z: number): number => (this.fireSystem.scorchedAt(x, z) ? 0 : w.biomes.sample(x, z).treeDensity * w.clearingFactor(x, z));
+      const cover = (x: number, z: number): number => (this.fireSystem.scorchedAt(x, z) ? 0 : w.biomes.sample(x, z).treeDensity * w.clearingFactor(x, z) * prairieTrees(w, x, z, 'leafy'));
       this.groves = this.streamTrees(
         { ...base, burnable: true, sample: (x, z) => ({ treeDensity: cover(x, z) * 0.38, treeTint: [0.62, 0.66, 0.33] }) },
         treeLevel === 'off' ? deciduousSpecies() : leafyBirch(deciduousSpecies(), treeLevel),
@@ -1254,15 +1247,16 @@ export class Game {
     }
   }
 
-  /** Real-distance maps have land past their border: rather than a wall, a headwind that builds until it stops you. */
-  private borderWind(at: number, size: number): number {
-    const over = Math.abs(at) - size / 2;
-    if (!this.world.raster || over <= 0) return 0;
+  /** Baked maps have land past their border: rather than a wall, a headwind that builds until it stops you. */
+  private borderWind(): { x: number; z: number } {
+    const out = this.world.pastBorder(this.heliSim.position.x, this.heliSim.position.z);
+    if (!out) return { x: 0, z: 0 };
     if (this.missionElapsed - this.borderWarned > 20) {
       this.borderWarned = this.missionElapsed;
       this.hud.pushComms('warning', 'Water-1, you are leaving the fire zone. Turn back.', 'warn');
     }
-    return -Math.sign(at) * Math.min(1.15, (over / STREAMED.edgeSoft) ** 2) * FLIGHT.maxSpeed;
+    const push = Math.min(1.15, (out.by / STREAMED.edgeSoft) ** 2) * FLIGHT.maxSpeed;
+    return { x: out.x * push, z: out.z * push };
   }
 
   /** Plant one species around the player (real-distance maps). `solid` trees catch the bucket and the rotor. */
@@ -1541,8 +1535,9 @@ export class Game {
       const floorY = this.landingFloorAt(this.heliSim.position.x, this.heliSim.position.z);
       const payloadRatio = this.water / this.capacity;
       // Wind drift in world units/s — pushes the heli over the ground (headwind hurts).
-      const windX = this.wind.vx * FLIGHT.windSpeed + this.borderWind(this.heliSim.position.x, this.world.sizeX);
-      const windZ = this.wind.vz * FLIGHT.windSpeed + this.borderWind(this.heliSim.position.z, this.world.sizeZ);
+      const back = this.borderWind();
+      const windX = this.wind.vx * FLIGHT.windSpeed + back.x;
+      const windZ = this.wind.vz * FLIGHT.windSpeed + back.z;
       // C4 rotor downwash: recompute from LAST frame's AGL + the collective demand (one-
       // frame lag is imperceptible). Its groundEffect cushions low passes; surface drives
       // the water/foliage/fire response below.

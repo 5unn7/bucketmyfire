@@ -239,14 +239,19 @@ A map is a self-contained `src/three/maps/<region>/` module (`region` geo/anchor
 `terrain` profile + `card`), resolved through `maps/registry.ts`
 (`getMap`/`getRegion`/`getTerrainProfile`/`mapCards`/`allMissions`/`missionById`). `World(seed, {regionId, …})`
 grows the chosen region. **Four regions ship now:** `saskatchewan` (the primary, true-shape `fit:'bounds'`
-playfield, with `terrain` + `card`), plus `british-columbia`, `alberta`, and `ontario` (geography fleshed
+playfield, baked: see below), plus `british-columbia`, `alberta`, and `ontario` (geography fleshed
 out to varying depth). **The old `world/regions.ts` + `world/terrainProfile.ts` + `world/maps/saskatchewan-true.ts`
 are DELETED** — do not reference them; add a map under `maps/`, not to those. See the `bmf-map` skill.
 
-**`maps/la-ronge` is the one map at REAL distances** (10 km across, 1u = 1.21 m; `geo.realKm` + `geo.raster`). Its ground, shoreline,
+**Saskatchewan is 10 km from north to south at the helicopter's own scale** (`geo.mapKm`, ~4261×8269 u, 1u = 1.21 m): real outline, lakes,
+rivers, towns and highways, shortened distances, everything between made up. Its ground is laid out ahead of time by
+`scripts/geo/bake-province.ts` from `region.ts`: after editing either, run `npm run bake:saskatchewan` and `npm run verify:world -- --update`.
+The seed no longer moves its lakes or towns, only fires and fine detail. Node scripts that build a `World` must `import './nodeMaps'` first.
+
+**`maps/la-ronge` is the map at REAL distances** (10 km across, 1u = 1.21 m; `geo.realKm` + `geo.raster`). Its ground, shoreline,
 tree cover, roads and buildings are baked from public data by `scripts/geo/` into `public/maps/la-ronge.bin` (credits beside it), fetched by
 `maps/loadMap.ts` before `new World()`, and read through `maps/groundRaster.ts` behind the same locked World API (`world.raster` is set).
-Nothing on it is built whole: `render/TileStream.ts` loads land (`streamedGround`), town (`surveyedTown`) and trees (`streamedTrees`)
+Nothing on a baked map is built whole: `render/TileStream.ts` loads land (`streamedGround`), town (`surveyedTown`) and trees (`streamedTrees`)
 around the camera within `STREAMED.budgetMs` a frame, and the data runs 3 km past the border so no edge shows. Real-size trees and
 buildings (`render/realScale.ts`) are always on there. Gate: `npm run verify:area`. Every other map takes the old path unchanged.
 

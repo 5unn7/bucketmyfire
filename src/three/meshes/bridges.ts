@@ -49,6 +49,18 @@ export function approachTracks(site: BridgeSite): RoadRuntime[] {
   }));
 }
 
+/** Height of the road over a bridge at (x, z), or null off the decks. Roads draped on the ground ride this instead. */
+export function deckTopAt(sites: readonly BridgeSite[], x: number, z: number): number | null {
+  for (const s of sites) {
+    const dx = x - s.x;
+    const dz = z - s.z;
+    const along = Math.abs(dx * s.ax + dz * s.az); // with the river: the width of the deck
+    const across = Math.abs(dx * s.az - dz * s.ax); // bank to bank
+    if (along <= BRIDGE.roadway / 2 + BRIDGE.deckRideMargin && across <= BRIDGE.span / 2 + BRIDGE.deckRideMargin) return s.surfaceY + BRIDGE.deckClearance + BRIDGE.deckThickness;
+  }
+  return null;
+}
+
 // --- Collision (pure numbers: no THREE, no scene) ------------------------------
 
 /**
