@@ -1,6 +1,6 @@
 """Bake public/maps/la-ronge.bin: the real ground, water, tree cover, roads and buildings around La Ronge.
 
-Inputs (written to a work folder by the fetch step, all public data):
+Inputs (written to a work folder by fetch-area.py, all public data):
   cover.npy    ESA WorldCover 10 m 2021 classes, north row first       CC BY 4.0
   dem.npz      AWS Terrain Tiles (terrarium, z13)                      see public/maps/ATTRIBUTION.txt
   segment.pkl  Overture Maps roads      building.pkl  Overture buildings      water.pkl  Overture water names

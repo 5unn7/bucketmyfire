@@ -30,9 +30,9 @@ export const LA_RONGE: Region = {
     raster: 'maps/la-ronge.bin',
   },
   anchors: [
-    { id: 'la-ronge', name: 'La Ronge Water Base', kind: 'base', lat: 55.1044, lon: -105.2747, home: true, blurb: 'The waterfront below town.' },
+    { id: 'la-ronge-base', name: 'La Ronge Water Base', kind: 'base', lat: 55.1044, lon: -105.2747, home: true, blurb: 'The waterfront below town.' },
     { id: 'la-ronge-airport', name: 'La Ronge Airport', kind: 'base', lat: 55.1487, lon: -105.2669 },
-    { id: 'la-ronge-town', name: 'La Ronge', kind: 'community', lat: 55.1146, lon: -105.2888 },
+    { id: 'la-ronge', name: 'La Ronge', kind: 'community', lat: 55.1146, lon: -105.2888 },
     { id: 'air-ronge', name: 'Air Ronge', kind: 'community', lat: 55.0859, lon: -105.3234 },
     { id: 'nut-point', name: 'Nut Point', kind: 'community', lat: 55.1227, lon: -105.2574 },
   ],

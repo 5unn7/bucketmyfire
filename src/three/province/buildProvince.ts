@@ -44,7 +44,7 @@ export function provinceTownRefs(regionId = 'saskatchewan'): string[] {
   if (regionId === 'saskatchewan') {
     return ['weyakwin', 'missinipe', 'stanley-mission', 'denare-beach', 'buffalo-narrows', 'beauval', 'ile-a-la-crosse'];
   }
-  if (regionId === 'la-ronge') return ['la-ronge-town', 'air-ronge', 'nut-point'];
+  if (regionId === 'la-ronge') return ['la-ronge', 'air-ronge', 'nut-point'];
   return [];
 }
 
@@ -62,7 +62,7 @@ export function buildProvince(date: Date, regionId = 'saskatchewan'): MissionDef
     difficulty: 2,
     seed,
     map: regionId,
-    homeBase: 'la-ronge', // central → ambient fires + calls land in-province
+    homeBase: regionId === 'la-ronge' ? 'la-ronge-base' : 'la-ronge', // central → ambient fires + calls land in-province
     timeOfDay: 'golden',
     endless: true, // reuse the shared-clock wind + respawn-on-crash + presence + per-day board
     living: true, // → Game builds a ProvinceMode (DispatchDirector + shift/stakes) instead of the flat spawner

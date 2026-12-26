@@ -702,69 +702,52 @@ export const CRASH = {
   pullUpAlt: 40, // "PULL UP" / "TERRAIN" only fire this close to the ground (≈180 ft)
 } as const;
 
-// Procedural truss bridges where a ROAD/TOWN crosses a river — a SCENIC feature + skill gate. Each
-// `sites` entry spans the authored river named there at the point nearest its real lat/lon, so every
-// bridge sits over real water (see meshes/bridges.ts + World.namedRiverPath/projectLatLon). The dare:
-// descend below the deck and thread the helicopter UNDER it, low over the river — clip the deck, the
-// truss, or a bank pier and you STRIKE (reuses the crash pipeline → crumble + fall + detonate, cause
-// 'bridge'). A clean pass-through earns a radio nod — and the `FFA.pointsPerBridge` stunt bonus where
-// points are live — gated by `rewardCooldown`. World shapes a river VALLEY at each so the bridge spans
-// the banks instead of standing on stilts. Bridges whose river isn't on the active map skip silently
-// (so non-SK maps get none). Dimensions are SHARED across all bridges. All values are WORLD UNITS
-// unless noted. Set enabled:false to remove them all; trim `sites` to remove individual bridges.
+// Concrete ARCH bridges over the authored rivers: scenery plus a skill gate (fly UNDER the arch). Everything sits
+// below the road except a waist-high railing, so the deck lines up with the banks and trees hide it from far away.
+// World raises the banks into a river valley at each site; clipping the arch, deck or banks is a STRIKE (crash cause
+// 'bridge'), a clean pass earns a radio nod + `FFA.pointsPerBridge`. Sites whose river isn't on the active map skip
+// silently. World units (1u is roughly 1.3 m next to the helicopter). `BridgeCollider` and the mesh share these.
 export const BRIDGE = {
   enabled: true,
-  // Where to build a bridge: span `river` (an authored RegionRiver name) at the point nearest `near`
-  // (real lat/lon). `name` labels the clean-pass radio call. These are the road-crosses-river towns.
+  // Span `river` (an authored RegionRiver name) at the point nearest `near`. `name` labels the clean-pass radio call.
   sites: [
-    { name: 'Churchill Crossing', river: 'Churchill River', near: { lat: 56.7, lon: -106.21 } }, // a remote Churchill reach ~50 km NW of Missinipe, well clear of Otter Lake. Scenic span (no road runs out here); the dry-bank search lands both piers on dry banks with the deck over the river + a clean fly-under.
-    { name: 'Saskatoon', river: 'S Saskatchewan river', near: { lat: 52.133, lon: -106.67 } },
-    // (Prince Albert bridge removed by request — two bridges total. The PA road crossing now fords the
-    //  Saskatchewan River as a plain causeway instead of a truss span.)
+    { name: 'Churchill Crossing', river: 'Churchill River', near: { lat: 56.683, lon: -106.099 } }, // remote reach NW of Missinipe, clear of the lakes either side
+    { name: 'Saskatoon', river: 'S Saskatchewan river', near: { lat: 51.963, lon: -107.126 } }, // a straight reach just upriver of the city
   ],
-  // --- Crossing search: land the piers on DRY banks instead of snapping to the raw nearest point ---
-  crossingSearch: 70, // how far (units) along the river from the authored `near` coord to hunt for a clean dry-bank crossing
-  crossingStep: 3, // sampling step (units) along the spine while scoring candidates — finer = a tighter fit, cheap (load-time only)
-  // --- Road integration: the carriageway runs OVER the deck (not a causeway under it) ---
-  roadSnapDist: 90, // pull a road's river crossing onto a bridge centre when it passes within this (units); 0 = off. Widened to cover ROADS.bridgeAttract so a crossing the router funnelled toward the bridge is pinned exactly onto the deck
-  deckRideMargin: 3, // extend the on-deck footprint by this (units) when draping the road so it fully rides the deck
-  // --- Structure dimensions (shared by every bridge) ---
-  span: 50, // deck LENGTH bank-to-bank (across the channel) — wide enough to land its piers on dry banks
-  roadway: 14, // deck WIDTH along the flow = the front-to-back depth of the tunnel you thread
-  deckClearance: 9, // height of the deck UNDERSIDE above the river surface = the headroom you fly under. Lowered (was 14) so the deck sits NEAR the terrain — the banks barely rise to meet it, killing the lumpy raised-mound look where two bridges sit close. Raise back toward 14 for taller fly-under arches at the cost of more terrain raise.
-  deckThickness: 2.4, // deck slab thickness
-  trussHeight: 11, // top-chord HAUNCH height above the deck (the truss height at the panel points nearest the banks)
-  trussPeakRise: 6, // EXTRA top-chord rise at midspan above `trussHeight` -> a polygonal camelback (Parker-truss) silhouette peaking over the channel. 0 = a flat-top Warren truss
-  trussBays: 6, // panels per truss plane; interior panel points carry the verticals and the diagonals lean toward midspan = a Pratt web (the riveted-railway look)
-  trussBeam: 1.1, // truss member (chord/diagonal/post/end-post) cross-section thickness
-  // Weathered-steel look (the rusted railway-truss read). All procedural: one MeshStandardMaterial + a baked vertex tint, no texture, no recompile.
-  steelColor: 0x6f4a35, // base rust-brown of the steel members
-  steelMetalness: 0.32, // low: oxidised iron reads matte, not chromed
-  steelRoughness: 0.86,
-  weathering: true, // bake a vertical rust gradient into the steel (darker/warmer near the deck, cleaner at the crown). false = flat colour
-  pierWidth: 12, // each bank pier's footprint across the span — sits at the span ENDS, leaving the centre clear
-  // --- Collision (the airframe-vs-bridge strike test; engine-agnostic, in meshes/bridges.ts) ---
+  // --- Crossing search: land both ends on DRY banks instead of snapping to the raw nearest point ---
+  crossingSearch: 90, // how far (units) from `near` to hunt along the river for a straight, clean crossing
+  elbowRoom: 60, // wanted distance from any lake, other river or town centre, so the valley has land to shape
+  // --- Road integration (only used when ROADS.enabled) ---
+  roadSnapDist: 90, // pull a road's river crossing onto a bridge centre when it passes within this (units); 0 = off
+  deckRideMargin: 3, // extend the on-deck footprint by this when draping a road so it fully rides the deck
+  // --- Structure ---
+  span: 84, // deck LENGTH, bank to bank
+  roadway: 6.4, // deck WIDTH: two lanes, narrower than the helicopter is long
+  archHalf: 26, // half-width of the clear opening between the arch feet
+  springY: 3, // height of the arch feet above the river
+  deckClearance: 15, // underside of the arch at mid-river, above the water: the headroom you fly under. The belly has
+  // about 10 of it once the rotor clears, so even a hanging bucket (7 of rope) stays dry.
+  deckThickness: 1.8, // arch crown + road slab
+  railHeight: 1.05, // railing above the road, the only thing standing above the deck besides four low lamps
+  // --- Collision (airframe vs bridge; engine-agnostic, in meshes/bridges.ts) ---
   heliReach: 4.5, // horizontal collision radius of the airframe + rotor disc added to every solid part
-  heliTopRise: 5, // how far the rotor disc sits ABOVE the belly — the vertical span tested against the deck
+  heliTopRise: 5, // how far the rotor disc sits ABOVE the belly
   // --- Clean-pass reward (recognition only) ---
   rewardCooldown: 5, // seconds before another clean pass-under can be acknowledged again (no hover-farming)
-  // --- Terrain blend: shape a gentle river VALLEY at each bridge so it spans the banks instead of
-  // standing tall on stilts. World.applyBridgeValleys RAISES the banks on either side toward the deck
-  // (the river channel + the fly-under tunnel stay low + untouched), with a SMOOTH (quintic) profile
-  // and a wide taper so the rise is a casual, polished slope — not a spike — and nearby bridges merge
-  // (smooth-max) instead of stacking. Bank height + corridor width DERIVE from the bridge dims, so
-  // they track any tuning. RAISE-only (never buries water — lakes + the channel are protected), no
-  // rng, computed once at load → determinism + the verifier are unaffected. enabled:false = flat.
-  // NOTE: gentleness is bounded by `span` — a tall deck over a SMALL span forces a steeper bank
-  // (the rise must reach the deck within half the span). Widen `span` for genuinely casual walls. ---
+  // --- River valley: World.applyBridgeValleys raises the banks to deck level around each bridge. The rise follows the
+  // distance from the real shoreline (river bends and lakes included), so the bluffs track the water. RAISE-only,
+  // smooth (quintic), no rng, resolved once at load. ---
   valley: {
     enabled: true,
-    bankToDeck: 0.55, // banks rise to this fraction of the deck-top height; <1 leaves the deck slightly proud (its piers cover the gap) and keeps the wall gentler — avoids a steep "meet the deck exactly" spike. Eased from 0.78 so the banks raise LESS (with the lowered deck, only a small lift is needed) — the terrain stays near its natural height and just dips into a shallow valley at the channel
-    channelFrac: 0.3, // inner fraction of the half-span kept LOW as the channel corridor; the rest is the valley wall up to the abutment. Lower = the rise STARTS nearer the water → wider, gentler wall
-    approach: 30, // how far PAST the abutment (outward, away from the river) the bank holds full height before tapering — the road approach
-    alongHalf: 75, // half-length of the valley ALONG the river (up/downstream of the bridge) before it fades back to natural terrain. Lengthened (was 55) so the valley eases out over a longer distance — a polished fade instead of an abrupt mound around the deck
-    taper: 80, // smooth taper distance back to natural terrain at every outer edge — the dominant "beside the bridge" blend; bigger = gentler, more polished
+    beach: 3, // level strip left beside the water before the bluff starts
+    wall: 24, // width of the bluff from beach to full height; wider = gentler
+    alongHalf: 24, // half-length of the full-height valley along the river
+    alongTaper: 60, // distance over which it eases back to natural ground up and downriver
+    approach: 14, // how far past the deck ends the ground holds deck height
+    acrossTaper: 85, // distance over which it then eases back to natural ground
   },
+  // --- Approach road: a gravel track from each end that winds off and fades into the bush ---
+  track: { width: 2, length: 74, bend: 34, clear: 8 },
 } as const;
 
 // Lake centers (XZ); water height is sampled from the terrain at runtime.

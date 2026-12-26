@@ -275,7 +275,7 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     }
     trunks.instanceMatrix.array.set(foliage.instanceMatrix.array);
     foliageLod.instanceMatrix.array.set(foliage.instanceMatrix.array);
-    if (foliage.instanceColor) foliageLod.instanceColor = foliage.instanceColor.clone();
+    if (foliage.instanceColor) foliageLod.instanceColor = new THREE.InstancedBufferAttribute(foliage.instanceColor.array.slice(), 3);
     trunks.instanceMatrix.needsUpdate = true;
     foliage.instanceMatrix.needsUpdate = true;
     foliageLod.instanceMatrix.needsUpdate = true;

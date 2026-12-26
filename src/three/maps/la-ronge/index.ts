@@ -9,7 +9,7 @@ export const laRonge: MapModule = {
     id: 'la-ronge',
     name: 'La Ronge',
     tagline: 'Real distances',
-    blurb: 'Ten real kilometres around La Ronge: the true shoreline of Lac La Ronge, its islands, the highway and every street in town.',
+    blurb: 'Ten real kilometres around La Ronge: the true shoreline of Lac La Ronge, its islands, the highway and every street in town. Map data © OpenStreetMap contributors, Overture, ESA WorldCover.',
     available: true,
     accent: '#3f6f8a',
     glyph: '🛶',
