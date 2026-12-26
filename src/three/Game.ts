@@ -440,6 +440,7 @@ export class Game {
     const bases = this.world.bases();
     const padGrades: { x: number; z: number; r: number; level: number }[] = [];
     const forwardDepots: { x: number; z: number; i: number }[] = [];
+    const landmarks: THREE.Object3D[] = []; // things standing far out on a streamed map, hidden until their ground has loaded
     for (let i = 0; i < bases.length; i++) {
       const b = bases[i];
       const isHome = i === 0;
@@ -449,6 +450,7 @@ export class Game {
       const padMesh = (buildings !== 'off' && createRealPad(7, this.frame.uWind)) || createHelipad();
       padMesh.position.set(pad.x, padY, pad.z);
       this.scene.add(padMesh);
+      landmarks.push(padMesh);
       this.landingPads.push({ x: pad.x, z: pad.z });
       padGrades.push({ x: pad.x, z: pad.z, r: HELIPAD.gradeRadius, level: padY });
       if (!isHome) forwardDepots.push({ x: b.x, z: b.z, i });
@@ -466,6 +468,7 @@ export class Game {
       depotMesh.group.rotation.y = d.i * 1.7;
       this.scene.add(depotMesh.group);
       forwardDepotMeshes.push(depotMesh.group);
+      landmarks.push(depotMesh.group);
     }
 
     // Crew landing pads (crew missions): resolve each crew endpoint to a flat dry landing spot — the
@@ -637,7 +640,11 @@ export class Game {
       const eye = (): { x: number; z: number } => this.chase?.camera.position ?? this.heliSim.position;
       this.streamers.push((ms) => land.update(eye().x, eye().z, ms), (ms) => town.update(eye().x, eye().z, ms));
       land.update(this.heliSim.position.x, this.heliSim.position.z, 120); // the ground under the first frame
-      this.deferredBuild.push(...this.streamers);
+      const [loadLand, loadTown] = this.streamers;
+      this.deferredBuild.push(loadLand, () => {
+        for (const o of landmarks) o.visible = true;
+        return true;
+      }, loadTown);
     }
     for (const l of raster ? [] : this.world.lakes) {
       this.deferredBuild.push(() => {
@@ -882,6 +889,12 @@ export class Game {
       this.scene.add(bridge.group);
       this.bridges.push(bridge);
       this.bridgePass.push({ under: false, enterU: 0, cd: 0 });
+      landmarks.push(bridge.group);
+    }
+    // Until the land finishes loading, a distant bridge or pad would hang in the sky.
+    if (raster) {
+      const from = this.heliSim.position;
+      for (const o of landmarks) o.visible = Math.hypot(o.position.x - from.x, o.position.z - from.z) < STREAMED.groundLods[0].within;
     }
 
     // Mixed-forest variety (deciduous accents + burnt snags) is built one tick after the first
