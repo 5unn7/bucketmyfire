@@ -617,6 +617,19 @@ export class FireSystem {
     return { x: -this.halfX + (cx + 0.5) * this.cellSize, z: -this.halfZ + (cz + 0.5) * this.cellSize };
   }
 
+  /** Is anything still alight within `radius` of a point? */
+  burningNear(x: number, z: number, radius: number): boolean {
+    const r = Math.ceil(radius / this.cellSize);
+    const cx = Math.floor((x + this.halfX) / this.cellSize);
+    const cz = Math.floor((z + this.halfZ) / this.cellSize);
+    for (let row = Math.max(0, cz - r); row <= Math.min(this.nz - 1, cz + r); row++) {
+      const lo = Math.max(cx - r, this.liveLo[row]);
+      const hi = Math.min(cx + r, this.liveHi[row]);
+      for (let i = row * this.nx + lo; i <= row * this.nx + hi; i++) if (this.heat[i] >= FIRE3D.repCellMin) return true;
+    }
+    return false;
+  }
+
   /** True once a cell has burned out (fuel consumed) — a tree there should be a charred snag. */
   scorchedAt(x: number, z: number): boolean {
     const i = this.cellIndex(x, z);

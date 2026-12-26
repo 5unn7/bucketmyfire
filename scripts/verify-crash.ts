@@ -166,7 +166,7 @@ const safeImpact = HEALTH.hardLandingSink - 2; // below the safe-settle line →
     const h = new HelicopterSim(0, 0);
     const hull = new HealthSim(1);
     let hits = 0;
-    for (let t = 0; t < 14 && !hull.dead; t += 1 / 60) {
+    for (let t = 0; t < 14 && !hull.dead && hits < 2; t += 1 / 60) {
       const x = Math.hypot(h.position.x, h.position.z);
       h.terrainRise = told && x > 100 ? slope * h.speed : 0; // level run-up, then the hill
       h.update(1 / 60, { turn: 0, throttle: 1, lateral: 0, lift: 0 }, Math.max(0, x - 100) * slope);

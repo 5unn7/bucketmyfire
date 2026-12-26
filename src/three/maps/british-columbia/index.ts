@@ -5,8 +5,8 @@ import { BRITISH_COLUMBIA as BC_TERRAIN } from './terrain';
 const card: MapCard = {
   id: 'british-columbia',
   name: 'British Columbia',
-  tagline: 'Interior fire country',
-  blurb: 'Steep Interior valleys and deep cold lakes: the Cariboo, Thompson, and Okanagan. The wind funnels through the passes and runs fire uphill fast.',
+  tagline: 'Free roam',
+  blurb: 'The whole province, coast to Rockies, twelve minutes across. Take radio jobs, string stunts through the canyons, and spend the pay on your helicopter.',
   available: true,
   accent: '#4f86a8',
   glyph: '🏔️',
@@ -14,7 +14,7 @@ const card: MapCard = {
   stats: { area: '944,735 km²', lakes: '20,000+ lakes' },
 };
 
-/** British Columbia — future map (mountain terrain profile ready; names-only region stub; not yet available). */
+/** British Columbia: the free-roam map. Its ground is baked from public elevation data by scripts/geo/bake-bc.ts. */
 export const britishColumbia: MapModule = {
   id: 'british-columbia',
   country: 'canada',

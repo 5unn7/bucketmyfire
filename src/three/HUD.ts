@@ -22,6 +22,7 @@ import { UI, FS, FW, R, el, makeCanvas, clamp01, prefersReducedMotion } from './
 import { onLayout, type LayoutState } from './ui/layout';
 import { ic } from './ui/home/icons';
 import { injectHudStyles } from './hud/styles';
+import { RoamPanel, type RoamHooks } from './hud/RoamPanel';
 import { Radar } from './hud/Radar';
 import { EndScreen } from './hud/EndScreen';
 import { EngineStart } from './hud/engineStart';
@@ -73,6 +74,7 @@ export class HUD {
   private readonly compassPod: Pod; // heading in degrees (replaces the scrolling heading tape)
   private readonly windPod: Pod; // wind speed in knots + a heading-relative direction arrow
   private menuCell?: HTMLDivElement; // ☰ tucked at the head of the strip (campaign only)
+  private roam: RoamPanel | null = null;
   private readonly objPanel: HTMLDivElement; // campaign objective checklist (hidden in sandbox)
   private objSig = ''; // last-rendered objective signature (skip DOM churn when unchanged)
   private objPrev = new Map<string, { current: number; done: boolean }>(); // per-goal last state → flash on advance
@@ -431,7 +433,8 @@ export class HUD {
     // The open-world modes (Open Skies / Living Province) swap the objective checklist for the LIVE
     // readout — pilots in the sky + the running points total (animated). The campaign/sandbox keeps the
     // objective checklist. (This replaced the old province "DISPATCH" shift panel.)
-    if (s.live) this.renderLive(s.live);
+    if (s.roam && this.roam) this.roam.render(s.roam, !!s.atBase);
+    else if (s.live) this.renderLive(s.live);
     else this.renderObjectives(s.objectives);
 
     // Jet scrolling tapes: airspeed in knots (left), altitude in feet (right) + VSI.
@@ -456,6 +459,11 @@ export class HUD {
     this.radar.draw(s);
 
     if ((s.won || s.lost) && !this.endScreen.shown) this.endScreen.show(s);
+  }
+
+  /** Free roam: hand the left panel over to money, jobs and stunts. */
+  startRoam(hooks: RoamHooks): RoamPanel {
+    return (this.roam = new RoamPanel(this.objPanel, this.root, hooks));
   }
 
   /** Rebuild the objective checklist only when its visible content changes. */
@@ -757,6 +765,7 @@ export class HUD {
    * under the root, so they're harmless once it's gone.) Idempotent.
    */
   dispose(): void {
+    this.roam?.dispose();
     this.messages.dispose(); // clears the bar's queue + tip/hint timers
     window.clearTimeout(this.hitFlashTimer);
     window.clearTimeout(this.cautionMiniT);

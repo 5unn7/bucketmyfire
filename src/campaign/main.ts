@@ -11,6 +11,7 @@
  * `/?province=1&region=<map>&solo=1&heli=<heli>`, which the home origin boots end-to-end. Reuses the
  * REAL catalog data (MAPS + HELIS + the unlock gate from ui/profile). Pure data + DOM, no Three.
  */
+import { ROAM_MAPS } from '../three/roam/buildRoam';
 import { injectFonts } from '../three/ui/fonts';
 import { injectKitStyles } from '../three/ui/components/base';
 import { injectHomeStyles } from '../three/ui/home/styles';
@@ -116,7 +117,7 @@ function renderHelis(app: HTMLElement): void {
   const wallet = availablePoints(); // pre-read once for the whole grid + the balance chip
   const cards = HELIS.map((h) => {
     const unlocked = isHeliUnlocked(h);
-    const launch = `/?province=1&region=${encodeURIComponent(mapId)}&solo=1&heli=${encodeURIComponent(h.id)}`;
+    const launch = `/?${ROAM_MAPS.includes(mapId) ? 'roam' : 'province'}=1&region=${encodeURIComponent(mapId)}&solo=1&heli=${encodeURIComponent(h.id)}`;
     return unlocked
       ? pickCard(h, `<span class="badge ok">Ready</span>`, { href: launch })
       : pickCard(h, `<span class="badge locked">Locked</span>`, { locked: true, wallet });

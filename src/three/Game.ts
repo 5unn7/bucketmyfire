@@ -38,7 +38,7 @@ import { buildMinimap } from './world/minimap';
 import { ChaseCamera } from './ChaseCamera';
 import { Obstacles } from './Obstacles';
 import { Input, ControlState } from './Input';
-import { HUD } from './HUD';
+import { type HudState, HUD } from './HUD';
 import { FrameContext } from './render/FrameContext';
 import { FireFieldTexture } from './render/FireFieldTexture';
 import { QualityTier, type TierName } from './render/QualityTier';
@@ -88,10 +88,15 @@ import { tutorialDone, markTutorialDone } from './ui/coach/coachStore';
 import type { MissionDef, MissionSignals, MissionAction, ZonePlacement, ScoreTally } from './missions/types';
 import type { EndScreenHooks } from './HUD';
 import { seedFires, structurePlan, crewZones, resolveCrewZone, igniteFromPlacement, backburnLine } from './missions/scenario';
+import { RoamMode, type RoamCue } from './roam/RoamMode';
+import type { JobLand } from './roam/JobBoard';
+import { buyPart, fitted, loadSavings, saveSavings, type Savings } from './roam/wallet';
+import { JobMarker } from './meshes/jobMarker';
+import type { RoamPanel } from './hud/RoamPanel';
 import { ProvinceMode, type TownPin, type ShiftResult } from './province/ProvinceMode';
 import { provinceTownRefs } from './province/buildProvince';
 import { markFlown as markProvinceFlown, recordShift as recordProvinceShift, type ShiftSummary } from './province/career';
-import { WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN } from './config';
+import { MAPGEO, ROAM, WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN } from './config';
 
 // Instrument calibration factors (world units → real-world HUD units). Derived from
 // the FLIGHT caps so the gauges stay consistent if those are retuned.
@@ -300,8 +305,8 @@ export class Game {
   private newlyUnlocked: { name: string; tagline: string }[] = [];
   private readonly mapId?: string; // selected map id (v1: nominal — one playable map)
   private readonly heliId?: string; // selected helicopter id (v1: nominal — one playable heli)
-  private readonly capacity: number; // this heli's bucket capacity (litres) — from HELI_CLASSES
-  private readonly fillRate: number; // this heli's scoop fill rate (litres/sec) — from HELI_CLASSES
+  private capacity: number; // this heli's bucket capacity (litres) — from HELI_CLASSES
+  private fillRate: number; // this heli's scoop fill rate (litres/sec) — from HELI_CLASSES
 
   // --- Campaign layer -------------------------------------------------------
   private readonly mission: MissionDef;
@@ -350,6 +355,9 @@ export class Game {
   // (so `this.endless` is also true) but swaps the flat spawner for the ProvinceMode controller + a
   // shift/stakes outcome. `province` is null for FFA/campaign/daily; set when mission.living.
   private readonly living: boolean = false;
+  private roam: RoamMode | null = null; // free roam (mission.roam): jobs, stunts, money
+  private roamPanel: RoamPanel | null = null;
+  private jobMarker: JobMarker | null = null;
   private province: ProvinceMode | null = null;
   private provBoardTimer = 0; // seconds since the last shared-board reputation push (vs PROVINCE.boardEverySec)
   private readonly provTownPins: TownPin[] = []; // reused each frame → no per-frame radar-pin allocation
@@ -413,7 +421,8 @@ export class Game {
     // The selected airframe's class drives its feel (flight multipliers), payload (capacity/fill),
     // and durability (toughness). Unknown/undefined → the 205A-1 baseline. The flight sim + the
     // health sim take it now; capacity/fillRate replace the shared BUCKET3D constants below.
-    const heliClass = resolveHeliClass(this.heliId);
+    const savings = mission.roam ? loadSavings() : null;
+    const heliClass = savings ? fitted(resolveHeliClass(this.heliId), savings.parts) : resolveHeliClass(this.heliId);
     this.capacity = heliClass.capacity;
     this.fillRate = heliClass.fillRate;
     this.heliSim = new HelicopterSim(0, 0, heliClass);
@@ -1172,6 +1181,7 @@ export class Game {
     this.hud.mountUnderRadar(utilRow);
     // C5: hand the radar the live fire field so it shades the burnt area (and the live front).
     this.hud.setBurnField(this.fireSystem.fieldView());
+    if (savings) this.startRoam(savings);
     // The pre-flight DISPATCH briefing card no longer lives here — it's painted by `ui/Briefing.ts`
     // BEFORE this Game is constructed (so the UI loads instantly while the World builds behind it; see
     // main.ts bootMission). The sim + mission clock stay paused (inBriefing starts true) until that
@@ -1795,7 +1805,8 @@ export class Game {
     // structures they reach. The MISSION decides win/lose (below), not these directly. ---
     if (!frozen) {
       this.fireSystem.update(dtMs, this.wind);
-      if (this.living) this.stepProvince(dt); // Living Province: emit dispatch calls + run the shift
+      if (this.roam) this.stepRoam(dt);
+      else if (this.living) this.stepProvince(dt); // Living Province: emit dispatch calls + run the shift
       else if (this.endless) this.stepEndless(dt); // Open Skies: top up fires + tally the live score
       this.structures.update(dtMs, this.fireSystem.active());
       const sig = this.missionSignals();
@@ -1866,6 +1877,7 @@ export class Game {
         this.airframeHitCd = 0.8;
         this.hardLandings++; // score penalty: a denting touchdown
         this.reportAirframeHit(hpLost);
+        if (this.roam) this.runRoam(this.roam.knock());
       }
       // Airframe destroyed: an unsurvivable slam (fatalImpact → explode in place) or ground down across
       // several bad landings. Either way the airframe is gone → detonate it (VFX + boom + mission loss).
@@ -2313,7 +2325,7 @@ export class Game {
       // C3 stakes: structures to defend, the threat gauge, lose state + final score.
       structures: sList.map((s) => ({ x: s.x, z: s.z, kind: s.kind, health: s.health, burning: s.burning })),
       // Refuel bases (home + forward pads) — radar markers + the low-fuel RTB cue point to the nearest.
-      bases: this.baseSites,
+      bases: this.roam ? [this.nearestBase()] : this.baseSites, // twenty rim pointers would point nowhere
       threat: this.structures.threat,
       threatName: this.structures.threatName,
       lost: this.lost,
@@ -2324,10 +2336,12 @@ export class Game {
       objectives: this.endless ? undefined : this.runtime.tracker,
       fuel: this.fuelSim ? this.fuelSim.fuel : undefined,
       fuelLow: this.fuelSim ? this.fuelSim.low : undefined,
-      zones: this.crew ? this.crew.views.map((v) => ({ x: v.x, z: v.z, active: v.active, done: v.done, home: v.home, lost: v.lost })) : undefined,
+      zones: this.roam ? this.roamPins() : this.crew ? this.crew.views.map((v) => ({ x: v.x, z: v.z, active: v.active, done: v.done, home: v.home, lost: v.lost })) : undefined,
       // Open-world LIVE readout (Open Skies / Living Province): pilots in the sky (you + ghost peers) + the
       // running points total. Replaces the old province "DISPATCH" shift panel + the FFA "Points" objective
       // row. In a solo round there are no peers, so it reads 1 pilot (you) + your banked points.
+      roam: this.roam?.hud(this.heliSim.position),
+      atBase: !!this.roam && this.canRefuel() && this.heliSim.speed < MISSIONS.landSpeed,
       live: this.endless ? { pilots: (this.remotePilots?.count ?? 0) + 1, points: this.ffaScore } : undefined,
       townPins: this.living && this.province ? this.province.townPins(this.provTownPins) : undefined,
       shiftReport: this.provShiftResult ?? undefined, // set once the shift ends → the SHIFT REPORT debrief
@@ -2575,6 +2589,96 @@ export class Game {
       this.ffaBoardTimer = 0;
       this.postFfaScore();
     }
+  }
+
+  /** Free roam: build the mode once the world and the HUD exist. */
+  private startRoam(savings: Savings): void {
+    const w = this.world;
+    const homes = w.raster?.buildings ?? [];
+    // Set down beside the houses, not on them: the nearest open, level, dry ground to each town's centre.
+    const pad = (c: { x: number; z: number }): { x: number; z: number } => {
+      for (let r = 0; r <= 160; r += 10) for (let a = 0; a < 6.28; a += r ? 12 / r : 7) {
+        const p = { x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r };
+        if (w.isOverWater(p.x, p.z) || w.slopeAt(p.x, p.z) > 0.18) continue;
+        if (homes.every(([x, z]) => Math.hypot(x - p.x, z - p.z) > 26)) return p;
+      }
+      return c;
+    };
+    const land: JobLand = {
+      places: w.communities.map((c) => ({ name: c.name, base: c.kind === 'base', ...pad(c) })),
+      roads: w.roads.filter((r) => r.name && r.pts.length > 2),
+      groundAt: (x, z) => w.groundHeightAt(x, z),
+      landable: (x, z) => !w.isOverWater(x, z) && w.slopeAt(x, z) < 0.8,
+      burnable: (x, z) => !w.isOverWater(x, z) && w.placement.fuelAt(x, z) > 0.35 && w.slopeAt(x, z) < 0.7,
+      waterNear: (x, z) => w.isScoopWaterWithin(x, z, 700),
+      inside: (x, z) => w.isInProvince(x, z),
+    };
+    this.roam = new RoamMode(land, Math.random, savings, MAPGEO.realUnitsPerKm);
+    this.jobMarker = new JobMarker(this.scene, (x, z) => w.groundHeightAt(x, z) + this.drawOffset(x, z));
+    this.roamPanel = this.hud.startRoam({
+      savings,
+      accept: () => this.runRoam(this.roam!.accept()),
+      drop: () => this.runRoam(this.roam!.drop()),
+      buy: (part) => {
+        if (!buyPart(savings, part)) return false;
+        saveSavings(savings);
+        const cls = fitted(resolveHeliClass(this.heliId), savings.parts);
+        this.heliSim.refit(cls);
+        this.healthSim.toughness = cls.toughness;
+        this.capacity = cls.capacity;
+        this.fillRate = cls.fillRate;
+        return true;
+      },
+    });
+  }
+
+  private nearestBase(): { x: number; z: number } {
+    const { x, z } = this.heliSim.position;
+    const away = (b: { x: number; z: number }): number => Math.hypot(b.x - x, b.z - z);
+    return this.baseSites.reduce((a, b) => (away(b) < away(a) ? b : a));
+  }
+
+  private stepRoam(dt: number): void {
+    const roam = this.roam!;
+    const { position: p, speed, vertSpeed, yaw, agl, track } = this.heliSim;
+    const w = this.world;
+    const water = w.isOverWater(p.x, p.z);
+    this.runRoam(
+      roam.update(dt, {
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        track,
+        speed,
+        climb: vertSpeed,
+        yaw,
+        agl,
+        over: water ? 'water' : w.placement.fuelAt(p.x, p.z) > 0.35 ? 'forest' : 'open',
+        landed: agl <= MISSIONS.landAgl && speed <= MISSIONS.landSpeed && !water,
+        town: w.communities.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < c.radius + 60),
+        bridges: this.bridgePasses,
+        burning: (x, z, r) => this.fireSystem.burningNear(x, z, r),
+      }),
+    );
+    const { active, at } = roam.jobs;
+    this.jobMarker!.update(roam.stop, active?.stops[at + 1] ?? null, this.chase.camera.position);
+  }
+
+  private runRoam(cues: RoamCue[]): void {
+    for (const c of cues) {
+      if (c.do === 'say') {
+        this.hud.pushComms('dispatch', c.text, c.tone);
+        this.audio.playSquelch(c.tone);
+      } else if (c.do === 'pop') this.roamPanel!.say(c.text, c.sub, c.good);
+      else if (c.do === 'ignite') this.fireSystem.igniteAt(c.x, c.z, this.fireSystem.cellsFromU(ROAM.jobs.fireStart));
+      else saveSavings(this.roam!.savings);
+    }
+  }
+
+  /** The radar's pointer: the stop being flown to, or where the call on offer is. */
+  private roamPins(): NonNullable<HudState['zones']> {
+    const s = this.roam!.stop ?? this.roam!.jobs.offer?.stops[0];
+    return s ? [{ x: s.x, z: s.z, active: true, done: false, home: false }] : [];
   }
 
   /**
@@ -2914,6 +3018,7 @@ export class Game {
    * bucket directly under the heli so the rope doesn't streak across the map from the crash site.
    */
   private respawnInFlight(): void {
+    if (this.roam) this.runRoam(this.roam.crash());
     // Clear the crash state.
     this.crashed = false;
     this.crashHold = 0;
@@ -2924,7 +3029,8 @@ export class Game {
     // deterministic XZ for every pilot, so scatter onto a ring slot clear of the ghosts we can see —
     // two pilots who died together don't respawn overlapped (which would re-collide the instant immunity
     // ends), and stragglers re-entering a crowded pad land in a gap.
-    const pad = this.helipadXZ ?? { x: 0, z: 0, yaw: 0 };
+    const home = this.helipadXZ ?? { x: 0, z: 0, yaw: 0 };
+    const pad = this.roam ? { yaw: home.yaw, ...this.nearestBase() } : home;
     const s = this.ffaSpawnXZ(pad);
     const floorY = this.landingFloorAt(s.x, s.z);
     this.heliSim.hoverAt(s.x, s.z, floorY);
@@ -3066,7 +3172,7 @@ export class Game {
           st.cd = BRIDGE.rewardCooldown;
           // In Open Skies the pass is worth points (fed into ffaScore in stepEndless), so call out the
           // bonus; elsewhere it's pure recognition. Same headline message either way.
-          const msg = this.endless ? `That was some crazy move  +${FFA.pointsPerBridge}` : 'That was some crazy move';
+          const msg = this.endless && !this.roam ? `That was some crazy move  +${FFA.pointsPerBridge}` : 'That was some crazy move';
           this.hud.pushComms('crew', msg, 'info');
           this.audio.playSquelch('info');
         }

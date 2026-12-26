@@ -34,7 +34,7 @@ const params = new URLSearchParams(location.search);
 // Any of these params means "the visitor wants the GAME / a dev tool, not the front door" — hand the
 // page straight to the existing 3D entry so every deep link AND the headless QA harness (?autostart /
 // ?qa, the verify:render gate) boot exactly as before. A bare URL = the front door.
-const GAME_PARAMS = ['m', 'autostart', 'qa', 'ffa', 'province', 'daily', 'editor', 'dev', 'heliview', 'kit', 'tune'];
+const GAME_PARAMS = ['m', 'autostart', 'qa', 'ffa', 'province', 'roam', 'daily', 'editor', 'dev', 'heliview', 'kit', 'tune'];
 const wantsGame = GAME_PARAMS.some((p) => params.has(p));
 
 if (wantsGame) {

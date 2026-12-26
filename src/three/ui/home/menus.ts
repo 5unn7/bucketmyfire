@@ -15,6 +15,7 @@ import {
   availablePoints, heliCost, buyHeli, type Profile, type CatalogItem,
 } from '../profile';
 import { isConfigured, fetchMissionTop } from '../../leaderboard/client';
+import { ROAM_MAPS } from '../../roam/buildRoam';
 import { provinceSessionId } from '../../province/buildProvince';
 import { PROVINCE_COPY } from '../../province/strings';
 import { getCloudLink } from '../../leaderboard/cloudSave';
@@ -466,7 +467,7 @@ export function openSolo(): void {
       : '';
     const footer = !m.available
       ? `<button class="btn secondary block" data-notify-map="${m.id}" data-notify-name="${esc(m.name)}">${ic('bell')}Notify me</button>`
-      : `<button class="btn ember block" data-solo-map="${m.id}">${ic('play')}Fly solo</button>`;
+      : `<button class="btn ember block" data-solo-map="${m.id}">${ic('play')}${ROAM_MAPS.includes(m.id) ? 'Free roam' : 'Fly solo'}</button>`;
     return posterCard({ locked: !m.available, cardClass: 'map', backdrop, tagline: m.tagline, badge, title: m.name, body, footer });
   });
 
@@ -482,7 +483,8 @@ export function openSolo(): void {
       url.searchParams.delete('m');
       url.searchParams.delete('daily');
       url.searchParams.delete('ffa');
-      url.searchParams.set('province', '1');
+      for (const mode of ['province', 'roam']) url.searchParams.delete(mode);
+      url.searchParams.set(ROAM_MAPS.includes(id) ? 'roam' : 'province', '1');
       url.searchParams.set('region', id); // fly the chosen map
       url.searchParams.set('solo', '1'); // private round — no ghosts, off the shared board
       url.searchParams.set('heli', currentProfile().heliId); // fly the saved airframe (loadProfile clamps locked → trainer)
@@ -1636,12 +1638,13 @@ export function openLiveFires(navMarkup?: string, topNav?: string): void {
 function openCredits(host: HTMLElement): void {
   const { card, close } = bmfModal(host, {
     title: 'Credits & data',
-    sub: 'The live fire map is built on open data + tools',
+    sub: 'Built on open data and tools',
     glyph: ic('shield'),
     body:
       `<div class="credits">` +
       `<p class="mtext"><b>Active fire data</b><br><a href="https://ciffc.net" target="_blank" rel="noopener">CIFFC</a>: Canadian Interagency Forest Fire Centre · CWFIS: <a href="https://cwfis.cfs.nrcan.gc.ca" target="_blank" rel="noopener">Canadian Wildland Fire Information System</a>, Natural Resources Canada</p>` +
       `<p class="mtext"><b>Globe outlines</b><br><a href="https://www.naturalearthdata.com" target="_blank" rel="noopener">Natural Earth</a> (public domain), drawn procedurally, no basemap imagery</p>` +
+      `<p class="mtext"><b>British Columbia map</b><br>Contains information licensed under the <a href="https://open.canada.ca/en/open-government-licence-canada" target="_blank" rel="noopener">Open Government Licence – Canada</a>. Elevation also from NOAA (ETOPO1) and USGS (SRTM, GMTED2010, 3DEP), via <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a>. Coast and lakes: Natural Earth</p>` +
       `<p class="mtext"><b>Map engines</b><br><a href="https://threejs.org" target="_blank" rel="noopener">Three.js</a> (globe) · <a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a> (flat view)</p>` +
       `<p class="mtext"><b>Satellite imagery</b><br>Esri World Imagery: © <a href="https://www.esri.com" target="_blank" rel="noopener">Esri</a>, Maxar, Earthstar Geographics, and the GIS User Community</p>` +
       `<p class="mtext"><b>Basemap tiles</b> (dark &amp; daylight maps)<br>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors · © <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a></p>` +

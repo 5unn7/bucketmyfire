@@ -17,6 +17,8 @@ import type { HudState, MapLabels } from './types';
 
 const RANGE_NEAR = 160; // world units to the radar edge when collapsed (zoomed-in local map)
 const EXPAND_ZOOM = 0.6; // DEFAULT px per world unit in the expanded map — DRAG to pan, +/−/wheel/pinch to zoom
+const WIDE_MAP = 15000; // units across, above which the radar uses the wide range
+const RANGE_WIDE = 1500;
 const ZOOM_MIN = 0.22; // most zoomed-OUT (roughly the whole province in view)
 const ZOOM_MAX = 1.8; // most zoomed-IN (a base + its lake fill the panel)
 
@@ -37,6 +39,8 @@ export class Radar {
   private dragStartY = 0;
   private dragStartPanX = 0;
   private dragStartPanZ = 0;
+  private zoomMin = ZOOM_MIN;
+  private range = RANGE_NEAR; // world units from the heli to the rim
   private expandZoom = EXPAND_ZOOM; // live px/world-unit in the expanded map (wheel / pinch / +/− buttons adjust it)
   private pointers = new Map<number, { x: number; y: number }>(); // active pointers on the radar (for pinch-zoom)
   private pinchDist0 = 1; // baseline finger spread + zoom + world-midpoint at the start of a pinch
@@ -126,7 +130,7 @@ export class Radar {
         const [a, b] = [...this.pointers.values()];
         const R = this.radarMax / 2;
         const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-        this.expandZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.pinchZoom0 * (dist / this.pinchDist0)));
+        this.expandZoom = Math.max(this.zoomMin, Math.min(ZOOM_MAX, this.pinchZoom0 * (dist / this.pinchDist0)));
         this.panX = this.pinchMidWX - ((a.x + b.x) / 2 - R) / this.expandZoom;
         this.panZ = this.pinchMidWZ - ((a.y + b.y) / 2 - R) / this.expandZoom;
         this.clampPan();
@@ -235,7 +239,7 @@ export class Radar {
   /** Zoom the expanded map by `factor` while keeping the world point under screen (sx,sy) fixed. */
   private zoomAt(sx: number, sy: number, factor: number): void {
     const R = this.radarMax / 2;
-    const z1 = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.expandZoom * factor));
+    const z1 = Math.max(this.zoomMin, Math.min(ZOOM_MAX, this.expandZoom * factor));
     if (z1 === this.expandZoom) return;
     const wx = this.panX + (sx - R) / this.expandZoom; // world point currently under (sx,sy)
     const wz = this.panZ + (sy - R) / this.expandZoom;
@@ -383,6 +387,12 @@ export class Radar {
     const ctx = this.ctx;
     const dpr = this.dpr;
     const exp = this.radarExpanded;
+    if (this.range === RANGE_NEAR && s.worldSizeX > WIDE_MAP) {
+      // Minutes between towns: look further out, and let the whole map zoom into view.
+      this.range = RANGE_WIDE;
+      this.zoomMin = this.radarMax / Math.max(s.worldSizeX, s.worldSizeZ);
+      this.expandZoom = this.radarMax / (RANGE_WIDE * 3);
+    }
     this.lastHeliX = s.heliX; // remember the heli so expanding centres the map on it
     this.lastHeliZ = s.heliZ;
     const d = exp ? this.radarMax : this.radarBase;
@@ -405,7 +415,7 @@ export class Radar {
       m1 = R - z * this.panZ;
     } else {
       // COLLAPSED ego-centric heading-up: heli at centre, nose up.
-      const scale = reach / RANGE_NEAR;
+      const scale = reach / this.range;
       m00 = scale * sin;
       m01 = scale * cos;
       m0 = R - scale * (sin * s.heliX + cos * s.heliZ);

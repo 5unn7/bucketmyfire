@@ -1401,7 +1401,7 @@ export const MOUNTAIN = {
   cragWave: [150, 58, 23], // …and how far apart they are
   cragSlope: [0.4, 1.05], // slope where they start / stand full height
   cliff: [1.2, 1.7], // slope where forest gives way to bare rock / where nothing grows
-  leafy: 0.3, // share of birch and aspen left on mountain maps: the slopes are spruce and fir
+  leafy: 0.12, // share of birch and aspen left on mountain maps: the slopes are spruce and fir
   warnSeconds: [1.2, 2.4], // call TERRAIN when the hill crosses the track this many seconds ahead
   ceiling: 2300, // highest the aircraft can climb (absolute height, over the highest summit)
   camera: { height: 9.5, lookUp: 5 }, // lower and level, so the walls rise above you instead of falling away below
@@ -2121,3 +2121,64 @@ export const CONFIG_DEFAULTS: Record<string, Record<string, unknown>> = JSON.par
 // Re-apply whatever the tuning panel saved last session, so load-time knobs (terrain, world-gen,
 // quality…) take effect too. No-op in the headless Node bundle and when nothing is stored.
 applyConfigOverrides(CONFIG_REGISTRY);
+
+/** Free roam (src/three/roam/): stunts, radio jobs, money. Distances in units (1u = 1.2 m), speeds in units/s, pay in dollars. */
+export const ROAM = {
+  stunts: {
+    lowSpeed: 30, // slower than this and flying low is just flying low
+    lowAgl: 14, // open ground, roads and water
+    forestAgl: 34, // over trees: about a rotor's height above the tops
+    skimAgl: 12,
+    holdSec: 1.6, // a run counts once it has lasted this long, then pays by the second
+    lowPay: 40,
+    skimPay: 50,
+    canyonPay: 90,
+    canyonReach: 95, // walls within this on both sides...
+    canyonWall: 22, // ...standing this far above the rotor
+    canyonSpeed: 26,
+    spinRate: 0.8, // rad/s of steady turn that keeps a spin going
+    spinSpeed: 14,
+    spinPay: 200,
+    diveRate: 12, // descending at least this fast...
+    diveDrop: 130, // ...for at least this much height...
+    diveOut: 45, // ...and levelling off below this
+    divePay: 350,
+    bridgePay: 600,
+    peakPay: 1000,
+    peakLevel: 720, // a landing counts as a summit above here
+    peakReach: 110, // nothing higher within this
+    comboSec: 5, // the pot is banked after this long without a stunt
+    comboMax: 5,
+  },
+  town: { speed: 30, agl: 48, sec: 1.8, fine: 250, coolSec: 25 }, // the aviation rule: not low and fast over people
+  jobs: {
+    firstSec: 14,
+    everySec: 22, // quiet between one job (or a missed call) and the next call
+    offerSec: 28, // how long a call stays open
+    near: 900, // sites are picked this far from the pilot...
+    far: 5200, // ...to this far
+    landRadius: 16,
+    gateRadius: 26,
+    gates: 9,
+    gateStep: 420,
+    gateHeight: 42, // above the highest ground on the way in
+    holdSec: 2.5,
+    pay: { fire: 1500, medevac: 900, supply: 600, race: 700 },
+    perUnit: 0.22, // added per unit of route
+    hurryBonus: 0.5, // share of the pay added for finishing instantly, falling to 0 at the limit
+    pace: 25, // units/s the time limits assume
+    slackSec: 45,
+    racePace: 31,
+    fireSec: 420,
+    fireStart: 26, // radius of a new fire
+    fireRadius: 330, // the fire is out when nothing burns within this of where it started
+  },
+  crash: { share: 0.1, max: 2500 }, // repair bill: this share of the cash on hand
+  shop: {
+    cost: [3000, 8000, 18000],
+    engine: { power: 0.12, speed: 0.07, climb: 0.12 }, // added per level
+    bucket: 0.25,
+    pump: 0.35,
+    frame: 0.4,
+  },
+} as const;

@@ -55,7 +55,7 @@ export class HelicopterSim {
   crashing = false;
   crashLanded = false;
   /** Per-heli class — its capacity/feel/durability multipliers (defaults to the 205A-1 baseline). */
-  private readonly cls: HeliClass;
+  private cls: HeliClass;
   // Tumble rates (rad/s) of the dead airframe while it falls — seeded at the strike from the live state.
   private tumbleYaw = 0;
   private tumbleBank = 0;
@@ -135,6 +135,11 @@ export class HelicopterSim {
   }
 
   /** Horizontal speed (units/s). */
+  /** Swap in a stronger (or weaker) airframe without touching how it is flying. */
+  refit(cls: HeliClass): void {
+    this.cls = cls;
+  }
+
   /** Unit direction of travel in the ground plane. */
   get track(): [number, number] {
     const v = Math.hypot(this.vel.x, this.vel.z) || 1;

@@ -116,6 +116,7 @@ export const UI = {
   // Effects
   blur: 'blur(12px) saturate(120%)',
   shadow: '0 6px 28px rgba(0,0,0,0.32)', // HUD panels (subtle, in-world)
+  textLift: '0 1px 4px rgba(0,0,0,0.75)', // words laid straight over the world, with no panel behind them
   shadowBtn: '0 6px 22px rgba(0,0,0,0.40)', // touch buttons
   shadowCard: '0 8px 30px rgba(0,0,0,0.45)', // overlay cards — stronger, lifts off a busy backdrop
   // The `shadowCard` lift expressed as a FILTER, for surfaces that carry a `clip-path` (the corner-cut

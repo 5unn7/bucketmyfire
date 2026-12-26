@@ -11,6 +11,7 @@ import { NewPilotScreen } from './ui/home/NewPilot';
 import { TitleScreen } from './ui/title/TitleScreen';
 import { CAMPAIGN, missionById } from './missions/catalog';
 import { buildFreeForAll, isFfaId } from './missions/freeforall';
+import { buildRoam, isRoamId } from './roam/buildRoam';
 import { buildProvince, isProvinceId } from './province/buildProvince';
 import { isOnboarded } from './province/career';
 import { HELI_MODELS } from './meshes/heliModels';
@@ -133,6 +134,11 @@ function routeMission(): void {
   // round (`?solo=1`). Dispatch calls emerge over a climbing fire-weather curve and you hold the province's
   // towns. `?region=` picks the map (default SK). Like Open Skies it's a shared daily seed (fair board +
   // ghosts), re-enterable anytime. Name-gated (bootNamed): no callsign → the New Pilot screen pops first.
+  if (params.has('roam')) {
+    bootNamed(() => buildRoam(new Date(), params.get('region') ?? undefined));
+    return;
+  }
+
   if (params.has('province')) {
     bootNamed(() => buildProvince(new Date(), params.get('region') ?? undefined));
     return;
@@ -221,6 +227,7 @@ function gotoCampaign(missionId: string | null): void {
   const url = new URL(location.href);
   url.searchParams.delete('daily'); // leaving Daily Burn → never carry ?daily into a campaign/menu nav
   url.searchParams.delete('ffa'); // leaving Open Skies → never carry ?ffa into a campaign/menu nav
+  url.searchParams.delete('roam');
   url.searchParams.delete('province'); // leaving the Living Province → never carry ?province into a campaign/menu nav
   url.searchParams.delete('solo'); // a solo flag is per-session — never leak it onto the menu/home URL
   url.searchParams.delete('region'); // drop the picked map too; the home/menu is map-agnostic
@@ -241,6 +248,7 @@ function gotoFfa(): void {
   url.searchParams.delete('autostart');
   url.searchParams.delete('daily');
   url.searchParams.delete('province');
+  url.searchParams.delete('roam');
   url.searchParams.delete('solo');
   url.searchParams.delete('region');
   url.searchParams.set('ffa', '1');
@@ -420,7 +428,7 @@ function buildAndRunMission(mission: MissionDef): Game {
   const onboardParam = params.get('onboard');
   // Solo session (the map-pick "fly alone" path): `?solo=1` runs the province dispatch PRIVATELY — no
   // ghost pilots, no shared board. Read once and passed to every (re)built Game so a retry stays solo.
-  const soloParam = params.get('solo') === '1';
+  const soloParam = params.get('solo') === '1' || isRoamId(mission.id); // free roam is private too
   let profile = defaultProfile();
   if (heliOverride && HELI_MODELS[heliOverride]) profile = { ...profile, heliId: heliOverride };
   if (regionOverride) profile = { ...profile, mapId: regionOverride };

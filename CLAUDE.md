@@ -76,7 +76,7 @@ npm run build      # tsc --noEmit type-gate, then vite build → dist/ (multi-pa
 npm run typecheck  # tsc --noEmit only
 npm run preview    # serve the production build locally
 npm run verify:campaign  # esbuild-bundle the pure sims → Node; prove every mission is completable
-npm run verify     # full pure-Node gate suite (see the list below — 11 gates now)
+npm run verify     # full pure-Node gate suite (see the list below — 14 gates now)
 npm run verify:all # the above + verify:render (the only headless gate; catches broken shaders)
 npm run build:legal      # regenerate public/privacy.html + public/terms.html
 npm run gen:tokens # regenerate mockups/tokens.css FROM theme.ts — run after ANY token change
@@ -110,7 +110,7 @@ Three escalating levels (use the cheapest that catches your bug class):
    `scripts/shot.mjs` is a full screenshot example. The **`bmf-verify`** skill documents the
    "MCP Playwright browser is locked" workaround (vite preview + temp `playwright-core`).
 
-The full pure-Node gate is **`npm run verify`** — now **11** gates: campaign · crash · voice ·
+The full pure-Node gate is **`npm run verify`** — now **14** gates: roam · livecount · campaign · crash · voice ·
 feel · world · area · coach · **province** · **livefire** · ui · **contrast** · tokens.
 **`npm run verify:all`** adds the headless render/shader smoke (`verify:render`). All are wired
 into `deploy.yml`, so a red gate blocks the deploy. New since the old list:
@@ -253,6 +253,13 @@ the same locked World API (`world.raster` is set). A separate surveyed La Ronge 
 Nothing on a baked map is built whole: `render/TileStream.ts` loads land (`streamedGround`), town (`surveyedTown`) and trees (`streamedTrees`)
 around the camera within `STREAMED.budgetMs` a frame, and the data runs 3 km past the border so no edge shows. Real-size trees and
 buildings (`render/realScale.ts`) are always on there. Gate: `npm run verify:area`. Every other map takes the old path unchanged.
+
+**British Columbia is the free-roam map** (`geo.mapKm: 36`, ~29768×24256 u, 32 u cells, same file size as Saskatchewan). `scripts/geo/bake-bc.ts`
+(`npm run bake:british-columbia`) downloads public elevation and coast data once (`scripts/geo/publicData.ts`, credited in `public/maps/ATTRIBUTION.txt`),
+squeezes it 1:45 across and about 1:1.8 up, and erodes the mountains between real drainage lines; towns, streets and roads come from
+`scripts/geo/settle.ts`, shared with the Saskatchewan bake. A raster map with snow counts as mountains (`Game.mountains`, `MOUNTAIN` in `config.ts`):
+a far-ridge ring, height haze (`render/mountainAir.ts`), a fixed ceiling, and slopes you can hit (`HelicopterSim.terrainRise`).
+A fire field above `FIRE3D.surveyAtLoad` cells reads its ground as fire arrives; never loop over all of `heat`, walk `liveLo`/`liveHi`.
 
 ### The sim boundary (architecture invariant — hold it)
 
@@ -403,6 +410,14 @@ shared; unlock via career points OR spending wallet points). Audio is `audio/Hel
 rotor loop + procedural scoop/drop/win SFX). The optional global leaderboard (`leaderboard/`) posts
 scores to Supabase via env-gated plain `fetch` and degrades to "offline" when unconfigured; Open Skies
 adds a `@supabase/realtime-js` shared lobby for ghost pilots.
+
+### Free roam (`src/three/roam/`, `?roam`)
+
+`buildRoam` sets `endless` + `roam`: no shift, no board, private. `RoamMode` owns two engine-agnostic sims, `StuntSim` (runs, spins, dives,
+bridges, summits; a pot that banks when you stop and is lost if you hit something) and `JobBoard` (radio calls that become stops to fly:
+fire, medevac, supply, time trial), plus `wallet.ts` (`bmf.roam.v1`: cash and fitted parts, applied through `fitted(HeliClass)`). It returns cues;
+`Game.stepRoam`/`runRoam` act on them. HUD in `hud/RoamPanel.ts`, markers in `meshes/jobMarker.ts`, all values in `ROAM`. Play stays lawful and in
+the aircraft. Maps in `ROAM_MAPS` open this mode from the pickers. Gate: `npm run verify:roam`.
 
 ### Input
 
