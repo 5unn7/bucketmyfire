@@ -43,6 +43,8 @@ import type { LiveMapView, FireLayer, BasemapMode } from '../../livefire/view';
 import { BASEMAP_ORDER } from '../../livefire/view';
 import { rankThreats, type ThreatRow } from '../../livefire/triage';
 import { esc } from '../../../site/siteNav.mjs';
+import { makeTabs } from '../components/Tabs';
+import { FX, fxLevel, setFxLevel, type FxLevel } from '../../render/fxSettings';
 
 const MUTE_KEY = 'bmf.audio.muted.v1';
 
@@ -1646,6 +1648,29 @@ function openCredits(host: HTMLElement): void {
   card.querySelector('[data-credits-ok]')?.addEventListener('click', close);
 }
 
+// ============================ VISUAL EFFECTS (off / low / high per technique) ============================
+function openVisualEffects(host: HTMLElement): void {
+  const levels: readonly FxLevel[] = ['off', 'low', 'high'];
+  const { card, close } = bmfModal(host, {
+    title: 'Visual effects',
+    sub: 'Changes show on your next flight',
+    glyph: ic('spark'),
+    body:
+      FX.map(
+        (f) =>
+          `<div class="srow fxrow"><div class="ic">${ic(f.icon)}</div><div class="grow"><div class="t">${f.label}</div><div class="s">${f.sub}</div></div>` +
+          `<div data-fx-level="${f.id}"></div></div>`,
+      ).join('') + `<div class="modal-actions"><button class="btn primary" data-fx-ok>${ic('check')}Done</button></div>`,
+  });
+  for (const f of FX) {
+    const tabs = makeTabs(['Off', 'Low', 'High'], (i) => setFxLevel(f.id, levels[i]), 'fight');
+    tabs.el.setAttribute('aria-label', `${f.label} level`);
+    tabs.select(levels.indexOf(fxLevel(f.id)));
+    card.querySelector(`[data-fx-level="${f.id}"]`)?.appendChild(tabs.el);
+  }
+  card.querySelector('[data-fx-ok]')?.addEventListener('click', close);
+}
+
 // ============================ SETTINGS (minimal) ============================
 export function openSettings(): void {
   const pro = currentProfile();
@@ -1655,6 +1680,8 @@ export function openSettings(): void {
       <div class="toggle ${muted ? '' : 'on'}" data-sound role="switch" tabindex="0"><span class="knob"></span></div></div>
     <div class="srow"><div class="ic">${ic('accessibility')}</div><div class="grow"><div class="t">Reduced motion</div><div class="s">Calm the menus</div></div>
       <div class="toggle" data-rm role="switch" tabindex="0"><span class="knob"></span></div></div>
+    <div class="srow"><div class="ic">${ic('spark')}</div><div class="grow"><div class="t">Visual effects</div><div class="s">Detail vs. speed, per effect</div></div>
+      <button class="btn ghost sm" data-fx aria-label="Open visual effects">${ic('chevron-right')}</button></div>
   </div>
   <div class="card" style="margin-top:12px;">
     <div class="srow"><div class="ic">${ic('user')}</div><div class="grow"><div class="t">Pilot</div><div class="s" id="callsign">${pro.name || 'Unnamed'}</div></div>
@@ -1704,6 +1731,7 @@ export function openSettings(): void {
   renderCloud();
   root.querySelector('[data-cloud]')?.addEventListener('click', () => openCloudSave(renderCloud));
   root.querySelector('[data-credits]')?.addEventListener('click', () => openCredits(root));
+  root.querySelector('[data-fx]')?.addEventListener('click', () => openVisualEffects(root));
 
   root.querySelector('[data-sound]')?.addEventListener('click', (e) => {
     const t = e.currentTarget as HTMLElement;

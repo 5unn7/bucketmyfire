@@ -174,6 +174,11 @@ export interface GeoFrame {
    * Default-square keeps every existing map byte-identical; a new map opts in with `fit: 'bounds'`.
    */
   fit?: 'square' | 'bounds';
+  /** A map at REAL distances: the playfield is `realKm` × `realKm` at `unitsPerKm`, scenery is drawn at real size,
+   *  and `raster` (a file under public/) supplies surveyed ground instead of noise. See maps/groundRaster.ts. */
+  realKm?: number;
+  unitsPerKm?: number;
+  raster?: string;
 }
 
 /** One map's world identity. Extensible: terrain/biome/time-of-day slot in behind the same id. */
@@ -195,6 +200,9 @@ export interface Region {
   terrain?: readonly TerrainDab[]; // hand-painted raise/lower brush dabs (map editor → World.baseHeight offset)
   foliage?: readonly FoliageDab[]; // hand-painted tree-density brush dabs (map editor → forest scatter bias)
   buildings?: readonly AuthoredBuilding[]; // hand-placed decorative structures (map editor → Game meshes)
+  prairie?: { north: number; south: number }; // latitudes over which forest gives way to open farmland (look + tree cover only)
+  fireRadiusKm?: number; // keep outbreaks within this of home (maps too wide to cross for every call); omit = anywhere
+  callPatience?: number; // multiplies how long a dispatch call may wait before it counts as missed
   geo?: GeoFrame; // real-world projection frame (bounding box + outline) for anchored maps
 }
 
@@ -212,6 +220,7 @@ export interface TerrainProfile {
   ridgeOctaves: number;
   ridgeThreshold: number; // only ridge values above this rise (localizes outcrops/ranges)
   lowlandFlatten: number; // 0..1 — compress sub-waterline dips into flatter basins
+  soften?: number; // hillslope creep radius (units): rounds spikes and knife-edge crests; omit = raw noise
 
   // --- lake siting (replaces the old hardcoded `>3`) ---
   lakeMaxHeight: number; // reject a lake center whose baseHeight exceeds this (valley/lowland bias)

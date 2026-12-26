@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { World } from '../World';
-import { CLOUDS, FOREST, TERRAIN_TEX } from '../config';
+import type { BiomeSample } from '../world/biomes';
+import { CLOUDS, EROSION, FOREST, PRAIRIE, TERRAIN_TEX } from '../config';
 import { FrameContext } from '../render/FrameContext';
 import { loadAlbedo } from './pbrTextures';
+import type { ErosionField } from '../world/erosion';
+import { GROUND_PARS, groundBody, groundUniforms, type GroundSurface } from './groundSurface';
 
 /**
  * Procedural forest-floor terrain for the 3D world.
@@ -43,6 +46,8 @@ export interface TerrainBurn {
   minZ: number; // worldMin Z (-sizeZ/2)
   sizeX: number; // world extent X
   sizeZ: number; // world extent Z
+  coals?: THREE.Texture; // noise for glowing coal beds instead of an even wash
+  min?: THREE.Vector2; // live corner, for a field texture that follows the player (overrides minX/minZ)
 }
 
 // Default segments per side (fallback). Higher resolves the carved SHORELINES and
@@ -55,6 +60,8 @@ export function createTerrain(
   frame?: FrameContext,
   burn?: TerrainBurn,
   textured = false,
+  erosion?: ErosionField,
+  ground?: GroundSurface,
 ): Terrain {
   // PlaneGeometry is built in the XY plane; we rotate it −90° about X so it lies
   // flat in XZ with +Y up. After the rotation, getX/getZ read true world X/Z.
@@ -62,6 +69,9 @@ export function createTerrain(
   // map the ground IS the province's shape, not a square. Square maps: sizeX === sizeZ (unchanged).
   const geometry = new THREE.PlaneGeometry(world.sizeX, world.sizeZ, segments, segments);
   geometry.rotateX(-Math.PI / 2);
+  // Around each bridge the cells are split finer, so the bluffs and shoreline there hold up from close by.
+  const gridVerts = (segments + 1) ** 2;
+  const seams = refineCells(geometry, world, segments);
 
   const pos = geometry.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
@@ -77,10 +87,13 @@ export function createTerrain(
   const stepZ = world.sizeZ / segments; // …and down rows (Z) — equal on square maps, differ on a rect map
   const heights = new Float32Array(pos.count);
   for (let i = 0; i < pos.count; i++) {
-    const h = world.groundHeightAt(pos.getX(i), pos.getZ(i));
+    // Erosion only re-shapes what is DRAWN; every sim keeps reading groundHeightAt itself.
+    const h = world.groundHeightAt(pos.getX(i), pos.getZ(i)) + (erosion ? erosion.offsetAt(pos.getX(i), pos.getZ(i)) : 0);
     heights[i] = h;
     pos.setY(i, h);
   }
+  // Fine vertices on the rim of a refined block sit ON the coarse edge they split, so no crack opens.
+  for (const [i, a, b, t] of seams) pos.setY(i, heights[a] + (heights[b] - heights[a]) * t);
 
   // Colour every vertex by BIOME (A2): meadow / forest / rock / shore from elevation ×
   // moisture × slope × water-distance, with (a) a RICHER-COLOUR pass — broad macro tint drift
@@ -107,6 +120,15 @@ export function createTerrain(
   // Recompute normals after displacement so the sun lights the hills + basins. (Positions are final;
   // the streamed colour pass below only writes the `color` attribute, never geometry/normals.)
   geometry.computeVertexNormals();
+  const nrm = geometry.attributes.normal as THREE.BufferAttribute;
+  for (const [i, a, b, t] of seams) {
+    const k = 1 - t;
+    nrm.setXYZ(i, nrm.getX(a) * k + nrm.getX(b) * t, nrm.getY(a) * k + nrm.getY(b) * t, nrm.getZ(a) * k + nrm.getZ(b) * t);
+  }
+
+  // Per-vertex ground-cover weights for the realistic surface, streamed alongside the colours.
+  const cover = ground && new THREE.BufferAttribute(new Uint8Array(pos.count * 4), 4, true);
+  if (cover) geometry.setAttribute('cover', cover);
 
   // Chunked colourer: write the real biome colour for `i` in [cursor, cursor+band) each call, flush
   // that slice's `needsUpdate`, advance, return true when the whole grid is coloured. Budget-checked
@@ -120,40 +142,21 @@ export function createTerrain(
       for (let i = cursor; i < end; i++) {
         const vx = pos.getX(i);
         const vz = pos.getZ(i);
-        const s = world.biomes.sample(vx, vz);
-        let [r, g, b] = richerColor(s.color, vx, vz);
-        // Canopy floor tint (the bare-hills fix): where trees actually STAND (biome density ×
-        // the same clearing/editor thinning the forest scatter respects), pull the floor toward
-        // the darkened canopy tint. Up close it reads as understory shadow grounding the stands;
-        // past the tree cull the hills still read forested instead of bare green.
-        if (FOREST.floorCanopy > 0 && s.treeDensity > 0) {
-          const dens = s.treeDensity * world.clearingFactor(vx, vz) * world.authoredFoliageMul(vx, vz);
-          if (dens > 0) {
-            const w = Math.min(1, dens) * FOREST.floorCanopy;
-            const k = FOREST.floorCanopyDarken;
-            r += (s.treeTint[0] * k - r) * w;
-            g += (s.treeTint[1] * k - g) * w;
-            b += (s.treeTint[2] * k - b) * w;
-          }
-        }
-        const shade = reliefShadeGrid(heights, i, N, stepX, stepZ);
+        const [r, g, b] = groundColour(world, vx, vz, world.biomes.sample(vx, vz), i, cover);
+        const shade = i < gridVerts ? reliefShadeGrid(heights, i, N, stepX, stepZ) : reliefShadeAt(heights, vx + world.sizeX / 2, vz + world.sizeZ / 2, N, stepX, stepZ);
         colors[i * 3] = r * shade;
         colors[i * 3 + 1] = g * shade;
         colors[i * 3 + 2] = b * shade;
       }
       cursor = end;
+      if (cover) cover.needsUpdate = true;
       colorAttr.needsUpdate = true; // re-upload the (now partially-real) colour buffer to the GPU
       if (performance.now() - t0 >= budgetMs) break; // out of budget — resume next frame
     }
     return cursor >= pos.count;
   };
 
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.96, // matte forest floor — minimal specular
-    metalness: 0.0,
-  });
-  addTerrainDetail(material, frame, burn, textured && TERRAIN_TEX.enabled);
+  const material = createTerrainMaterial(world, frame, burn, textured, erosion, ground);
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'terrain';
@@ -162,15 +165,72 @@ export function createTerrain(
   return { mesh, colorStep };
 }
 
+/** The colour of the ground at one vertex (biome, macro drift, prairie, canopy floor), and its cover weights. */
+export function groundColour(
+  world: World,
+  vx: number,
+  vz: number,
+  s: BiomeSample,
+  i: number,
+  cover?: THREE.BufferAttribute,
+): [number, number, number] {
+  let [r, g, b] = richerColor(s.color, vx, vz);
+  const prairie = world.prairieAt(vx, vz);
+  cover?.setXYZW(i, s.cover[0] * (1 - 0.65 * prairie), s.cover[1], s.cover[2] * (1 - prairie), prairie);
+  if (prairie > 0) {
+    const w = prairie * 0.75 * (1 - s.cover[1]) * (1 - s.cover[0]);
+    r += (DRY_GRASS.r - r) * w;
+    g += (DRY_GRASS.g - g) * w;
+    b += (DRY_GRASS.b - b) * w;
+  }
+  // Canopy floor tint (the bare-hills fix): where trees actually STAND (biome density ×
+  // the same clearing/editor thinning the forest scatter respects), pull the floor toward
+  // the darkened canopy tint. Up close it reads as understory shadow grounding the stands;
+  // past the tree cull the hills still read forested instead of bare green.
+  if (FOREST.floorCanopy > 0 && s.treeDensity > 0) {
+    const dens = s.treeDensity * (1 - prairie) * world.clearingFactor(vx, vz) * world.authoredFoliageMul(vx, vz);
+    if (dens > 0) {
+      const w = Math.min(1, dens) * FOREST.floorCanopy;
+      const k = FOREST.floorCanopyDarken;
+      r += (s.treeTint[0] * k - r) * w;
+      g += (s.treeTint[1] * k - g) * w;
+      b += (s.treeTint[2] * k - b) * w;
+    }
+  }
+  return [r, g, b];
+}
+
+/** The one ground material. `extent` is the area the erosion and shade maps cover. */
+export function createTerrainMaterial(
+  extent: { sizeX: number; sizeZ: number; hasSnow: boolean },
+  frame?: FrameContext,
+  burn?: TerrainBurn,
+  textured = false,
+  erosion?: ErosionField,
+  ground?: GroundSurface,
+): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.96, // matte forest floor — minimal specular
+    metalness: 0.0,
+  });
+  const eroded = erosion && { tex: erosionTexture(erosion), sizeX: extent.sizeX, sizeZ: extent.sizeZ };
+  if (eroded) material.addEventListener('dispose', () => eroded.tex.dispose()); // patched-in uniform → Game's sweep can't see it
+  addTerrainDetail(material, frame, burn, textured && TERRAIN_TEX.enabled, eroded, ground && { surface: ground, uniforms: groundUniforms(ground, extent) });
+  if (ground) material.addEventListener('dispose', () => ground.shade.tex.dispose());
+  return material;
+}
+
 // --- Baked broad-relief hillshade (B5.1) -------------------------------------
 // Light direction in world XZ — matches the minimap's hillshade (world/minimap.ts) so the
 // 3D terrain and the radar read the SAME relief. Sampled over a wide baseline so the shade
 // tracks hills/valleys, not the fine detail-bump grain (which the live sun already handles).
 const SHADE_LX = 0.55;
 const SHADE_LZ = 0.35;
+const DRY_GRASS = new THREE.Color().setHex(PRAIRIE.grass, THREE.LinearSRGBColorSpace); // raw hex values, like the biome palette
 const SHADE_BASELINE = 11; // world-unit half-step for the gradient (broad landform slope)
 const SHADE_GAIN = 1.9; // gradient → brightness swing (relief contrast)
-const SHADE_BASE = 0.84; // brightness on flat ground (slopes go up/down from here)
+export const SHADE_BASE = 0.84; // brightness on flat ground (slopes go up/down from here)
 const SHADE_LO = 0.58; // darkest shaded slope (away from the light)
 const SHADE_HI = 1.2; // brightest lit slope (toward the light)
 
@@ -244,7 +304,7 @@ function smooth01(t: number): number {
  * baseline), keeping the relief resolution-stable: the same look at every quality tier. Borders
  * clamp to the nearest in-grid neighbour and divide by the true span used (no edge artefacts).
  */
-function reliefShadeGrid(heights: Float32Array, i: number, N: number, stepX: number, stepZ: number): number {
+export function reliefShadeGrid(heights: Float32Array, i: number, N: number, stepX: number, stepZ: number): number {
   const ix = i % N;
   const iz = (i / N) | 0;
   // Per-axis neighbour stride so k·step ≈ the 11u baseline on each axis (cells differ on a rect map).
@@ -262,6 +322,99 @@ function reliefShadeGrid(heights: Float32Array, i: number, N: number, stepX: num
   return s < SHADE_LO ? SHADE_LO : s > SHADE_HI ? SHADE_HI : s;
 }
 
+/** The same hillshade between grid vertices, for the refined blocks. `x`/`z` run from the grid's corner. */
+function reliefShadeAt(heights: Float32Array, x: number, z: number, N: number, stepX: number, stepZ: number): number {
+  const ix = Math.min(N - 2, Math.max(0, Math.floor(x / stepX)));
+  const iz = Math.min(N - 2, Math.max(0, Math.floor(z / stepZ)));
+  const fx = x / stepX - ix;
+  const fz = z / stepZ - iz;
+  const at = (dx: number, dz: number): number => reliefShadeGrid(heights, (iz + dz) * N + ix + dx, N, stepX, stepZ);
+  return (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fz) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fz;
+}
+
+const FINE_REACH = 78; // half-size of the refined block around a bridge
+const FINE_STEP = 1.6; // target vertex spacing inside it
+
+/** A fine vertex on a refined block's rim: its index, the two coarse vertices it lies between, and how far along. */
+type Seam = readonly [vertex: number, a: number, b: number, t: number];
+
+/**
+ * Split the grid cells around every bridge into finer ones, in the same mesh (no extra draw call). Fine vertices are
+ * appended after the grid's own; the caller displaces them all, then pins the returned rim vertices.
+ */
+function refineCells(geometry: THREE.BufferGeometry, world: World, segments: number): Seam[] {
+  const seams: Seam[] = [];
+  const sites = world.bridgeSites();
+  if (!sites.length) return seams;
+  const N = segments + 1;
+  const stepX = world.sizeX / segments;
+  const stepZ = world.sizeZ / segments;
+  const kx = Math.max(1, Math.round(stepX / FINE_STEP));
+  const kz = Math.max(1, Math.round(stepZ / FINE_STEP));
+  const taken = new Set<number>(); // coarse cells replaced by fine ones
+  const extra: number[] = [];
+  const index: number[] = [];
+  const clampCell = (v: number): number => Math.min(segments, Math.max(0, v));
+  for (const s of sites) {
+    const x0 = clampCell(Math.floor((s.x - FINE_REACH + world.sizeX / 2) / stepX));
+    const x1 = clampCell(Math.ceil((s.x + FINE_REACH + world.sizeX / 2) / stepX));
+    const z0 = clampCell(Math.floor((s.z - FINE_REACH + world.sizeZ / 2) / stepZ));
+    const z1 = clampCell(Math.ceil((s.z + FINE_REACH + world.sizeZ / 2) / stepZ));
+    let clash = false;
+    for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) clash ||= taken.has(z * segments + x);
+    if (clash) continue; // overlapping blocks would leave cracks; the first one wins
+    for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) taken.add(z * segments + x);
+    const nx = (x1 - x0) * kx;
+    const nz = (z1 - z0) * kz;
+    const base = N * N + extra.length / 3;
+    const id = (i: number, j: number): number => base + j * (nx + 1) + i;
+    for (let j = 0; j <= nz; j++) {
+      for (let i = 0; i <= nx; i++) {
+        extra.push((x0 + i / kx) * stepX - world.sizeX / 2, 0, (z0 + j / kz) * stepZ - world.sizeZ / 2);
+        const cx = x0 + Math.floor(i / kx);
+        const cz = z0 + Math.floor(j / kz);
+        if (j === 0 || j === nz) seams.push([id(i, j), cz * N + cx, cz * N + Math.min(segments, cx + 1), (i % kx) / kx]);
+        else if (i === 0 || i === nx) seams.push([id(i, j), cz * N + cx, Math.min(segments, cz + 1) * N + cx, (j % kz) / kz]);
+        if (i < nx && j < nz) index.push(id(i, j), id(i, j + 1), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1), id(i + 1, j));
+      }
+    }
+  }
+  const grid = geometry.index!.array;
+  const kept: number[] = [];
+  for (let c = 0; c < segments * segments; c++) if (!taken.has(c)) for (let k = 0; k < 6; k++) kept.push(grid[c * 6 + k]);
+  const old = geometry.attributes.position.array;
+  const all = new Float32Array(old.length + extra.length);
+  all.set(old);
+  all.set(extra, old.length);
+  geometry.deleteAttribute('uv'); // nothing reads it: every terrain texture is projected in world space
+  geometry.setAttribute('position', new THREE.BufferAttribute(all, 3));
+  geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(kept.length + index.length), 1));
+  const out = geometry.index!.array as Uint32Array;
+  out.set(kept);
+  out.set(index, kept.length);
+  return seams;
+}
+
+interface ErosionMap {
+  tex: THREE.DataTexture;
+  sizeX: number;
+  sizeZ: number;
+}
+
+/** Pack the erosion surface into a half-float texture: the gullies are finer than the mesh, so the shader
+ *  lights them per pixel from the stored gradient. Half floats because 8 bits would band on gentle slopes. */
+function erosionTexture(e: ErosionField): THREE.DataTexture {
+  const data = new Uint16Array(e.surface.length);
+  for (let i = 0; i < data.length; i++) data[i] = THREE.DataUtils.toHalfFloat(e.surface[i]);
+  const tex = new THREE.DataTexture(data, e.nx, e.nz, THREE.RGBAFormat, THREE.HalfFloatType);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter; // distant ridges average out instead of sparkling
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
  * Procedural surface detail + triplanar rock (Track B5) patched over the biome vertex
  * colors. Two layers, no textures (hash value-noise, world-space, tiles seamlessly):
@@ -275,7 +428,7 @@ function reliefShadeGrid(heights: Float32Array, i: number, N: number, stepX: num
  *    and cliffs read as rough rock while the flats stay soft grass/forest floor.
  *  - **Color mottle** on the flats breaks up the uniform per-biome fill.
  */
-function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameContext, burn?: TerrainBurn, textured = false): void {
+function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameContext, burn?: TerrainBurn, textured = false, eroded?: ErosionMap, ground?: { surface: GroundSurface; uniforms: Record<string, THREE.IUniform> }): void {
   const DETAIL_SCALE = 0.14; // fine grain frequency (world units → ~7u wavelength)
   const PATCH_SCALE = 0.018; // broad color-patch frequency
   const MOTTLE = 0.24; // albedo lighten/darken range on the flats
@@ -302,8 +455,19 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
     // no recompile. uBurnMin/uBurnSize map world XZ → the field's 0..1 uv.
     if (burn) {
       shader.uniforms.uBurnTex = { value: burn.tex };
-      shader.uniforms.uBurnMin = { value: new THREE.Vector2(burn.minX, burn.minZ) };
+      if (burn.coals) shader.uniforms.uCoalTex = { value: burn.coals };
+      shader.uniforms.uBurnMin = { value: burn.min ?? new THREE.Vector2(burn.minX, burn.minZ) };
       shader.uniforms.uBurnSize = { value: new THREE.Vector2(burn.sizeX, burn.sizeZ) };
+    }
+    if (ground) Object.assign(shader.uniforms, ground.uniforms);
+    if (eroded) {
+      shader.uniforms.uEroTex = { value: eroded.tex };
+      // World XZ → uv, landing grid node 0 / n-1 on the first / last texel CENTRE.
+      const { width: w, height: h } = eroded.tex.image;
+      shader.uniforms.uEroMap = {
+        value: new THREE.Vector4((w - 1) / w / eroded.sizeX, (h - 1) / h / eroded.sizeZ, 0.5, 0.5),
+      };
+      shader.uniforms.uScree = { value: new THREE.Color(EROSION.screeColor) };
     }
     // Real ground/rock/scorch albedo (downloaded CC0). sRGB textures → the WebGL2 sampler returns
     // linear RGB, so the in-shader multiply into diffuseColor (linear here) is colour-correct. Set
@@ -321,10 +485,10 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
     }
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vTerrWorld;\nvarying vec3 vTerrN;')
+      .replace('#include <common>', `#include <common>\nvarying vec3 vTerrWorld;\nvarying vec3 vTerrN;${ground ? '\nattribute vec4 cover;\nvarying vec4 vCover;' : ''}`)
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvTerrWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+        '#include <begin_vertex>\nvTerrWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;' + (ground ? '\nvCover = cover;' : ''),
       )
       // The terrain mesh sits at the origin (identity model), so the object normal IS
       // the world normal — used for triplanar weights + slope.
@@ -338,7 +502,10 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
         varying vec3 vTerrN;
         ${frame ? 'uniform float uTime, uCloudScale, uCloudSpeed, uCloudLo, uCloudHi, uCloudDark; uniform vec2 uWind;' : ''}
         ${burn ? 'uniform sampler2D uBurnTex; uniform vec2 uBurnMin, uBurnSize;' : ''}
+        ${burn?.coals ? `uniform sampler2D uCoalTex;${frame ? '' : ' uniform float uTime;'}` : ''}
+        ${eroded ? 'uniform sampler2D uEroTex; uniform vec4 uEroMap; uniform vec3 uScree;' : ''}
         ${textured ? 'uniform sampler2D uGroundTex, uRockTex, uScorchTex; uniform float uTexScale, uGroundStr, uGroundMid, uRockStr, uRockBright, uScorchStr;' : ''}
+        ${ground ? GROUND_PARS : ''}
         float h21(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
         float vnoise(vec2 p){
           vec2 i = floor(p), f = fract(p);
@@ -363,10 +530,22 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
         '#include <lights_physical_fragment>',
         /* glsl */ `
         {
-          vec3 wn = abs(vTerrN);
+          vec3 terrN = vTerrN;
+          ${
+            eroded
+              ? /* glsl */ `
+          // Weathered surface: light from the eroded gradient per pixel (finer than the mesh), so ridges
+          // stay sharp and gullies read. Also makes the rock/slope blend below follow the carved shape.
+          vec4 ero = texture2D(uEroTex, vTerrWorld.xz * uEroMap.xy + uEroMap.zw);
+          terrN = normalize(vec3(-ero.r, 1.0, -ero.g));
+          normal = normalize((viewMatrix * vec4(terrN, 0.0)).xyz);`
+              : ''
+          }
+          ${ground ? groundBody(ground.surface.level) : /* glsl */ `
+          vec3 wn = abs(terrN);
           vec3 bw = wn / max(wn.x + wn.y + wn.z, 1e-4);   // triplanar weights
           float dh = fbmTri(vTerrWorld, bw, ${DETAIL_SCALE.toFixed(3)});
-          float slope = 1.0 - clamp(vTerrN.y, 0.0, 1.0);
+          float slope = 1.0 - clamp(terrN.y, 0.0, 1.0);
           float steep = smoothstep(${ROCK_LO.toFixed(2)}, ${ROCK_HI.toFixed(2)}, slope);
 
           // Perturb the normal from the height field's screen-space derivatives; rock
@@ -380,6 +559,11 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
           vec3 r2 = cross(nrm, dpdx);
           float det = dot(dpdx, r1);
           vec3 grad = abs(det) > 1e-7 ? (r1 * dhx + r2 * dhy) / det : vec3(0.0);
+          ${
+            eroded
+              ? '// Screen derivatives blow up on near edge-on triangles and speckle the ridges; fade + cap the bump.\n          grad *= smoothstep(0.03, 0.25, abs(det) / max(length(dpdx) * length(dpdy), 1e-6)) * min(1.0, 0.8 / max(length(grad), 1e-4));'
+              : ''
+          }
           normal = normalize(nrm - grad * mix(${FLAT_BUMP.toFixed(2)}, ${ROCK_BUMP.toFixed(2)}, steep));
 
           // Flats: soft color mottle. Steep: tilt to granite grey with sharper grain.
@@ -401,6 +585,14 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
           // Triplanar HERE (cliffs are vertical, where a top-down tap would smear) — only on the steep minority.
           vec3 rT = triTex(uRockTex, vTerrWorld, bw, uTexScale * 0.7) * uRockBright;
           diffuseColor.rgb = mix(diffuseColor.rgb, rT, steep * uRockStr);`
+              : ''
+          }`}
+          ${
+            eroded
+              ? /* glsl */ `
+          // Scree aprons go pale and gravelly; runoff channels sit damp and shaded.
+          diffuseColor.rgb = mix(diffuseColor.rgb, uScree * (0.75 + 0.5 * dh), ero.a * ${EROSION.screeStrength.toFixed(2)});
+          diffuseColor.rgb *= 1.0 - ${EROSION.gullyDarken.toFixed(2)} * ero.b;`
               : ''
           }
         }
@@ -437,7 +629,18 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
             diffuseColor.rgb = mix(diffuseColor.rgb, charCol, burnAmt * 0.9);
             // Ember underglow on actively-burning ground (HDR > 1 → feeds bloom): a deep orange-red
             // that brightens with heat, so the live front reads as a glowing continuous band.
-            totalEmissiveRadiance += vec3(2.6, 0.62, 0.10) * heat * heat * 1.35;
+            ${
+              burn.coals
+                ? /* glsl */ `
+            // Black ash with scattered beds of coal that breathe out of step, not an even wash.
+            float c1 = texture2D(uCoalTex, vTerrWorld.xz * 0.045).r;
+            float c2 = texture2D(uCoalTex, vTerrWorld.zx * 0.13 + 0.4).g;
+            float ember = smoothstep(0.6, 0.8, c1 * 0.55 + c2 * 0.5) * smoothstep(0.35, 0.65, texture2D(uCoalTex, vTerrWorld.xz * 0.011).b);
+            float breath = 0.65 + 0.35 * sin(uTime * 1.7 + c2 * 25.0);
+            float bed = smoothstep(0.08, 0.6, heat);
+            totalEmissiveRadiance += vec3(2.4, 0.42, 0.05) * bed * (ember * breath * 1.6 + 0.035);`
+                : 'totalEmissiveRadiance += vec3(2.6, 0.62, 0.10) * heat * heat * 1.35;'
+            }
           }
         }`
             : ''
@@ -446,5 +649,5 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
       );
   };
   material.customProgramCacheKey = () =>
-    `bmf-terrain-detail-v5${frame ? '-cloud' : ''}${burn ? '-burn' : ''}${textured ? '-tex' : ''}`;
+    `bmf-terrain-detail-v7${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}`;
 }

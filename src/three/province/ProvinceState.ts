@@ -49,7 +49,7 @@ export class ProvinceState {
   private missed = 0;
   private _health = 1;
 
-  constructor(townRefs: readonly string[]) {
+  constructor(townRefs: readonly string[], private readonly patience = 1) {
     for (const ref of townRefs) this.townStatus.set(ref, 'standing');
   }
 
@@ -84,7 +84,7 @@ export class ProvinceState {
 
     // Age out unanswered calls past their weather-scaled deadline → a miss that costs health.
     const f = Math.min(1, s.shiftElapsed / Math.max(1, PROVINCE.fwiPeakSec));
-    const deadline = PROVINCE.callDeadlineCalm + (PROVINCE.callDeadlinePeak - PROVINCE.callDeadlineCalm) * f;
+    const deadline = (PROVINCE.callDeadlineCalm + (PROVINCE.callDeadlinePeak - PROVINCE.callDeadlineCalm) * f) * this.patience;
     for (const c of this.calls) {
       if (c.status !== 'active') continue;
       if (s.shiftElapsed - c.ev.bornAt > deadline) {

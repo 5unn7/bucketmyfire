@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { STRUCTURES, STRUCT_FIRE } from '../config';
 import type { StructureKind } from '../sim/Structures';
 import { createFire } from './fire';
+import type { FxLevel } from '../render/fxSettings';
+import { sceneScale } from '../render/realScale';
+import { BuildingKit, buildingMaterials } from './buildingKit';
+import { airBase, logCabin } from './buildings';
 
 /** Tiny seeded PRNG (mulberry32) so each cabin's variety is deterministic from its id. */
 function mkRng(seed: number): () => number {
@@ -53,10 +57,30 @@ interface Part {
   mesh: THREE.Mesh;
   material: THREE.MeshStandardMaterial;
   base: THREE.Color;
+  glow?: number; // lit windows: emissive strength while intact (fades with damage, never takes the ember glow)
 }
 
-export function createStructure(kind: StructureKind, seed = 0): StructureMesh {
+export function createStructure(kind: StructureKind, seed = 0, level: FxLevel = 'off'): StructureMesh {
+  const real = level === 'off' ? null : buildReal(kind, seed, level);
+  if (real) return real;
   return kind === 'depot' ? buildDepot() : buildCabin(seed);
+}
+
+/** The detailed version: same footprint and damage behaviour, built from the trim-sheet kit. */
+function buildReal(kind: StructureKind, seed: number, level: 'low' | 'high'): StructureMesh | null {
+  const mats = buildingMaterials(); // its own pair, so this building chars alone
+  if (!mats) return null;
+  const kit = new BuildingKit().at(0, 0, 0, 0, sceneScale()[kind]);
+  if (kind === 'depot') airBase(kit, level);
+  else logCabin(kit, seed, level);
+  const group = kit.build(mats);
+  group.name = kind;
+  const parts: Part[] = [];
+  for (const mesh of group.children as THREE.Mesh[]) {
+    const material = mesh.material as THREE.MeshStandardMaterial;
+    parts.push({ mesh, material, base: material.color.clone(), glow: material === mats.glass ? material.emissiveIntensity : undefined });
+  }
+  return finalize(group, parts, kind === 'depot' ? 0.55 : 0.78, kind);
 }
 
 // --- Cabin ------------------------------------------------------------------
@@ -257,6 +281,10 @@ function finalize(group: THREE.Group, parts: Part[], collapseDrop: number, kind:
     }
     for (const p of parts) {
       p.material.color.copy(p.base).lerp(CHAR, dmg * 0.85);
+      if (p.glow !== undefined) {
+        p.material.emissiveIntensity = p.glow * (1 - dmg) + 3 * fi; // rooms fill with fire, then go dark
+        continue;
+      }
       p.material.emissive.copy(EMBER).multiplyScalar(lit ? STRUCT_FIRE.glowHDR * fi : 0);
     }
   }

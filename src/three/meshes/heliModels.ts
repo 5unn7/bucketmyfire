@@ -32,8 +32,8 @@ import { HelicopterMesh, populateProcRotorGroup, makeProcTailMount } from './hel
  *     (whitespace → '_'), so the specs use the sanitized form ('main rotor prop_7' → '..._prop_7').
  *
  * All three wear the High-Vis Hero fire-bomber livery (see Livery / makeBodyMat / paintLivery): a
- * crisp three-zone paint — black roof, signature flank, near-black sill — split by a thin EMISSIVE
- * cheatline that blooms through the post-fx, each ship in its own hue so the fleet reads as one.
+ * crisp three-zone paint — black roof, signature flank, near-black sill — split by a thin painted
+ * cheatline, each ship in its own hue so the fleet reads as one.
  *
  * Orientation/scale are normalized per-spec: the model is yawed so its nose points
  * world +X, scaled so the fuselage is `targetLen` units nose-to-tail, centered in
@@ -43,7 +43,7 @@ import { HelicopterMesh, populateProcRotorGroup, makeProcTailMount } from './hel
 /**
  * A "High-Vis Hero" fire-bomber livery: a crisp three-zone horizontal paint scheme baked as
  * vertex colours — a black ROOF, a signature FLANK, a near-black SILL/belly — split by a thin
- * hot LINE (the cheatline) that is rendered EMISSIVE so it blooms through the post-fx. Zones are
+ * bright painted LINE (the cheatline). Zones are
  * keyed to the body's own height fraction (0 = skids, 1 = cabin roof), so the scheme is
  * pose-independent and scale-independent. Every airframe wears the same grammar in its own hue,
  * which is what makes the three ships read as one fleet. See paintLivery().
@@ -52,14 +52,13 @@ export interface Livery {
   roof: number; // upper band (black)
   flank: number; // signature mid band — the ship's identity colour
   sill: number; // lower band / belly (near-black)
-  line: number; // thin cheatline at the roof/flank break (also the emissive glow colour)
+  line: number; // thin cheatline at the roof/flank break
   glass: number; // canopy tint for separable/transparent glass meshes
   blade: number; // rotor + tail-rotor colour (matte dark)
   roofAt: number; // height fraction ≥ this → roof
   sillAt: number; // height fraction ≤ this → sill
   lineAt: number; // height fraction at the cheatline centre
   lineHalf: number; // half-thickness of the cheatline (fraction)
-  glow: number; // emissive intensity of the cheatline (blooms via post-fx)
   // --- Optional finish (paint sheen) — omit for the default semi-gloss ---------
   roughness?: number; // body micro-roughness: lower = glossier (default 0.52)
   metalness?: number; // body metalness: higher = more metallic flake (default 0.18)
@@ -153,12 +152,12 @@ export const HELI_MODELS: Record<string, HeliModelSpec> = {
     mainRotorNode: 'Object_13',
     tailRotorNode: 'Object_3',
     // The hero 205A-1 — the FIRST bird every pilot flies. A MATTE black roof over a deep fire-crimson
-    // flank, a gunmetal belly, and a hot amber pinstripe that BLOOMS through the post-fx. The old
+    // flank, a gunmetal belly, and an amber pinstripe. The old
     // clearcoat lacquer was REMOVED: even over a black roof it threw a hard white sun-streak that
     // glared in gameplay — a flat, matte finish kills that highlight while the crimson stays rich.
     livery: {
       roof: 0x15171c, flank: 0xb31f2a, sill: 0x33373d, line: 0xffb12e, glass: 0x0b1320, blade: 0x1b1d22,
-      roofAt: 0.6, sillAt: 0.18, lineAt: 0.585, lineHalf: 0.04, glow: 2.7,
+      roofAt: 0.6, sillAt: 0.18, lineAt: 0.585, lineHalf: 0.04,
       roughness: 0.55, metalness: 0.16, // matte — no clearcoat, so the roof can't catch a white sun glint
     },
     // Brand mark on both cabin doors ([fore/aft, height]; z fallback) — tuned in ?heliview.
@@ -192,7 +191,7 @@ export const HELI_MODELS: Record<string, HeliModelSpec> = {
     // amber-gold flank, graphite belly, molten-orange cheatline; the grey windows keep their map.
     livery: {
       roof: 0x15171c, flank: 0xd29a1f, sill: 0x1d1f24, line: 0xff5a26, glass: 0x0d1622, blade: 0x17181c,
-      roofAt: 0.64, sillAt: 0.22, lineAt: 0.58, lineHalf: 0.035, glow: 2.0,
+      roofAt: 0.64, sillAt: 0.22, lineAt: 0.58, lineHalf: 0.035,
     },
     // Brand mark on both cabin doors ([fore/aft, height]; z fallback) — tuned in ?heliview.
     doorLogo: { offset: [1.4, 0.94, 0.84], size: 0.78 },
@@ -217,7 +216,7 @@ export const HELI_MODELS: Record<string, HeliModelSpec> = {
     // crimson 205 + gold 212.
     livery: {
       roof: 0x15171c, flank: 0x4a5a36, sill: 0x14160f, line: 0xffd21a, glass: 0x0d1622, blade: 0x17181c,
-      roofAt: 0.66, sillAt: 0.2, lineAt: 0.6, lineHalf: 0.04, glow: 2.0,
+      roofAt: 0.66, sillAt: 0.2, lineAt: 0.6, lineHalf: 0.04,
     },
     // The army diffuse renders clay (spec-gloss) so the canopy gets painted olive — carve the teal
     // glazing baked into that diffuse back out into a glass mesh so the windows read as glass.
@@ -254,7 +253,7 @@ export function swapInModel(heli: HelicopterMesh, heliId?: string, onReady?: () 
 
       // --- Livery materials (shared across this airframe) ------------------
       // Build the three materials of the High-Vis Hero scheme up front: the vertex-coloured
-      // BODY (its three-zone paint + emissive cheatline is baked later, in paintLivery, once
+      // BODY (its three-zone paint + cheatline is baked later, in paintLivery, once
       // the rotor has been split off so the blades never get painted), a matte-dark BLADE, and
       // a tinted-glass CANOPY. Separable rotor/tail nodes go dark here; a merged-mesh model's
       // blades are darkened where they're sliced (below). Shadows on for every mesh.
@@ -373,7 +372,7 @@ export function swapInModel(heli: HelicopterMesh, heliId?: string, onReady?: () 
       // the airframe. Tint any glass; collect the painted body. A CLAY (untextured) export is
       // repainted wholesale; a TEXTURED body is split off its diffuse map first so the windows
       // and gear keep their texture and only the painted panels recolour. Then bake the
-      // three-zone livery + emissive cheatline over everything collected.
+      // three-zone livery + cheatline over everything collected.
       model.updateWorldMatrix(true, true);
       const bodyMeshes: THREE.Mesh[] = [];
       const textured: THREE.Mesh[] = [];
@@ -719,10 +718,8 @@ function addProcTailRotor(parent: THREE.Object3D, radius: number): void {
 
 /**
  * The vertex-coloured BODY material. It draws the three-zone paint from the per-vertex `color`
- * attribute (baked by paintLivery) and adds the cheatline GLOW from a companion `glow` attribute:
- * a one-line onBeforeCompile patch pushes `glow * uGlow` into the emissive term so the cheatline
- * blooms through the post-fx. Patched once at construction (compiles once at load — no runtime
- * recompiles), and each airframe builds its own so `uGlow` carries that ship's accent.
+ * attribute (baked by paintLivery), cheatline included. Paint only: nothing on the airframe emits light, because a line
+ * bright enough to bloom read as a helicopter on fire.
  */
 function makeBodyMat(liv: Livery): THREE.MeshPhysicalMaterial {
   // MeshPhysical (a superset of Standard — same shader chunks, so the onBeforeCompile patches below
@@ -748,7 +745,6 @@ function makeBodyMat(liv: Livery): THREE.MeshPhysicalMaterial {
     uSillAt: { value: liv.sillAt },
     uLineAt: { value: liv.lineAt },
     uLineHalf: { value: liv.lineHalf },
-    uGlow: { value: liv.glow },
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, U);
@@ -758,7 +754,7 @@ function makeBodyMat(liv: Livery): THREE.MeshPhysicalMaterial {
     shader.fragmentShader =
       'varying float vH;\n' +
       'uniform vec3 uRoof; uniform vec3 uFlank; uniform vec3 uSill; uniform vec3 uLineCol;\n' +
-      'uniform float uRoofAt; uniform float uSillAt; uniform float uLineAt; uniform float uLineHalf; uniform float uGlow;\n' +
+      'uniform float uRoofAt; uniform float uSillAt; uniform float uLineAt; uniform float uLineHalf;\n' +
       shader.fragmentShader
         .replace(
           '#include <color_fragment>',
@@ -769,11 +765,6 @@ function makeBodyMat(liv: Livery): THREE.MeshPhysicalMaterial {
             '  zc = mix(zc, uRoof, smoothstep(uRoofAt - 0.012, uRoofAt + 0.012, vH));\n' +
             '  zc = mix(zc, uLineCol, lineM);\n' +
             '  diffuseColor.rgb = zc;\n',
-        )
-        .replace(
-          '#include <emissivemap_fragment>',
-          '#include <emissivemap_fragment>\n' +
-            '  totalEmissiveRadiance += (1.0 - smoothstep(0.0, uLineHalf, abs(vH - uLineAt))) * uLineCol * uGlow;\n',
         );
   };
   return mat;

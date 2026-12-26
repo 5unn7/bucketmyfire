@@ -46,6 +46,7 @@ export interface TreeSpecies {
   foliageMat: THREE.Material; // white base + per-instance tint (so wind sway can patch it)
   apex: number; // local canopy apex height (for the collider top)
   collideRadius: number; // canopy footprint radius (for the bucket-snag collider)
+  lodDist?: number; // where full trees swap to the cheap far version — defaults to LOD_DIST
 }
 
 export interface TreeFieldOptions {
@@ -53,11 +54,14 @@ export interface TreeFieldOptions {
   size: number; // X area extent; scatter X in [-size/2, +size/2] (square maps: also the Z extent)
   sizeZ?: number; // optional Z extent for a rectangular (true-shape) world; defaults to `size` (square)
   heightAt: (x: number, z: number) => number; // terrain surface Y at an XZ — place each tree trunk-base on the ground
+  // Drawn-ground minus real-ground height (erosion). Moves the MESH only; the collider stays on real ground.
+  drawOffsetAt?: (x: number, z: number) => number;
   sample: (x: number, z: number) => TreeSample; // biome density + foliage tint at an XZ (A2)
   rng: () => number; // seeded PRNG → deterministic forest for a given world seed
   species?: TreeSpecies; // optional — defaults to the boreal conifer below
   burnable?: boolean; // if set, trees ignite + char + collapse when the fire field reaches them
   deferred?: boolean; // if set, return an EMPTY field + a `buildStep(budgetMs)` to mesh it across frames
+  stature?: { height: number; girth: number }; // size multipliers (real-size mode) — defaults to 1
   viewDist?: number; // chunk cull radius override (QUALITY.presets.treeViewDist) — defaults to VIEW_DIST
 }
 
@@ -137,8 +141,8 @@ const RADIAL_SEGMENTS = 7; // low poly — cheap silhouette, reads fine at dista
 
 // Foliage apex above the trunk base, in local (unscaled) units — kept in sync with
 // buildFoliageGeometry()'s 3-tier cone stack. Used to derive each tree's canopy top.
-const CANOPY_APEX = FOLIAGE_BOTTOM + (2 * FOLIAGE_HEIGHT) / 3 + (FOLIAGE_HEIGHT / 3) * 1.6;
-const COLLIDE_RADIUS = 1.5 * 0.85; // widest foliage tier (1.5), trimmed so you can thread gaps
+export const CANOPY_APEX = FOLIAGE_BOTTOM + (2 * FOLIAGE_HEIGHT) / 3 + (FOLIAGE_HEIGHT / 3) * 1.6;
+export const COLLIDE_RADIUS = 1.5 * 0.85; // widest foliage tier (1.5), trimmed so you can thread gaps
 
 export function createTreeField(opts: TreeFieldOptions): TreeField {
   const { candidates, size, heightAt, sample, rng } = opts;
@@ -208,14 +212,16 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     if (rng() >= biome.treeDensity) return;
 
     // Base sits on the terrain surface at this XZ.
-    position.set(x, heightAt(x, z), z);
+    const groundY = heightAt(x, z);
+    position.set(x, groundY + (opts.drawOffsetAt?.(x, z) ?? 0), z);
     // Yaw varies by index + a seeded jitter so the field never reads as a grid.
     const yaw = i * 2.399963 + rng() * Math.PI * 2;
     quaternion.setFromAxisAngle(up, yaw);
     // Slight scale variety (height varies a touch more than girth) for a natural,
     // uneven canopy. Vary by index too so it's not purely random noise.
-    const s = 0.8 + rng() * 0.5 + (i % 5) * 0.03;
-    const sy = s * (0.9 + rng() * 0.3);
+    const base = 0.8 + rng() * 0.5 + (i % 5) * 0.03;
+    const sy = base * (0.9 + rng() * 0.3) * (opts.stature?.height ?? 1);
+    const s = base * (opts.stature?.girth ?? 1);
     scale.set(s, sy, s);
 
     const matrix = new THREE.Matrix4().compose(position, quaternion, scale);
@@ -239,8 +245,8 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     colliders.push({
       x,
       z,
-      baseY: position.y,
-      topY: position.y + apex * sy,
+      baseY: groundY,
+      topY: groundY + apex * sy,
       radius: collideR * s,
     });
   };
@@ -264,20 +270,27 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     foliage.receiveShadow = true;
     foliageLod.castShadow = true; // distant trees still read in the shadow pass
     for (let k = 0; k < n; k++) {
-      trunks.setMatrixAt(k, cell.mats[k]);
       foliage.setMatrixAt(k, cell.mats[k]);
-      foliageLod.setMatrixAt(k, cell.mats[k]);
       foliage.setColorAt(k, cell.cols[k]);
-      foliageLod.setColorAt(k, cell.cols[k]);
     }
+    trunks.instanceMatrix.array.set(foliage.instanceMatrix.array);
+    foliageLod.instanceMatrix.array.set(foliage.instanceMatrix.array);
+    if (foliage.instanceColor) foliageLod.instanceColor = new THREE.InstancedBufferAttribute(foliage.instanceColor.array.slice(), 3);
     trunks.instanceMatrix.needsUpdate = true;
     foliage.instanceMatrix.needsUpdate = true;
     foliageLod.instanceMatrix.needsUpdate = true;
     if (foliage.instanceColor) foliage.instanceColor.needsUpdate = true;
     if (foliageLod.instanceColor) foliageLod.instanceColor.needsUpdate = true;
-    trunks.computeBoundingSphere();
-    foliage.computeBoundingSphere();
-    foliageLod.computeBoundingSphere();
+    // One sphere around the whole stand, shared by all three (Three's own per-instance union costs a dropped frame).
+    const box = new THREE.Box3();
+    let grow = 0;
+    for (const m of cell.mats) {
+      box.expandByPoint(position.setFromMatrixPosition(m));
+      grow = Math.max(grow, m.getMaxScaleOnAxis());
+    }
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    sphere.radius += apex * grow;
+    trunks.boundingSphere = foliage.boundingSphere = foliageLod.boundingSphere = sphere;
     foliageLod.visible = false; // near chunks start on the full LOD
     group.add(trunks, foliage, foliageLod);
     chunkList.push({ trunks, foliage, foliageLod, cx: cell.cx, cz: cell.cz });
@@ -326,7 +339,7 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
 
   const cull = (camX: number, camZ: number): void => {
     const view2 = viewDist * viewDist;
-    const near2 = LOD_DIST * LOD_DIST;
+    const near2 = (sp.lodDist ?? LOD_DIST) ** 2;
     for (const c of chunkList) {
       const dx = camX - c.cx;
       const dz = camZ - c.cz;
@@ -465,11 +478,16 @@ function bakeCanopyGradient(geo: THREE.BufferGeometry): void {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
+/** The short bark cylinder under every conifer crown. */
+export function coniferTrunk(): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } {
+  const geo = new THREE.CylinderGeometry(TRUNK_RADIUS * 0.7, TRUNK_RADIUS, TRUNK_HEIGHT, RADIAL_SEGMENTS);
+  geo.translate(0, TRUNK_HEIGHT / 2, 0);
+  return { geo, mat: new THREE.MeshStandardMaterial({ color: 0x5a4332, roughness: 1 }) };
+}
+
 /** The default species — the boreal conifer (3-cone spruce + brown trunk). */
-function defaultConiferSpecies(): TreeSpecies {
-  const trunkGeo = new THREE.CylinderGeometry(TRUNK_RADIUS * 0.7, TRUNK_RADIUS, TRUNK_HEIGHT, RADIAL_SEGMENTS);
-  trunkGeo.translate(0, TRUNK_HEIGHT / 2, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a4332, roughness: 1 });
+export function defaultConiferSpecies(): TreeSpecies {
+  const { geo: trunkGeo, mat: trunkMat } = coniferTrunk();
   applyBark(trunkMat); // real CC0 bark (no-op when TREE_TEX is off)
   return {
     trunkGeo,

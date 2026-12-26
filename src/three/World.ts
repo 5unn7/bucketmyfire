@@ -6,6 +6,7 @@ import { createNameSource, NameSource } from './world/names';
 import { getRegion, getTerrainProfile } from './maps/registry';
 import type { Region, GeoFrame, TerrainProfile } from './maps/types';
 import { AuthoredField } from './world/authored';
+import { getRaster, type GroundRaster, type RasterLake } from './maps/groundRaster';
 import type { BuildingKind } from './world/authored';
 import { HeightPatch, decodeHeightmap } from './world/heightPatch';
 import type { BridgeSite } from './meshes/bridges'; // TYPE-only (erased) — keeps World free of THREE / the bridge mesh
@@ -88,12 +89,14 @@ export interface RoadRuntime {
   name: string; // highway designation (e.g. "Hwy 905")
   pts: { x: number; z: number }[]; // polyline (world XZ); the mesh drapes it on the ground
   width: number; // half-width of the asphalt ribbon
+  paved?: boolean; // asphalt rather than gravel (surveyed roads)
 }
 
 /** A stream / mini river: a meandering polyline whose surface descends along its run. */
 export interface RiverRuntime {
   pts: { x: number; z: number }[]; // polyline (world)
   width: number; // half-width of the water ribbon
+  name?: string; // the authored river it was laid from
   surfStart: number; // water-surface Y at pts[0]
   surfEnd: number; // water-surface Y at the last point
   cum: number[]; // cumulative length at each point (for surface interpolation)
@@ -124,19 +127,15 @@ export interface WorldOptions {
   region?: Region; // a DRAFT region object to grow directly (map editor live preview), overriding regionId lookup
 }
 
-/** A river valley shaped under one bridge (set via setBridgeValleys) — local frame + derived dims. */
+/** A river valley shaped under one bridge (set via setBridgeValleys): local frame + the water it follows. */
 interface BridgeValley {
-  cx: number; // valley centre (the bridge site) in world XZ
+  cx: number; // the bridge site in world XZ
   cz: number;
-  ax: number; // unit flow tangent (the along-river / fly-under axis)
+  ax: number; // unit flow tangent (the fly-under axis)
   az: number;
-  surfaceY: number; // river water level — the valley's vertical datum
-  bankPeak: number; // |v| (across-span) at which the bank reaches full height — the abutment (= span/2)
-  channelHalf: number; // inner |v| kept LOW as the channel corridor (no raise)
-  bankRise: number; // height the banks/abutments are built up to, above surfaceY
-  approach: number; // how far past the abutment the bank holds full height before tapering
-  alongHalf: number; // half-length of the valley along the river before it fades out
-  taper: number; // smooth taper distance at every outer edge
+  top: number; // world height the banks rise to (road level)
+  water: { width: number; pts: { x: number; z: number }[] }[]; // river stretches in reach
+  lakes: LakeRuntime[]; // lakes in reach
 }
 
 /**
@@ -165,6 +164,11 @@ export class World {
    * `size` is the bounding SQUARE (= max(sizeX,sizeZ) = WORLD3D.size) kept for the few that want one conservative
    * extent — notably the fire CELL grid + burn texture, which stay square and simply cover the rectangle.
    */
+  /** Baked real ground (maps with `geo.raster`), or null on maps grown from noise. Every ground and water query
+   *  below reads it when present; the seeded lakes, rivers, roads and terrain noise are then never built. */
+  readonly raster: GroundRaster | null;
+  private readonly rasterLakes: LakeRuntime[] = []; // index-parallel with raster.lakes
+  private rasterClear: Uint8Array | null = null; // 1 where a real road or building keeps trees away
   readonly sizeX: number;
   readonly sizeZ: number;
   readonly size: number;
@@ -218,7 +222,7 @@ export class World {
   private readonly offsetZKm: number;
   /** River valleys shaped under the bridges (set after construction via setBridgeValleys); empty = no shaping. */
   private bridgeValleys: BridgeValley[] = [];
-  /** Resolved scenic bridge sites (truss spans where a road crosses a river) — built in the ctor AFTER the
+  /** Resolved scenic bridge sites (spans where a road crosses a river) — built in the ctor AFTER the
    *  rivers so makeRoads can route a crossing onto each. Empty off-SK / when BRIDGE.enabled is false. */
   private bridgeSiteList: BridgeSite[] = [];
   /** The province outline projected to world XZ, cached once (the projection frame is fixed at construction).
@@ -257,6 +261,7 @@ export class World {
     // AND the province's converging-meridian trapezoid. Synthesised from the anchor bounds if a region
     // declares anchors but no explicit geo; null on procedural maps (project() is never called there).
     this.geo = resolveGeo(this.region);
+    this.raster = this.geo?.raster ? getRaster(this.region.id) : null;
     // One helper resolves the whole world frame from the geo box: the square fit (default — N–S fills
     // MAPGEO.fill of a WORLD3D.size² playfield, no recentre) or the 'bounds' fit (the province's projected
     // bounding box becomes a true-shape rectangle, recentred at the origin). Square maps come out byte-identical.
@@ -347,20 +352,20 @@ export class World {
     // this grid, so scatterLakes/makeRivers/the terrain mesh/the fire grid stop re-running the noise stack.
     // Built BEFORE scatterLakes — the first baseHeight consumer — so every caller (incl. each lake's once-
     // sampled water level) reads the identical sampled floor the mesh later carves into (no waterline seam).
-    this.buildBaseGrid();
+    if (!this.raster) this.buildBaseGrid();
 
     // Lakes scattered across the world, count scaled to area so water density stays
     // constant as the map grows (the curated LAKES3D radii seed the size range). Each
     // lake's water surface is the base terrain height at its center, sampled ONCE (so
     // the plane stays flat); groundHeightAt then carves a bowl below it — water sits IN
     // a depression. Each also gets a seeded irregular boundary (elongated + lobed).
-    this.lakes = this.scatterLakes();
+    this.lakes = this.raster ? this.surveyedLakes(this.raster) : this.scatterLakes();
 
     // Streams connect the lakes downhill (A4); built after lakes so the water
     // network exists before biomes (which read distance-to-water, now incl. rivers).
-    this.rivers = this.makeRivers();
+    this.rivers = this.raster ? [] : this.makeRivers();
 
-    // Scenic bridges (truss spans where a road crosses a river). Resolved HERE — after the rivers, before
+    // Scenic bridges (spans where a road crosses a river). Resolved HERE — after the rivers, before
     // the roads — so makeRoads can route each river crossing ONTO its bridge (so a road actually runs over
     // the deck), and so each bridge's river VALLEY is shaped into the ground before the terrain mesh +
     // structures sample it. Pure math (no THREE) so World stays engine-free + the verify bundle stays light.
@@ -379,7 +384,7 @@ export class World {
     // moisture noise channel (seeded off the world seed).
     this.biomes = new Biomes(
       seed ^ 0x85ebca6b,
-      (x, z) => this.groundHeightAt(x, z),
+      (x, z) => this.shapedHeight(x, z, false),
       (x, z) => this.slopeAt(x, z),
       (x, z) => this.distanceToWater(x, z),
       // Alpine banding (treeline → scree → snow) only on maps that declare a treeline (BC). undefined
@@ -393,6 +398,7 @@ export class World {
             snow: this.profile.colorSnow ?? 0xf2f5fb,
           }
         : undefined,
+      this.raster ?? undefined,
     );
     this.placement = new Placement(this);
   }
@@ -469,6 +475,20 @@ export class World {
     return this.project(lat, lon);
   }
 
+  /** Does this map have mountains high enough to carry snow? */
+  get hasSnow(): boolean {
+    return this.profile.treeline !== undefined;
+  }
+
+  /** 0 in the northern forest, 1 on the open southern prairie (0 everywhere on maps without one). */
+  prairieAt(x: number, z: number): number {
+    const band = this.region.prairie;
+    if (!band || !this.geo) return 0;
+    const lat = this.toLatLon(x, z).lat + 0.22 * Math.sin(x * 0.012 + 0.6) + 0.11 * Math.sin(x * 0.031 + z * 0.017);
+    const t = Math.min(1, Math.max(0, (band.north - lat) / (band.north - band.south)));
+    return t * t * (3 - 2 * t);
+  }
+
   /** Inverse projection (world XZ → real lat/lon) for the map editor: it paints in XZ and stores dabs as
    *  lat/lon. Exact inverse of `project` (latitude from z, then longitude using that latitude's cosine). */
   toLatLon(x: number, z: number): { lat: number; lon: number } {
@@ -528,6 +548,7 @@ export class World {
    *  `margin` requires extra clearance so a fire DISC seeded here (whose rendered centroid can drift toward
    *  the rim) still sits fully on real land — pass ≈ the fire's radius. */
   isInProvince(x: number, z: number, margin = 0): boolean {
+    if (this.raster) return Math.abs(x) < this.sizeX / 2 - margin && Math.abs(z) < this.sizeZ / 2 - margin;
     if (!this.geo || this.geo.fit !== 'bounds') return true;
     return this.insideProvince(x, z) < -margin;
   }
@@ -566,24 +587,11 @@ export class World {
    * DEFENSIBLE (a fire near it can actually be fought) before authoring a defend-the-town mission there.
    */
   isScoopWaterWithin(x: number, z: number, range: number): boolean {
+    if (this.raster) return this.raster.shore(x, z) <= range;
     for (const l of this.lakes) {
       if (Math.hypot(l.x - x, l.z - z) - l.r <= range) return true;
     }
     return false;
-  }
-
-  /**
-   * The world-XZ polyline of an authored named river (`region.rivers`, e.g. 'Churchill River'),
-   * or null if this map has no such river. A read-only geo query — like `landmarks()`/`anchor()`,
-   * it just re-projects the authored lat/lon points through the same `project()` the world used to
-   * lay the channel, so a feature (the Missinipe bridge) can be pinned onto real river geometry
-   * without re-deriving the projection. Returns the raw centreline points (no meander), enough to
-   * find the nearest point + flow tangent. Empty/missing river → null.
-   */
-  namedRiverPath(name: string): { x: number; z: number }[] | null {
-    const def = (this.region.rivers ?? []).find((r) => r.name === name);
-    if (!def || def.points.length < 2) return null;
-    return def.points.map((p) => this.project(p.lat, p.lon));
   }
 
   /** Project a real (lat, lon) to world XZ via the active map's geo projection (anchored maps); a
@@ -593,14 +601,6 @@ export class World {
     return this.project(lat, lon);
   }
 
-  /**
-   * Shape a river VALLEY at each bridge so it spans the banks instead of standing tall on stilts:
-   * `groundHeightAt` then RAISES the banks on either side up toward the deck, while the river channel
-   * + the fly-under tunnel stay low. Call ONCE after construction with the resolved bridge sites
-   * (empty to clear / on maps without any), BEFORE the terrain mesh + structures sample the ground.
-   * Bank height + corridor width are DERIVED from the bridge config so they track any tuning. Uses no
-   * rng and only raises ground, so determinism + the campaign verifier are untouched.
-   */
   /** Graded flat helipad sites (set by Game from the resolved base pads BEFORE the terrain mesh builds). */
   private padLevels: { x: number; z: number; r: number; level: number }[] = [];
 
@@ -614,112 +614,85 @@ export class World {
     this.padLevels = pads.slice();
   }
 
-  setBridgeValleys(sites: readonly { x: number; z: number; ax: number; az: number; surfaceY: number }[]): void {
-    if (!BRIDGE.enabled || !BRIDGE.valley.enabled) {
-      this.bridgeValleys = [];
-      return;
-    }
-    const bankPeak = BRIDGE.span / 2;
-    this.bridgeValleys = sites.map((site) => ({
-      cx: site.x,
-      cz: site.z,
-      ax: site.ax,
-      az: site.az,
-      surfaceY: site.surfaceY,
-      bankPeak,
-      channelHalf: bankPeak * BRIDGE.valley.channelFrac,
-      bankRise: (BRIDGE.deckClearance + BRIDGE.deckThickness) * BRIDGE.valley.bankToDeck,
-      approach: BRIDGE.valley.approach,
-      alongHalf: BRIDGE.valley.alongHalf,
-      taper: BRIDGE.valley.taper,
+  /**
+   * Shape a river VALLEY at each bridge: `groundHeightAt` then raises the banks to road level while the river and
+   * its beach stay low. Called once in the constructor with the resolved sites (empty to clear), before anything
+   * samples the ground. No rng and raise-only, so determinism + the campaign verifier are untouched.
+   */
+  setBridgeValleys(sites: readonly BridgeSite[]): void {
+    const v = BRIDGE.valley;
+    const reach = Math.hypot(v.alongHalf + v.alongTaper, BRIDGE.span / 2 + v.approach + v.acrossTaper);
+    const active = BRIDGE.enabled && v.enabled ? sites : [];
+    this.bridgeValleys = active.map((s) => ({
+      cx: s.x,
+      cz: s.z,
+      ax: s.ax,
+      az: s.az,
+      top: s.surfaceY + BRIDGE.deckClearance + BRIDGE.deckThickness - 0.12, // a hair under the road, so the slab shows
+      water: this.rivers.flatMap((r) => {
+        const keep = r.pts.filter((p) => Math.hypot(p.x - s.x, p.z - s.z) < reach + r.width + v.wall + 10);
+        return keep.length > 1 ? [{ width: r.width, pts: keep }] : [];
+      }),
+      lakes: this.lakes.filter((l) => Math.hypot(l.x - s.x, l.z - s.z) < reach + l.r * 2.5 + v.wall),
     }));
   }
 
-  /** The resolved scenic bridge sites (where a truss span crosses a river). Game reads these to build the
+  /** The resolved scenic bridge sites (where a bridge crosses a river). Game reads these to build the
    *  bridge meshes/colliders; resolved once in the ctor. Empty off-SK / when BRIDGE.enabled is false. */
   bridgeSites(): BridgeSite[] {
     return this.bridgeSiteList.slice();
   }
 
   /**
-   * Resolve every configured scenic bridge against this world: for each `BRIDGE.sites` entry, project its real
-   * lat/lon and find the best CROSSING on its named river — not just the nearest point, but the one near there
-   * where the span's two bank piers actually land on DRY ground (and the deck crosses water). Takes the segment
-   * direction as the flow tangent and samples the water surface there. Mirrors `meshes/bridges.computeBridgeSites`
-   * but runs DURING construction (pure math, no THREE) so `makeRoads` can route a crossing onto the result, and
-   * the dry-bank search means a hand-typed coord no longer strands a pier in the water. Sites whose river isn't
-   * on this map are skipped (empty off-SK / when disabled). No rng → determinism untouched.
+   * Resolve every configured scenic bridge against this world: near each `BRIDGE.sites` entry's real lat/lon, pick
+   * the straightest stretch of its river with dry banks and `BRIDGE.elbowRoom` clear of lakes, other rivers and
+   * towns (the lakes and bends differ with every seed), and take the flow direction from the river as laid. Runs in the constructor so `makeRoads` can route onto the result.
+   * Sites whose river isn't on this map are skipped. No rng, so determinism is untouched.
    */
   private resolveBridgeSites(): BridgeSite[] {
     if (!BRIDGE.enabled) return [];
     const out: BridgeSite[] = [];
-    const pierC = BRIDGE.span / 2 - BRIDGE.pierWidth / 2; // |offset| of each pier from the deck centre, across the span
     for (const spec of BRIDGE.sites) {
-      const path = this.namedRiverPath(spec.river);
-      if (!path) continue; // that river isn't on this map
+      const river = this.rivers.find((r) => r.name === spec.river);
+      if (!river) continue; // that river isn't on this map
+      const pts = river.pts;
+      const towns = (this.region.anchors ?? []).map((a) => this.project(a.lat, a.lon));
       const near = this.project(spec.near.lat, spec.near.lon);
-      const best = this.bestBridgeCrossing(path, near, pierC);
-      if (!best) continue;
-      const wl = this.waterLevelAt(best.x, best.z);
-      const surfaceY = wl ?? this.groundHeightAt(best.x, best.z);
-      out.push({ name: spec.name, x: best.x, z: best.z, surfaceY, ax: best.ax, az: best.az });
+      let best: BridgeSite | null = null;
+      let bestCost = Infinity;
+      const chord = 4; // vertices either side that set the flow direction
+      for (let i = chord; i < pts.length - chord; i++) {
+        const { x, z } = pts[i];
+        const off = Math.hypot(x - near.x, z - near.z);
+        if (off > BRIDGE.crossingSearch) continue;
+        const a = pts[i - chord];
+        const b = pts[i + chord];
+        const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        const ax = (b.x - a.x) / len;
+        const az = (b.z - a.z) / len;
+        let cost = off * 0.15;
+        for (let k = i - chord; k <= i + chord; k++) cost += Math.abs((pts[k].x - x) * az - (pts[k].z - z) * ax);
+        for (const s of [BRIDGE.archHalf, -BRIDGE.archHalf]) if (this.isOverWater(x + az * s, z - ax * s)) cost += 1000;
+        let room: number = BRIDGE.elbowRoom;
+        for (const t of towns) room = Math.min(room, Math.hypot(t.x - x, t.z - z));
+        for (const l of this.lakes) room = Math.min(room, Math.hypot(l.x - x, l.z - z) - this.lakeRadius(l, Math.atan2(z - l.z, x - l.x)));
+        for (const r of this.rivers) if (r !== river) room = Math.min(room, distToPath(x, z, r.pts));
+        cost += (BRIDGE.elbowRoom - room) * 2;
+        // Both deck ends need full-height bank under them, so keep them well back from any shore.
+        for (const s of [BRIDGE.span / 2, -BRIDGE.span / 2]) {
+          const ex = x + az * s;
+          const ez = z - ax * s;
+          let shore = distToPath(ex, ez, pts) - river.width;
+          for (const l of this.lakes) shore = Math.min(shore, Math.hypot(l.x - ex, l.z - ez) - this.lakeRadius(l, Math.atan2(ez - l.z, ex - l.x)));
+          cost += Math.max(0, BRIDGE.valley.beach + BRIDGE.valley.wall - shore) * 10;
+        }
+        if (cost >= bestCost) continue;
+        bestCost = cost;
+        best = { name: spec.name, x, z, surfaceY: this.waterLevelAt(x, z) ?? this.groundHeightAt(x, z), ax, az };
+      }
+      if (best) out.push(best);
     }
     return out;
-  }
-
-  /**
-   * Pick the bridge CROSSING on a river polyline near `near`: walk the spine at a fine step and score each
-   * candidate so a span there lands its two bank piers (at ±`pierC` across the flow) on DRY ground while the
-   * deck crosses water. Score = (deck-over-water) + (left pier dry) + (right pier dry), tie-broken toward the
-   * point closest to `near`; only candidates within `BRIDGE.crossingSearch` of `near` are considered. Returns the
-   * crossing point + unit flow tangent, or the plain nearest point if the river never offers a dry-bank span.
-   */
-  private bestBridgeCrossing(
-    path: readonly { x: number; z: number }[],
-    near: { x: number; z: number },
-    pierC: number,
-  ): { x: number; z: number; ax: number; az: number } | null {
-    const search = BRIDGE.crossingSearch;
-    const search2 = search * search;
-    const step = BRIDGE.crossingStep;
-    let best: { x: number; z: number; ax: number; az: number } | null = null;
-    let bestScore = -Infinity;
-    let bestNearD = Infinity;
-    let fallback: { x: number; z: number; ax: number; az: number } | null = null;
-    let fallbackD = Infinity;
-    for (let i = 0; i < path.length - 1; i++) {
-      const a = path[i];
-      const b = path[i + 1];
-      const segLen = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-      const ax = (b.x - a.x) / segLen; // flow tangent
-      const az = (b.z - a.z) / segLen;
-      const px = -az; // perpendicular = the span axis (bank to bank)
-      const pz = ax;
-      const steps = Math.max(1, Math.ceil(segLen / step));
-      for (let k = 0; k <= steps; k++) {
-        const t = k / steps;
-        const cx = a.x + (b.x - a.x) * t;
-        const cz = a.z + (b.z - a.z) * t;
-        const nd = (cx - near.x) ** 2 + (cz - near.z) ** 2;
-        // The plain nearest point — used only if no candidate in range offers a clean span.
-        if (nd < fallbackD) {
-          fallbackD = nd;
-          fallback = { x: cx, z: cz, ax, az };
-        }
-        if (nd > search2) continue;
-        const deckWet = this.isOverWater(cx, cz) ? 1 : 0;
-        const leftDry = this.isOverWater(cx + px * pierC, cz + pz * pierC) ? 0 : 1;
-        const rightDry = this.isOverWater(cx - px * pierC, cz - pz * pierC) ? 0 : 1;
-        const score = deckWet + leftDry + rightDry;
-        if (score > bestScore || (score === bestScore && nd < bestNearD)) {
-          bestScore = score;
-          bestNearD = nd;
-          best = { x: cx, z: cz, ax, az };
-        }
-      }
-    }
-    // Require a genuine crossing (deck over water + at least one dry bank); otherwise fall back to nearest.
-    return best && bestScore >= 2 ? best : fallback;
   }
 
   /**
@@ -758,6 +731,46 @@ export class World {
   /** The home base anchor (cold-start / default refuel), or null if the map has no anchors. */
   homeAnchor(): ResolvedAnchor | null {
     return this.resolvedAnchors.find((a) => a.home) ?? null;
+  }
+
+  /** The real lakes of a baked map, plus one entry for the water in front of each base (a big lake's own entry sits
+   *  kilometres out, and docks, pads and fires near a base want the shore that is actually there). */
+  private surveyedLakes(raster: GroundRaster): LakeRuntime[] {
+    const shape: LakeShape = { elong: 1, elongAngle: 0, harmonics: [] };
+    for (const l of raster.lakes) this.rasterLakes.push({ x: l.x, z: l.z, r: l.r, waterLevel: l.level, shape, name: l.name });
+    const out = this.rasterLakes.filter((l) => Math.abs(l.x) < this.sizeX / 2 && Math.abs(l.z) < this.sizeZ / 2);
+    for (const a of this.region.anchors ?? []) {
+      if (a.kind === 'community' || a.kind === 'city') continue;
+      const p = this.project(a.lat, a.lon);
+      const r = 24;
+      search: for (let d = 0; d < 260; d += 12) {
+        for (let k = 0; k < 24; k++) {
+          const x = p.x + Math.cos((k / 24) * Math.PI * 2) * d;
+          const z = p.z + Math.sin((k / 24) * Math.PI * 2) * d;
+          const lake = raster.shore(x, z) < -r ? raster.lakeOver(x, z) : null;
+          if (!lake) continue;
+          out.push({ x, z, r, waterLevel: lake.level, shape, name: '' });
+          break search;
+        }
+      }
+    }
+    return out;
+  }
+
+  private rasterLake(l: RasterLake): LakeRuntime {
+    return this.rasterLakes[this.raster!.lakes.indexOf(l)];
+  }
+
+  /** The country fires break out in on a map too wide to cross for every call; null = the whole map. */
+  fireZone(): { x: number; z: number; r: number } | null {
+    const r = this.region.fireRadiusKm;
+    const home = this.communities[0];
+    return r && home ? { x: home.x, z: home.z, r: r * this.uPerKm } : null;
+  }
+
+  /** How much longer a call may wait here than on a small map (flights are longer). */
+  get callPatience(): number {
+    return this.region.callPatience ?? 1;
   }
 
   /**
@@ -1056,7 +1069,7 @@ export class World {
       const verts = def.points.map((p) => this.project(p.lat, p.lon));
       if (verts.length < 2) continue;
       const half = (def.width ?? STREAM.width * 2) / 2;
-      rivers.push(this.buildAuthoredRiver(verts, half, STREAM.meanderAmp * 0.5));
+      rivers.push({ ...this.buildAuthoredRiver(verts, half, STREAM.meanderAmp * 0.5), name: def.name });
     }
   }
 
@@ -1233,7 +1246,8 @@ export class World {
       const isBase = a.kind === 'base' || a.kind === 'both';
       const isCity = a.kind === 'city';
       let site: { x: number; z: number } = p;
-      if (isBase && lake) {
+      if (this.raster) site = this.nudgeToDryLand(p.x, p.z); // surveyed positions are already right
+      else if (isBase && lake) {
         // A base is a lakeside depot: seat it on the shore of its own (pinned) lake nearest its position.
         const s = this.lakeShorePointNear(lake, p.x, p.z) ?? this.lakeShorePoint(lake);
         if (s) site = s;
@@ -1427,6 +1441,14 @@ export class World {
    * there's no zig-zag. The cost grid is built once and shared by every edge. No rng → determinism untouched.
    */
   private makeRoads(): RoadRuntime[] {
+    if (this.raster) {
+      const inside = (v: number): boolean => Math.abs(v) < this.raster!.half - 40;
+      return this.raster.roads.map((r) => {
+        const pts: { x: number; z: number }[] = [];
+        for (let i = 0; i < r.pts.length; i += 2) if (inside(r.pts[i]) && inside(r.pts[i + 1])) pts.push({ x: r.pts[i], z: r.pts[i + 1] });
+        return { name: r.n, pts, width: r.w, paved: r.p === 1 };
+      }).filter((r) => r.pts.length > 1);
+    }
     if (!ROADS.enabled) return []; // roads are off — roadless bush (no grid, no A*, no meshes, no authored roads)
     const nodes = this.communities;
     const roads: RoadRuntime[] = [];
@@ -1828,7 +1850,36 @@ export class World {
         grid[iz * nx + ix] = this.baseHeightNoise(wx, wz);
       }
     }
-    this.baseGrid = grid;
+    this.baseGrid = this.profile.soften ? this.creep(grid, this.profile.soften) : grid;
+  }
+
+  /**
+   * Hillslope diffusion (soil creep): over geological time loose ground slides downhill at a rate set by the
+   * slope, which is the heat equation run on the heightfield. It rounds knife-edge crests and spikes first and
+   * leaves broad landforms alone. `radius` = how far material has crept, in world units. Profiles without
+   * `soften` never get here, so their maps are untouched.
+   */
+  private creep(h: Float32Array, radius: number): Float32Array {
+    const nx = this.bgNx;
+    const nz = this.bgNz;
+    const kx = 0.2 / Math.max(1, (this.bgCellX / this.bgCellZ) ** 2);
+    const kz = 0.2 / Math.max(1, (this.bgCellZ / this.bgCellX) ** 2);
+    const passes = Math.ceil((radius * radius) / (2 * 0.2 * this.bgCellX * this.bgCellZ)); // variance adds up per pass
+    let from: Float32Array = h;
+    let to: Float32Array = new Float32Array(h.length);
+    for (let p = 0; p < passes; p++) {
+      for (let j = 0, i = 0; j < nz; j++) {
+        const up = j > 0 ? -nx : 0;
+        const dn = j < nz - 1 ? nx : 0;
+        for (let k = 0; k < nx; k++, i++) {
+          const lf = k > 0 ? -1 : 0;
+          const rt = k < nx - 1 ? 1 : 0;
+          to[i] = from[i] + kx * (from[i + lf] + from[i + rt] - 2 * from[i]) + kz * (from[i + up] + from[i + dn] - 2 * from[i]);
+        }
+      }
+      [from, to] = [to, from];
+    }
+    return from;
   }
 
   /**
@@ -1952,6 +2003,13 @@ export class World {
    * is a no-op outside a lake's influence radius.
    */
   groundHeightAt(x: number, z: number): number {
+    return this.shapedHeight(x, z, true);
+  }
+
+  /** The ground with or without the bridge valleys' built-up banks (biomes judge elevation without them, so a
+   *  raised bank keeps the forest or fields it had instead of turning to bare rock). */
+  private shapedHeight(x: number, z: number, valleys: boolean): number {
+    if (this.raster) return this.applyPadLevels(x, z, this.surveyedHeight(this.raster, x, z));
     let h = this.baseHeight(x, z);
     let nearLakeSigned = Infinity; // signed distance to the nearest lake shoreline (− inside)
     for (const lake of this.lakes) {
@@ -1983,11 +2041,22 @@ export class World {
       if (w > 0) h = lerp(h, channelProfile(rv.d, rv.river.width, rv.surf), w);
     }
     // Bridge valleys: raise the banks toward each deck so the bridges span valleys, not stilts.
-    h = this.applyBridgeValleys(x, z, h);
+    if (valleys) h = this.applyBridgeValleys(x, z, h);
     // Helipad grade: level the ground flat under each base pad so the slab sits flush (no terrain cutoff).
     h = this.applyPadLevels(x, z, h);
     // Province-outline mask (bounds-fit maps only): trace the real province edge. No-op on square maps.
     return this.applyOutlineFalloff(x, z, h);
+  }
+
+  /** Surveyed ground plus the knolls and hollows a 20 m survey can't see. They only ever raise dry land, and fade
+   *  out at the shore, so the real waterline stays exactly where it is. */
+  private surveyedHeight(raster: GroundRaster, x: number, z: number): number {
+    const h = raster.height(x, z);
+    const shore = raster.shore(x, z);
+    if (shore <= 6) return h;
+    const w = Math.min(1, (shore - 6) / 40) * (1 - 0.85 * raster.built(x, z)) * (1 - 0.8 * raster.wetland(x, z));
+    const n = this.noise.fbm(x, z, SURVEY_DETAIL);
+    return h + w * SURVEY_KNOLLS * Math.max(0, n + 0.25);
   }
 
   /**
@@ -2009,35 +2078,31 @@ export class World {
   }
 
   /**
-   * Raise the banks of every bridge valley at (x, z) toward its deck (see setBridgeValleys), returning
-   * the possibly-raised ground. A no-op (returns `h`) where there's no valley, the point is outside a
-   * valley's localized footprint, inside its protected channel corridor, or over water — so it never
-   * buries a lake or the river, and the fly-under tunnels stay clear.
-   *
-   * RAISE-only and SMOOTH: every falloff is quintic `smootherstep` (zero 1st + 2nd derivative at the
-   * ends → no visible kink), the rise is spread over a wide wall + a generous taper for a casual,
-   * polished slope, and overlapping valleys are combined with a MAX of their targets (not summed), so
-   * two nearby bridges merge into one gentle rise instead of stacking into a spike.
+   * Raise the banks of every bridge valley at (x, z) to road level (see setBridgeValleys). The bluff climbs with the
+   * distance from the nearest shoreline, so it follows every river bend and leaves the beach, the water and the
+   * fly-under opening alone. Raise-only; overlapping valleys take the higher target, so they merge.
    */
   private applyBridgeValleys(x: number, z: number, h: number): number {
-    if (this.bridgeValleys.length === 0) return h;
-    let target = h; // highest bank target any valley wants here; starts at natural ground (raise-only)
-    for (const bv of this.bridgeValleys) {
-      const dx = x - bv.cx;
-      const dz = z - bv.cz;
-      const u = dx * bv.ax + dz * bv.az; // along the river (the fly-under axis)
-      const along = 1 - smootherstep((Math.abs(u) - bv.alongHalf) / bv.taper); // localize up/downstream of the bridge
-      if (along <= 0) continue;
-      const av = Math.abs(dx * bv.az - dz * bv.ax); // |across-span| — distance from the channel centreline
-      if (av <= bv.channelHalf) continue; // the channel corridor stays low (protects the fly-under tunnel)
-      const wall = Math.max(1e-3, bv.bankPeak - bv.channelHalf);
-      const rampIn = smootherstep((av - bv.channelHalf) / wall); // 0 at the channel edge → 1 at the abutment (the valley wall)
-      const rampOut = 1 - smootherstep((av - (bv.bankPeak + bv.approach)) / bv.taper); // hold the approach, then fade out
-      const factor = rampIn * rampOut * along; // 0 outside the footprint → 1 at a full-height bank
-      if (factor <= 0) continue;
-      if (this.isOverWater(x, z)) continue; // never raise over water — keep lakes + the river at their level
-      const want = lerp(h, bv.surfaceY + bv.bankRise, factor); // this valley's desired ground here
-      if (want > target) target = want; // smooth-max across valleys → nearby bridges merge, never spike
+    let target = h;
+    const v = BRIDGE.valley;
+    for (const b of this.bridgeValleys) {
+      const dx = x - b.cx;
+      const dz = z - b.cz;
+      const along = Math.abs(dx * b.ax + dz * b.az) - v.alongHalf;
+      const across = Math.abs(dx * b.az - dz * b.ax) - (BRIDGE.span / 2 + v.approach);
+      if (along >= v.alongTaper || across >= v.acrossTaper || b.top <= h) continue;
+      let rise = (1 - smootherstep(along / v.alongTaper)) * (1 - smootherstep(across / v.acrossTaper));
+      for (const r of b.water) {
+        if (rise <= 0) break;
+        rise *= smootherstep((distToPath(x, z, r.pts) - r.width - v.beach) / v.wall);
+      }
+      for (const l of b.lakes) {
+        if (rise <= 0) break;
+        const lx = x - l.x;
+        const lz = z - l.z;
+        rise *= smootherstep((Math.hypot(lx, lz) - this.lakeRadius(l, Math.atan2(lz, lx)) - v.beach) / v.wall);
+      }
+      target = Math.max(target, lerp(h, b.top, rise));
     }
     return target;
   }
@@ -2083,6 +2148,10 @@ export class World {
 
   /** The lake whose (irregular) water disc covers (x, z), or null. */
   lakeAt(x: number, z: number): LakeRuntime | null {
+    if (this.raster) {
+      const l = this.raster.lakeOver(x, z);
+      return l && this.rasterLake(l);
+    }
     for (const lake of this.lakes) {
       const dx = x - lake.x;
       const dz = z - lake.z;
@@ -2104,6 +2173,7 @@ export class World {
     const direct = this.waterLevelAt(x, z);
     if (direct !== null) return direct;
     if (reach <= 0) return null;
+    if (this.raster) return this.raster.shore(x, z) <= reach ? (this.raster.nearLake(x, z)?.level ?? null) : null;
     for (const lake of this.lakes) {
       const dx = x - lake.x;
       const dz = z - lake.z;
@@ -2120,6 +2190,7 @@ export class World {
    * is exact for the star-convex lake boundaries. Used by biomes for the shore band.
    */
   distanceToWater(x: number, z: number): number {
+    if (this.raster) return this.raster.shore(x, z);
     let min = Infinity;
     for (const lake of this.lakes) {
       const dx = x - lake.x;
@@ -2217,12 +2288,38 @@ export class World {
       const w = t * t * (3 - 2 * t); // smoothstep rim
       if (w < k) k = w;
     }
-    return k;
+    return this.raster && this.builtOver(this.raster, x, z) ? 0 : k;
+  }
+
+  /** Is a real road or building here (with a margin)? Read from a coarse mask stamped once, on first use. */
+  private builtOver(raster: GroundRaster, x: number, z: number): boolean {
+    const cell = 6;
+    const n = Math.ceil((raster.half * 2) / cell);
+    if (!this.rasterClear) {
+      const mask = (this.rasterClear = new Uint8Array(n * n));
+      const stamp = (px: number, pz: number, r: number): void => {
+        const c = (v: number): number => Math.max(0, Math.min(n - 1, Math.floor((v + raster.half) / cell)));
+        for (let j = c(pz - r); j <= c(pz + r); j++) for (let i = c(px - r); i <= c(px + r); i++) mask[j * n + i] = 1;
+      };
+      for (const road of this.roads) {
+        for (let i = 1; i < road.pts.length; i++) {
+          const [a, b] = [road.pts[i - 1], road.pts[i]];
+          const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 4) || 1;
+          for (let k = 0; k <= steps; k++) stamp(a.x + ((b.x - a.x) * k) / steps, a.z + ((b.z - a.z) * k) / steps, road.width + 1.5);
+        }
+      }
+      for (const [bx, bz, len] of raster.buildings) stamp(bx, bz, len / 2 + 3);
+    }
+    const i = Math.floor((x + raster.half) / cell);
+    const j = Math.floor((z + raster.half) / cell);
+    return i >= 0 && j >= 0 && i < n && j < n && this.rasterClear[j * n + i] === 1;
   }
 }
 
 // --- Real-world projection (module-pure helpers) -------------------------------
 
+const SURVEY_DETAIL: FbmParams = { octaves: 3, frequency: 0.011, lacunarity: 2.3, gain: 0.45 };
+const SURVEY_KNOLLS = 5; // tallest knoll added over surveyed ground (units)
 const KM_PER_DEG_LAT = 111.32; // mean km per degree of latitude (also the lon scale before cos(lat))
 const DEG2RAD = Math.PI / 180;
 
@@ -2406,6 +2503,11 @@ function computeWorldFrame(geo: GeoFrame | null): WorldFrame {
   }
   const latCenter = (geo.latMin + geo.latMax) / 2;
   const lonCenter = (geo.lonMin + geo.lonMax) / 2;
+  if (geo.realKm && geo.unitsPerKm) {
+    // Real distances: no clamp, no fitting. The playfield is a square of that many kilometres round the centre.
+    const size = geo.realKm * geo.unitsPerKm;
+    return { latCenter, lonCenter, uPerKm: geo.unitsPerKm, sizeX: size, sizeZ: size, offsetXKm: 0, offsetZKm: 0 };
+  }
   if (geo.fit !== 'bounds') {
     const uPerKm = (WORLD3D.size * MAPGEO.fill) / ((geo.latMax - geo.latMin) * KM_PER_DEG_LAT);
     return { latCenter, lonCenter, uPerKm, sizeX: WORLD3D.size, sizeZ: WORLD3D.size, offsetXKm: 0, offsetZKm: 0 };
@@ -2506,6 +2608,19 @@ function channelProfile(d: number, w: number, surf: number): number {
   const bankEnd = w + STREAM.bankWidth;
   if (d <= bankEnd) return lerp(shore, bankTop, smoothstep((d - w) / STREAM.bankWidth));
   return bankTop;
+}
+
+/** Distance from (x, z) to a polyline. */
+function distToPath(x: number, z: number, pts: readonly { x: number; z: number }[]): number {
+  let best = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const dx = pts[i].x - a.x;
+    const dz = pts[i].z - a.z;
+    const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+    best = Math.min(best, (x - a.x - dx * t) ** 2 + (z - a.z - dz * t) ** 2);
+  }
+  return Math.sqrt(best);
 }
 
 /**

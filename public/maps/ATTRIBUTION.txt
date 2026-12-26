@@ -1,0 +1,20 @@
+Baked map ground - bucketmyfire
+===============================
+
+la-ronge.bin is made by scripts/geo/bake-area.py from public data, resampled and simplified:
+
+Land cover, shorelines, islands
+  ESA WorldCover 10 m 2021 v200, licence CC BY 4.0
+  (c) ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium
+  https://esa-worldcover.org
+
+Elevation
+  Terrain Tiles, hosted by AWS Open Data, compiled by Mapzen/Tilezen from public elevation sources, for this area
+  including the Canadian Digital Elevation Model (contains information licensed under the Open Government Licence - Canada)
+  https://registry.opendata.aws/terrain-tiles/
+
+Roads, buildings, lake names
+  Overture Maps Foundation, release 2026-12-16.0, licence ODbL 1.0
+  (c) OpenStreetMap contributors, Overture Maps Foundation; building footprints include Microsoft ML Buildings
+  https://overturemaps.org  https://www.openstreetmap.org/copyright
+  The road, building and lake-name tables inside la-ronge.bin are a derived database, offered under ODbL 1.0.

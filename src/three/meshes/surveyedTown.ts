@@ -1,0 +1,199 @@
+import * as THREE from 'three';
+import type { World } from '../World';
+import { BUILDINGS, ROADS, STREAMED } from '../config';
+import type { FxLevel } from '../render/fxSettings';
+import { sceneScale } from '../render/realScale';
+import { TileStream } from '../render/TileStream';
+import { BuildingKit, buildingMaterials, mkRng } from './buildingKit';
+import { townBlock, townHouse } from './buildings';
+
+/**
+ * The real streets and buildings of a surveyed map: every footprint in its true place, size and direction. Near
+ * the player they are full buildings; further out, plain boxes with roofs, so a town reads as a town from the air.
+ * Scenery only: the structures a shift defends are separate and do burn.
+ */
+export interface SurveyedTown {
+  update(x: number, z: number, budgetMs: number): boolean;
+}
+
+const BIG = 420; // footprint (square units) above which a building is a school, store or hangar, not a house
+
+export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLevel, clear: readonly { x: number; z: number; r: number }[]): SurveyedTown {
+  const raster = world.raster!;
+  const size = STREAMED.groundTile;
+  const half = Math.floor((raster.half * 2) / size / 2) * size;
+  const n = Math.round((half * 2) / size);
+  const cellOf = (x: number, z: number): number => {
+    const i = Math.floor((x + half) / size);
+    const j = Math.floor((z + half) / size);
+    return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i;
+  };
+  const byTile = new Map<number, number[]>();
+  raster.buildings.forEach(([x, z, len], b) => {
+    if (clear.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + len / 2) || world.isOverWater(x, z)) return;
+    const k = cellOf(x, z);
+    if (k >= 0) byTile.set(k, [...(byTile.get(k) ?? []), b]);
+  });
+  const roads = roadTiles(world, cellOf);
+  const roadMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const mats = level === 'off' ? null : buildingMaterials();
+  const plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+  const scale = sceneScale();
+
+  const stream = new TileStream<THREE.Object3D>({
+    size,
+    half,
+    lodAt: (d) => (d < STREAMED.townDetail && mats ? 0 : d < STREAMED.townFar ? 1 : -1),
+    *make(cx, cz, lod) {
+      const k = cellOf(cx, cz);
+      const group = new THREE.Group();
+      group.name = 'town';
+      const strips = roads.get(k);
+      if (strips) {
+        const mesh = yield* roadMesh(world, strips, roadMat);
+        if (mesh) group.add(mesh);
+      }
+      const list = byTile.get(k) ?? [];
+      const kit = lod === 0 ? new BuildingKit() : null;
+      const boxes = kit ? null : new PlainBoxes();
+      for (const b of list) {
+        const [x, z, len, wid, dir] = raster.buildings[b];
+        const rnd = mkRng(b * 7919 + 17);
+        const y = world.groundHeightAt(x, z);
+        const big = len * wid > BIG;
+        const height = big ? 3 + Math.min(3, (len * wid) / 1500) + rnd() : 2.3 + rnd() * 0.7;
+        if (kit) {
+          const s = big ? scale.block : scale.house;
+          kit.at(x, y, z, dir, s);
+          if (big) townBlock(kit, len / s, wid / s, height / s, rnd, level as 'low' | 'high');
+          else townHouse(kit, Math.max(2.6, len / s), Math.max(2.1, wid / s), height / s, rnd, level as 'low' | 'high');
+        } else boxes!.add(x, y, z, len, wid, height, dir, big, rnd);
+        yield;
+      }
+      const made = kit ? (list.length ? kit.build(mats!) : null) : boxes!.build(plain);
+      if (made) group.add(made);
+      return group;
+    },
+    show: (g) => scene.add(g),
+    drop: (g) => {
+      scene.remove(g);
+      g.traverse((m) => m instanceof THREE.Mesh && m.geometry.dispose());
+    },
+  });
+  return { update: (x, z, ms) => stream.update(x, z, ms) };
+}
+
+interface Strip {
+  pts: { x: number; z: number }[];
+  width: number;
+  paved: boolean;
+}
+
+/** Roads cut into short pieces at tile borders (each piece keeps one point of the next, so ribbons join up). */
+function roadTiles(world: World, cellOf: (x: number, z: number) => number): Map<number, Strip[]> {
+  const out = new Map<number, Strip[]>();
+  for (const road of world.roads) {
+    let strip: Strip | null = null;
+    let at = -2;
+    const push = (p: { x: number; z: number }): void => {
+      strip?.pts.push(p);
+      const k = cellOf(p.x, p.z);
+      if (k === at) return;
+      at = k;
+      strip = { pts: [p], width: road.width, paved: !!road.paved };
+      if (k >= 0) out.set(k, [...(out.get(k) ?? []), strip]);
+    };
+    for (let i = 1; i < road.pts.length; i++) {
+      const [a, b] = [road.pts[i - 1], road.pts[i]];
+      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / STREAMED.roadStep));
+      for (let s = i === 1 ? 0 : 1; s <= steps; s++) push({ x: a.x + ((b.x - a.x) * s) / steps, z: a.z + ((b.z - a.z) * s) / steps });
+    }
+  }
+  return out;
+}
+
+function* roadMesh(world: World, strips: readonly Strip[], material: THREE.Material): Generator<void, THREE.Mesh | null, void> {
+  const pos: number[] = [];
+  const col: number[] = [];
+  const index: number[] = [];
+  const gravel = new THREE.Color(ROADS.gravelColor);
+  const asphalt = new THREE.Color(STREAMED.asphalt);
+  const deck = (x: number, z: number): number => {
+    const water = world.waterLevelAt(x, z);
+    return Math.max(world.groundHeightAt(x, z), water === null ? -Infinity : water + ROADS.bridgeLift) + STREAMED.roadLift;
+  };
+  for (const s of strips) {
+    const base = s.paved ? asphalt : gravel;
+    const first = pos.length / 3;
+    s.pts.forEach((p, i) => {
+      const a = s.pts[Math.max(0, i - 1)];
+      const b = s.pts[Math.min(s.pts.length - 1, i + 1)];
+      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      const nx = (-(b.z - a.z) / len) * s.width;
+      const nz = ((b.x - a.x) / len) * s.width;
+      const mid = deck(p.x, p.z);
+      for (const e of [1, 0, -1]) {
+        const x = p.x + nx * e;
+        const z = p.z + nz * e;
+        pos.push(x, e ? Math.max(deck(x, z), mid - 0.25) : mid, z);
+        const v = 0.88 + 0.2 * Math.abs((Math.sin(x * 12.9 + z * 78.2) * 43758.5) % 1);
+        col.push(base.r * v, base.g * v, base.b * v);
+      }
+      if (i) {
+        const q = first + i * 3;
+        for (const o of [0, 1]) index.push(q - 3 + o, q + o, q - 2 + o, q - 2 + o, q + o, q + 1 + o);
+      }
+    });
+    yield;
+  }
+  if (!index.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.name = 'road';
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Far buildings: walls and a gable (or flat) roof, eleven triangles or so each, merged per tile. */
+class PlainBoxes {
+  private readonly pos: number[] = [];
+  private readonly col: number[] = [];
+
+  add(x: number, y: number, z: number, len: number, wid: number, h: number, dir: number, flat: boolean, rnd: () => number): void {
+    const wall = new THREE.Color(BUILDINGS.sidings[Math.floor(rnd() * BUILDINGS.sidings.length)]);
+    const roof = new THREE.Color(flat ? 0x77777a : BUILDINGS.roofs[Math.floor(rnd() * BUILDINGS.roofs.length)]);
+    const c = Math.cos(dir);
+    const s = Math.sin(dir);
+    const p = (a: number, b: number, e: number): [number, number, number] => [x + a * c + b * s, y + e, z - a * s + b * c];
+    const L = len / 2;
+    const W = wid / 2;
+    const rise = flat ? 0 : wid * 0.3;
+    const quad = (q: [number, number, number][], k: THREE.Color): void => {
+      for (const i of [0, 1, 2, 0, 2, 3]) {
+        this.pos.push(...q[i]);
+        this.col.push(k.r, k.g, k.b);
+      }
+    };
+    const side = [[-L, W], [L, W], [L, -W], [-L, -W]];
+    side.forEach(([a, b], i) => {
+      const [a2, b2] = side[(i + 1) % 4];
+      quad([p(a, b, -1), p(a2, b2, -1), p(a2, b2, h), p(a, b, h)], wall);
+    });
+    if (rise) for (const e of [-1, 1]) quad([p(e * L, e * W, h), p(e * L, -e * W, h), p(e * L, 0, h + rise), p(e * L, 0, h + rise)], wall);
+    quad([p(-L, W, h), p(L, W, h), p(L, 0, h + rise), p(-L, 0, h + rise)], roof);
+    quad([p(L, -W, h), p(-L, -W, h), p(-L, 0, h + rise), p(L, 0, h + rise)], roof);
+  }
+
+  build(material: THREE.Material): THREE.Mesh | null {
+    if (!this.pos.length) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    geo.computeVertexNormals();
+    return new THREE.Mesh(geo, material);
+  }
+}

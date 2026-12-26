@@ -234,6 +234,8 @@ const SASKATCHEWAN: Region = {
   highwayRoutes: SASKATCHEWAN_HIGHWAYS,
   heightPatches: SASKATCHEWAN_HEIGHTPATCHES,
   rivers: SASKATCHEWAN_RIVERS,
+  // The real tree line: spruce ends near Prince Albert, parkland thins toward Saskatoon, then it is all crops.
+  prairie: { north: 53.5, south: 52.7 },
   geo: SASKATCHEWAN_GEO,
   // Map-editor round-trip slots (empty until you paste an export over the consts above).
   terrain: SASKATCHEWAN_TERRAIN,

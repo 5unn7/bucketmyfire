@@ -111,7 +111,7 @@ Three escalating levels (use the cheapest that catches your bug class):
    "MCP Playwright browser is locked" workaround (vite preview + temp `playwright-core`).
 
 The full pure-Node gate is **`npm run verify`** — now **11** gates: campaign · crash · voice ·
-feel · world · coach · **province** · **livefire** · ui · **contrast** · tokens.
+feel · world · area · coach · **province** · **livefire** · ui · **contrast** · tokens.
 **`npm run verify:all`** adds the headless render/shader smoke (`verify:render`). All are wired
 into `deploy.yml`, so a red gate blocks the deploy. New since the old list:
 **`verify:province`** (the open-world dispatch mode stays winnable), **`verify:livefire`** (the
@@ -243,6 +243,13 @@ playfield, with `terrain` + `card`), plus `british-columbia`, `alberta`, and `on
 out to varying depth). **The old `world/regions.ts` + `world/terrainProfile.ts` + `world/maps/saskatchewan-true.ts`
 are DELETED** — do not reference them; add a map under `maps/`, not to those. See the `bmf-map` skill.
 
+**`maps/la-ronge` is the one map at REAL distances** (10 km across, 1u = 1.21 m; `geo.realKm` + `geo.raster`). Its ground, shoreline,
+tree cover, roads and buildings are baked from public data by `scripts/geo/` into `public/maps/la-ronge.bin` (credits beside it), fetched by
+`maps/loadMap.ts` before `new World()`, and read through `maps/groundRaster.ts` behind the same locked World API (`world.raster` is set).
+Nothing on it is built whole: `render/TileStream.ts` loads land (`streamedGround`), town (`surveyedTown`) and trees (`streamedTrees`)
+around the camera within `STREAMED.budgetMs` a frame, and the data runs 3 km past the border so no edge shows. Real-size trees and
+buildings (`render/realScale.ts`) are always on there. Gate: `npm run verify:area`. Every other map takes the old path unchanged.
+
 ### The sim boundary (architecture invariant — hold it)
 
 `sim/*.ts` are **engine-agnostic**: they import only Three's math + `config.ts` — no
@@ -318,6 +325,25 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
   renderer's full DPR, with MSAA on high; chosen once at load — the scene is **not** rendered
   half-res). `lighting/HeroFireLights.ts` is a **fixed pool** of point-lights repositioned onto the
   hottest fires each frame (never added/removed → no recompiles).
+
+- `render/fxSettings.ts` — the pilot's **off / low / high per visual effect** (Settings → Visual effects;
+  tier default until they choose; `?fx=<id>:<level>` overrides for QA). Add an effect to `FX` and its row appears.
+- `world/erosion.ts` — hydraulic erosion of the **drawn** terrain only. Sims keep reading `World.groundHeightAt`;
+  anything *drawn* on the ground adds `Game.drawOffset(x, z)`. `verify:world` guards that split.
+- `meshes/buildingKit.ts` + `buildings.ts` + `airfield.ts` (fx `buildings`) — houses, town blocks, air base, helipad and dock
+  built from one trim sheet painted at load (one body + one glass material); `off` falls back to the simple originals.
+- `sky/atmosphere.ts` + `sky/PhysicalSky.ts` (fx `sky`) — Rayleigh/haze/smoke scattering solved on the CPU into a small table
+  (3 rows a frame as the sun moves). The dome, lake reflections and fog colour all read it; `off` = the gradient `SkyDome`.
+- `meshes/archBridge.ts` (fx `buildings`) — low concrete arch bridges; nothing above the road but a railing. Mesh and
+  `BridgeCollider` share `archUnderside()`; `World` picks a straight reach per seed and raises the banks to the deck
+  (`BRIDGE.valley`), and `terrain.ts` splits its grid finer around each site.
+- `World.prairieAt` / `world/prairie.ts` — southern SK is farmland: field ground, thinner trees, grain elevators. Look + tree cover
+  only; `fuelAt` and heights ignore it.
+- `meshes/groundSurface.ts` (fx `ground`) — height-blended splatting over tiles painted at load (`world/groundTiles.ts`:
+  brush, bedrock). `meshes/foliageCards.ts` (fx `trees`) — alpha-tested branch cards with the cone trees' exact collision.
+
+- `vfx/SmokeColumns.ts` + `vfx/FlameFront.ts` (fx `fire`) — six-way-lit smoke puffs (lightmaps baked at load, `vfx/smokeBake.ts`) riding an
+  entraining, wind-bent plume, and flame tongues on every burning cell of the fire field. Tuned in `PLUME`/`FLAMES`; `off` = `SmokePlume` + `FireMesh`.
 
 **Mobile-60fps invariants** (from the roadmap, enforce them): heavy generation is
 one-time at load; per-frame work is O(1); **no shader recompiles after load** (fixed

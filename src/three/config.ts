@@ -101,6 +101,39 @@ export const TERRAIN = {
   lowlandFlatten: 0.62, // 0..1 — compress below-water-line dips into flatter muskeg basins (eased 0.5→0.62, smoother flats)
 } as const;
 
+// Hydraulic erosion (world/erosion.ts) — the weathered look of the DRAWN terrain. Render-only: the real
+// ground the sims read never changes, so nothing here can move the flight floor, the fire or the shared map.
+// Load-time (reload to apply). The pilot picks off / low / high in Settings → Visual effects.
+export const EROSION = {
+  // Per-level cost. `cell` = grid spacing in world units, `segmentsMul` scales the tier's terrain mesh so the
+  // carved ridges have geometry to live on (low keeps the tier mesh and carries the detail in the normals).
+  low: { cell: 7, dropsPerCell: 0.9, steps: 28, slumpPasses: 3, segmentsMul: 1 },
+  high: { cell: 4, dropsPerCell: 0.8, steps: 48, slumpPasses: 6, segmentsMul: 1.6 },
+  // Honesty bounds: how far the picture may stray from the ground you actually fly over (world units).
+  maxCut: 7, // on the steepest faces (level ground, where you set down, is never touched)
+  maxRaise: 0.35, // never builds up more than this — stays under FLIGHT.groundClearance so skids never sink in
+  crest: [-0.5, 2.5], // height above the local average (units) over which carving fades out: hilltops stay round
+  crestRadius: 24, // how wide that local average is (units)
+  maxWear: 3, // most a crest may be shaved (units)
+  wearRadius: 11, // how wide a crest counts as a crease to round off (units)
+  slopeLo: 0.1, // gradient where carving starts…
+  slopeHi: 0.9, // …and where the full maxCut is allowed
+  waterFade: [2, 16], // units from a shoreline over which carving fades in
+  roadFade: [2, 14], // units past a road's edge over which carving fades in
+  // Seed roughness that gives the runoff something to branch around.
+  roughness: 0.35, // share of the local cut spent on it
+  roughFrequency: 0.022,
+  rainShare: 0.4, // share of the cut the simulated rain may use; the rest goes to the fine side gullies
+  gullies: [[30, 0.46], [14, 0.33], [7, 0.21]], // side-gully octaves: [spacing in units, share of the cut] — shares sum to 1
+  talus: 0.85, // gradient above which loose rock slides into scree
+  gullyFlow: [3, 14], // runoff (relative to average) that reads as a gully
+  rain: { inertia: 0.08, capacity: 2.2, minFall: 0.01, erode: 0.12, deposit: 0.25, gravity: 3, evaporate: 0.025 },
+  // Shader tints (terrain.ts).
+  screeColor: 0x8f8a80, // pale broken rock at the foot of a face
+  screeStrength: 0.45,
+  gullyDarken: 0.4, // damp, shaded runoff channels
+} as const;
+
 // Lake shape (irregular water bodies). Shield lakes follow bedrock fractures — they
 // are ELONGATED and lobed, not round. Each lake gets a seeded boundary that varies by
 // angle: an ellipse (elongation along a random axis) times a few low harmonics (lobes).
@@ -669,69 +702,52 @@ export const CRASH = {
   pullUpAlt: 40, // "PULL UP" / "TERRAIN" only fire this close to the ground (≈180 ft)
 } as const;
 
-// Procedural truss bridges where a ROAD/TOWN crosses a river — a SCENIC feature + skill gate. Each
-// `sites` entry spans the authored river named there at the point nearest its real lat/lon, so every
-// bridge sits over real water (see meshes/bridges.ts + World.namedRiverPath/projectLatLon). The dare:
-// descend below the deck and thread the helicopter UNDER it, low over the river — clip the deck, the
-// truss, or a bank pier and you STRIKE (reuses the crash pipeline → crumble + fall + detonate, cause
-// 'bridge'). A clean pass-through earns a radio nod — and the `FFA.pointsPerBridge` stunt bonus where
-// points are live — gated by `rewardCooldown`. World shapes a river VALLEY at each so the bridge spans
-// the banks instead of standing on stilts. Bridges whose river isn't on the active map skip silently
-// (so non-SK maps get none). Dimensions are SHARED across all bridges. All values are WORLD UNITS
-// unless noted. Set enabled:false to remove them all; trim `sites` to remove individual bridges.
+// Concrete ARCH bridges over the authored rivers: scenery plus a skill gate (fly UNDER the arch). Everything sits
+// below the road except a waist-high railing, so the deck lines up with the banks and trees hide it from far away.
+// World raises the banks into a river valley at each site; clipping the arch, deck or banks is a STRIKE (crash cause
+// 'bridge'), a clean pass earns a radio nod + `FFA.pointsPerBridge`. Sites whose river isn't on the active map skip
+// silently. World units (1u is roughly 1.3 m next to the helicopter). `BridgeCollider` and the mesh share these.
 export const BRIDGE = {
   enabled: true,
-  // Where to build a bridge: span `river` (an authored RegionRiver name) at the point nearest `near`
-  // (real lat/lon). `name` labels the clean-pass radio call. These are the road-crosses-river towns.
+  // Span `river` (an authored RegionRiver name) at the point nearest `near`. `name` labels the clean-pass radio call.
   sites: [
-    { name: 'Churchill Crossing', river: 'Churchill River', near: { lat: 56.7, lon: -106.21 } }, // a remote Churchill reach ~50 km NW of Missinipe, well clear of Otter Lake. Scenic span (no road runs out here); the dry-bank search lands both piers on dry banks with the deck over the river + a clean fly-under.
-    { name: 'Saskatoon', river: 'S Saskatchewan river', near: { lat: 52.133, lon: -106.67 } },
-    // (Prince Albert bridge removed by request — two bridges total. The PA road crossing now fords the
-    //  Saskatchewan River as a plain causeway instead of a truss span.)
+    { name: 'Churchill Crossing', river: 'Churchill River', near: { lat: 56.683, lon: -106.099 } }, // remote reach NW of Missinipe, clear of the lakes either side
+    { name: 'Saskatoon', river: 'S Saskatchewan river', near: { lat: 51.963, lon: -107.126 } }, // a straight reach just upriver of the city
   ],
-  // --- Crossing search: land the piers on DRY banks instead of snapping to the raw nearest point ---
-  crossingSearch: 70, // how far (units) along the river from the authored `near` coord to hunt for a clean dry-bank crossing
-  crossingStep: 3, // sampling step (units) along the spine while scoring candidates — finer = a tighter fit, cheap (load-time only)
-  // --- Road integration: the carriageway runs OVER the deck (not a causeway under it) ---
-  roadSnapDist: 90, // pull a road's river crossing onto a bridge centre when it passes within this (units); 0 = off. Widened to cover ROADS.bridgeAttract so a crossing the router funnelled toward the bridge is pinned exactly onto the deck
-  deckRideMargin: 3, // extend the on-deck footprint by this (units) when draping the road so it fully rides the deck
-  // --- Structure dimensions (shared by every bridge) ---
-  span: 50, // deck LENGTH bank-to-bank (across the channel) — wide enough to land its piers on dry banks
-  roadway: 14, // deck WIDTH along the flow = the front-to-back depth of the tunnel you thread
-  deckClearance: 9, // height of the deck UNDERSIDE above the river surface = the headroom you fly under. Lowered (was 14) so the deck sits NEAR the terrain — the banks barely rise to meet it, killing the lumpy raised-mound look where two bridges sit close. Raise back toward 14 for taller fly-under arches at the cost of more terrain raise.
-  deckThickness: 2.4, // deck slab thickness
-  trussHeight: 11, // top-chord HAUNCH height above the deck (the truss height at the panel points nearest the banks)
-  trussPeakRise: 6, // EXTRA top-chord rise at midspan above `trussHeight` -> a polygonal camelback (Parker-truss) silhouette peaking over the channel. 0 = a flat-top Warren truss
-  trussBays: 6, // panels per truss plane; interior panel points carry the verticals and the diagonals lean toward midspan = a Pratt web (the riveted-railway look)
-  trussBeam: 1.1, // truss member (chord/diagonal/post/end-post) cross-section thickness
-  // Weathered-steel look (the rusted railway-truss read). All procedural: one MeshStandardMaterial + a baked vertex tint, no texture, no recompile.
-  steelColor: 0x6f4a35, // base rust-brown of the steel members
-  steelMetalness: 0.32, // low: oxidised iron reads matte, not chromed
-  steelRoughness: 0.86,
-  weathering: true, // bake a vertical rust gradient into the steel (darker/warmer near the deck, cleaner at the crown). false = flat colour
-  pierWidth: 12, // each bank pier's footprint across the span — sits at the span ENDS, leaving the centre clear
-  // --- Collision (the airframe-vs-bridge strike test; engine-agnostic, in meshes/bridges.ts) ---
+  // --- Crossing search: land both ends on DRY banks instead of snapping to the raw nearest point ---
+  crossingSearch: 90, // how far (units) from `near` to hunt along the river for a straight, clean crossing
+  elbowRoom: 60, // wanted distance from any lake, other river or town centre, so the valley has land to shape
+  // --- Road integration (only used when ROADS.enabled) ---
+  roadSnapDist: 90, // pull a road's river crossing onto a bridge centre when it passes within this (units); 0 = off
+  deckRideMargin: 3, // extend the on-deck footprint by this when draping a road so it fully rides the deck
+  // --- Structure ---
+  span: 84, // deck LENGTH, bank to bank
+  roadway: 6.4, // deck WIDTH: two lanes, narrower than the helicopter is long
+  archHalf: 26, // half-width of the clear opening between the arch feet
+  springY: 3, // height of the arch feet above the river
+  deckClearance: 15, // underside of the arch at mid-river, above the water: the headroom you fly under. The belly has
+  // about 10 of it once the rotor clears, so even a hanging bucket (7 of rope) stays dry.
+  deckThickness: 1.8, // arch crown + road slab
+  railHeight: 1.05, // railing above the road, the only thing standing above the deck besides four low lamps
+  // --- Collision (airframe vs bridge; engine-agnostic, in meshes/bridges.ts) ---
   heliReach: 4.5, // horizontal collision radius of the airframe + rotor disc added to every solid part
-  heliTopRise: 5, // how far the rotor disc sits ABOVE the belly — the vertical span tested against the deck
+  heliTopRise: 5, // how far the rotor disc sits ABOVE the belly
   // --- Clean-pass reward (recognition only) ---
   rewardCooldown: 5, // seconds before another clean pass-under can be acknowledged again (no hover-farming)
-  // --- Terrain blend: shape a gentle river VALLEY at each bridge so it spans the banks instead of
-  // standing tall on stilts. World.applyBridgeValleys RAISES the banks on either side toward the deck
-  // (the river channel + the fly-under tunnel stay low + untouched), with a SMOOTH (quintic) profile
-  // and a wide taper so the rise is a casual, polished slope — not a spike — and nearby bridges merge
-  // (smooth-max) instead of stacking. Bank height + corridor width DERIVE from the bridge dims, so
-  // they track any tuning. RAISE-only (never buries water — lakes + the channel are protected), no
-  // rng, computed once at load → determinism + the verifier are unaffected. enabled:false = flat.
-  // NOTE: gentleness is bounded by `span` — a tall deck over a SMALL span forces a steeper bank
-  // (the rise must reach the deck within half the span). Widen `span` for genuinely casual walls. ---
+  // --- River valley: World.applyBridgeValleys raises the banks to deck level around each bridge. The rise follows the
+  // distance from the real shoreline (river bends and lakes included), so the bluffs track the water. RAISE-only,
+  // smooth (quintic), no rng, resolved once at load. ---
   valley: {
     enabled: true,
-    bankToDeck: 0.55, // banks rise to this fraction of the deck-top height; <1 leaves the deck slightly proud (its piers cover the gap) and keeps the wall gentler — avoids a steep "meet the deck exactly" spike. Eased from 0.78 so the banks raise LESS (with the lowered deck, only a small lift is needed) — the terrain stays near its natural height and just dips into a shallow valley at the channel
-    channelFrac: 0.3, // inner fraction of the half-span kept LOW as the channel corridor; the rest is the valley wall up to the abutment. Lower = the rise STARTS nearer the water → wider, gentler wall
-    approach: 30, // how far PAST the abutment (outward, away from the river) the bank holds full height before tapering — the road approach
-    alongHalf: 75, // half-length of the valley ALONG the river (up/downstream of the bridge) before it fades back to natural terrain. Lengthened (was 55) so the valley eases out over a longer distance — a polished fade instead of an abrupt mound around the deck
-    taper: 80, // smooth taper distance back to natural terrain at every outer edge — the dominant "beside the bridge" blend; bigger = gentler, more polished
+    beach: 3, // level strip left beside the water before the bluff starts
+    wall: 24, // width of the bluff from beach to full height; wider = gentler
+    alongHalf: 24, // half-length of the full-height valley along the river
+    alongTaper: 60, // distance over which it eases back to natural ground up and downriver
+    approach: 14, // how far past the deck ends the ground holds deck height
+    acrossTaper: 85, // distance over which it then eases back to natural ground
   },
+  // --- Approach road: a gravel track from each end that winds off and fades into the bush ---
+  track: { width: 2, length: 74, bend: 34, clear: 8 },
 } as const;
 
 // Lake centers (XZ); water height is sampled from the terrain at runtime.
@@ -1001,6 +1017,7 @@ export const SETTLEMENT3D = {
     community: { count: 5, spread: 26, minH: 2, maxH: 2.5, footMin: 2, footMax: 3.5, spacing: 4, flatRoof: false, clearRadius: 26, innerHole: 0 },
   },
   baseInnerHole: 18, // any BASE (even one rendered city-tier, e.g. Prince Albert) keeps at least this clear at the centre for its depot
+  lowRise: 4.2, // city lots shorter than this get a house instead of a block
   padClear: 12, // keep decorative buildings at least this far from any landing pad / crew LZ (so you can still set down)
   // Palettes (hex) — vertex-coloured into the merged mesh (one shared material for all settlements):
   cityWalls: [0x9aa3ad, 0x8b9099, 0xb0a698, 0x7f8a95, 0xa6a097, 0x707880], // concrete / brick / glass-grey high-rise
@@ -1222,6 +1239,7 @@ export const HOVER_RING = {
 // Procedural now (zero-asset); the factory is the swap point for a CC0 glTF later.
 export const FAUNA = {
   ungulatePer1000: 14, // moose+deer per (1000 units)² of land → sparse, like real encounters
+  ungulateMax: 90, // herd cap on maps at real distances
   mooseFraction: 0.4, // share of ungulates that are moose (rest deer)
   loonsPerLake: 3, // waterfowl floating on each lake
   wanderSpeed: 1.6, // ground-animal stroll speed (units/s)
@@ -1325,9 +1343,103 @@ export const HELIPAD = {
 // the ground texture pushes only LIGHTNESS (keeps each biome's hue), steep faces blend toward real
 // rock albedo, and the burn scar shows charred-earth detail instead of flat black. Gated to med/high
 // tier (adds ~7 texture taps/fragment — low stays fully procedural). Load-time (↻ reload to apply).
+// The realistic ground surface (meshes/groundSurface.ts). Colours are what the material looks like in neutral
+// light; the sun and sky do the rest.
+/** Maps at real distances: what is loaded around the helicopter, and how far out (units). */
+export const STREAMED = {
+  groundTile: 413.4375, // 500 m: side of a ground tile
+  groundLods: [
+    { within: 330, segments: 64 }, // ~6.5u triangles under the helicopter
+    { within: 1000, segments: 32 },
+    { within: 2150, segments: 12 }, // out to the fog
+  ],
+  skirt: 5, // how far a tile's edge hangs down to hide seams between levels of detail
+  waterSegments: 25, // lake cells per tile side (doubled close up)
+  treeTile: 400,
+  treeDensity: 2.2, // trees per area relative to the small maps (real forest is closer packed)
+  townDetail: 620, // full buildings within this, plain boxes with roofs beyond
+  townFar: 2100,
+  roadStep: 6, // spacing of a road's cross-sections
+  roadLift: 0.3,
+  asphalt: 0x4c4c4e,
+  budgetMs: 2.5, // building time per frame while flying, shared by land, town and trees
+  fireWindow: 256, // cells of the fire field drawn around the helicopter (3.4k units)
+  edgeSoft: 260, // past the border the air pushes back harder and harder over this distance
+  radarPixels: 640,
+} as const;
+
+export const GROUND = {
+  tileTexels: { low: { brush: 512, bedrock: 256 }, high: { brush: 1024, bedrock: 512 } }, // painted once at load
+  shadeTexels: 1536, // resolution of the tree-shade map along the world's long side
+  shadeSpread: 1.9, // shade radius as a multiple of the crown's collision radius
+  brushRelief: 0.55, // how strongly shrubs catch the light
+  rockRelief: 0.6, // how strongly bedrock blocks and seams catch the light
+  biomeHue: 0.22, // how far the biome map's own hue tints the vegetation (0 = none)
+  grassA: 0x7d7a45, // dry meadow
+  grassB: 0x5f7038, // lush meadow
+  shrubA: 0x3b4a24, // dark willow / alder
+  shrubB: 0x6a7437, // pale new growth
+  rockA: 0x8c8780, // clean granite
+  rockB: 0x75685c, // iron-stained granite
+  lichen: 0xa5a68f, // pale crust on exposed tops
+  sand: 0xa8926a,
+  snow: 0xe9eef5,
+} as const;
+
+// Southern Saskatchewan as farmland (world/prairie.ts, the field pass in groundSurface.ts, meshes/elevator.ts).
+export const PRAIRIE = {
+  field: [54, 38], // one field, in world units
+  crops: [0xbb9d58, 0xa88a56, 0xc7b375, 0xc6b640, 0x7c8346, 0x5a4b3c, 0x9d8a5c], // wheat, stubble, barley, canola, peas, fallow, hay
+  grass: 0xa3935c, // native grass on slopes, ditches and rough corners
+  grid: 0x9c8b6b, // gravel grid roads
+  rowSpacing: 1.5, // crop rows, world units
+  maxSlope: 0.1, // steeper ground is left to grass
+  bluffTrees: 0.9, // tree density inside a poplar bluff, against normal forest
+  riverside: [5, 22], // trees hold on within this distance of water
+  elevatorPaint: [0x9c3a2c, 0xd8d3c4, 0x4d6b52, 0xb5763a],
+  elevatorRing: [32, 62], // how far from the middle of town a grain elevator stands
+} as const;
+
+// Card foliage (meshes/foliageCards.ts): branch cards per tree at each level, and how far out the
+// full tree is drawn before three crossed pictures of it take over.
+// Real-size mode (`?scale=real`, see render/realScale.ts). The helicopter is the ruler: the Bell 205's ~12.7 m
+// fuselage is drawn 10.5 units long, so 1 unit is about 1.2 m. These bring everything else up to it.
+export const REAL_SCALE = {
+  treeHeight: 2, // mean spruce ~6u (7.5 m) → ~12u (15 m), a mature boreal stand
+  treeGirth: 1.35, // boreal spruce are narrow spires, so the crown widens less than it rises
+  house: 1.6, // door ~1.4 m → ~2.2 m
+  block: 2, // storey ~1.6 m → ~3.1 m
+  cabin: 1.3, // door ~1.6 m → ~2.1 m
+  depot: 1.35, // the hangar becomes long enough for the helicopter
+} as const;
+
+export const TREE_CARDS = {
+  low: { tiers: 6, perTier: 5, leafCards: 12, lodDist: 130 },
+  high: { tiers: 9, perTier: 6, leafCards: 20, lodDist: 175 },
+  spruceColor: 0xdcc394, // multiplies the biome tint: pulls it from emerald to a dark, warm needle green
+  birchColor: 0xc9bf92,
+  spruceRadius: 1.5, // crown half-width at the base (boreal spruce are narrow spires)
+} as const;
+
+// Realistic buildings (meshes/buildings.ts). Paint and material colours, multiplied over the trim sheet.
+export const BUILDINGS = {
+  litChance: 0.3, // share of windows with a light on
+  logs: [0x9a7450, 0x8a6a4c, 0xa88460, 0x7c6450], // oiled to silvered timber
+  roofs: [0x5b5753, 0x6d4a3a, 0x48565c, 0x7a3329, 0x4b5a48], // asphalt, cedar, painted steel
+  trims: [0xe6e2d6, 0xd6cfbd, 0x5b4634],
+  doors: [0x7a2c22, 0x35566b, 0x3f5a43, 0x6b4a30],
+  sidings: [0xdcd8cb, 0xb9c4c4, 0xa9b39a, 0xc9b48c, 0x9c4a3a, 0x7f98a8], // northern-town house paint
+  bricks: [0xa35f48, 0x8b5442, 0xb58a6c],
+  stucco: [0xc9c1ae, 0xb4b6b0, 0xa8a493],
+  awnings: [0x7a2c22, 0x2f4d44, 0x35566b],
+  hangar: 0xd3d2c8,
+  hangarAccent: 0x8c3a2c,
+} as const;
+
 export const TERRAIN_TEX = {
   enabled: true,
   ground: 'forest_ground_04', // flats — pine-forest floor grain
+  litter: 'forest_leaves_04', // needle + leaf litter under the trees (GROUND)
   rock: 'rock_ground', // steep faces — boreal-shield granite
   scorch: 'burned_ground_01', // the burn scar — cracked charred earth
   scale: 0.05, // world→uv frequency (smaller = larger surface features)
@@ -1417,6 +1529,33 @@ export const TOD_ARC = {
   enabled: true,
   fullSec: 300, // shift-seconds to reach the dusk climax (= PROVINCE.fwiPeakSec — light tracks the weather)
   max: 1, // how far toward DUSK the arc reaches at peak (0..1) — 1 = land exactly on the dusk preset
+} as const;
+
+// Realistic sky (sky/atmosphere.ts + PhysicalSky.ts, fx `sky`): Rayleigh, haze, smoke and ozone scattering.
+export const SKY = {
+  smoke: 4, // fire-season smoke in the air (0 = clean air: bluer sky, paler horizon)
+  smokeScatter: 0.006, // per km at ground level, per unit of smoke
+  smokeAbsorb: [0.001, 0.0042, 0.011], // smoke soaks up blue most: what turns the horizon amber
+  bounce: 0.028, // light scattered more than once; keeps the low sky from going black
+  hazeForward: 0.76, // how tightly haze glows around the sun (0 = even, 1 = laser)
+  ceiling: 0.8, // brightest the sky gets beside the sun; under the bloom threshold so only the disc flares
+  brightness: [0.25, 0.42], // average sky brightness with the sun on the horizon / well up
+  sunDrop: 0.125, // radians: colour the sky as if the sun stood this much lower than it is drawn
+  sunRadius: 0.014, // radians (the real sun is 0.0047; drawn larger so it reads on a phone)
+  sunBright: 3, // over 1 blooms
+  cloudCover: [0.42, 0.72], // noise value where cloud starts / is solid
+  cloudOpacity: 0.72,
+  cloudBright: 0.9,
+  cloudScale: 0.11, // bigger = smaller clouds
+  cloudDrift: [0.0011, 0.0005], // tile widths per second
+  cloudShadeReach: 0.02, // how far toward the sun a cloud looks for its own shadow
+  rowsPerFrame: 3, // table rows recomputed each frame (48 = the whole sky)
+  // Lakes mirror this sky, so their own colour can be the dark, clear water of the shield.
+  waterShallow: 0x37696a,
+  waterDeep: 0x15353f,
+  waterGlitter: 0.09, // sun sparkle; the mirrored sky already carries most of the sun's glow
+  waterRoughness: 0.72, // keeps the sun's broad sheen from burning the whole lake white
+  waterReflect: 0.85, // how much of the sky a lake mirrors at a grazing angle
 } as const;
 
 export const FIRELIGHT = {
@@ -1631,6 +1770,39 @@ export const SMOKE = {
   emberColor: 0xff2e08, // deep-red ember tone the DENSE core of a lit base puff glows (orange rim → red core)
   warmFlicker: 0.4, // 0..1: how much the fire-lit base glow pulses like living firelight
   flickerSpeed: 7, // temporal frequency of that base flicker (Hz-ish)
+} as const;
+
+// Smoke columns behind the "Fire and smoke" setting (vfx/SmokeColumns.ts); SMOKE above drives the plain version.
+export const PLUME = {
+  max: { low: 520, high: 1400 }, // puffs alive at once (under 4096: the depth sort packs the slot in 12 bits)
+  life: 23, // seconds a hot fire's puff lasts
+  rise: 17, // climb speed off a hot fire (units/s)
+  slowHeight: 26, // height over which the climb starts to slow (it falls with the cube root)
+  entrain: 0.17, // how fast the column widens: radius gained per unit climbed
+  seat: 13, // width of the column where it leaves a big fire
+  wind: 13, // drift at full wind (units/s)…
+  shearHeight: 90, // …which strengthens with height over this scale, bending the column over
+  shearMax: 1.8,
+  opacity: 0.9, // of a fresh puff
+  soot: 0x2a2522, // smoke colour straight off a hot fire
+  ash: 0x9a938a, // …and once it has climbed and thinned
+  sunGain: 0.95, // share of the scene's sun and sky light the smoke picks up
+  skyGain: 0.6,
+  fireGlow: 0xff5a14,
+  fireGlowGain: 1.5, // light from the flames on the smoke's underside…
+  fireGlowHeight: 9, // …fading out over this height
+} as const;
+
+// Flames behind the same setting (vfx/FlameFront.ts): tongues over every burning cell of the fire field.
+export const FLAMES = {
+  max: { low: 260, high: 700 }, // tongues alive at once
+  perCell: 4, // tongues on each burning cell while the pool lasts
+  minHeat: 0.06, // cells cooler than this only smoulder
+  height: 17, // tallest tongues over a fully hot cell (the canopy is about 8)
+  gain: 0.8, // brightness; above 1 feeds the bloom
+  hide: 0.88, // how much of the background a flame covers
+  refresh: 0.15, // seconds between re-reading the fire field
+  groundLight: 0.22, // share of FIRELIGHT.intensity once the flames carry the scene themselves
 } as const;
 
 // Heat haze / refraction (Track B4). The classic "this is HOT" shimmer: a subtle screen-space
@@ -1886,12 +2058,12 @@ export const LIVEFIRE = {
 // camera/drop/audio…) updates on the next frame. The objects are `as const` for editing safety in
 // source, but JS lets us mutate them at runtime through this loosely-typed view (intentional, dev-only).
 export const CONFIG_REGISTRY: Record<string, Record<string, unknown>> = {
-  WORLD3D, MAPGEO, TERRAIN, LAKE_SHAPE, STREAM, BIOMES, FOREST,
+  WORLD3D, MAPGEO, TERRAIN, EROSION, LAKE_SHAPE, STREAM, BIOMES, FOREST,
   FLIGHT, STARTUP, WASH, INSTRUMENTS, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD,
   HELI_CLASSES, HEALTH, CRASH, BRIDGE,
-  FIRE3D, STRUCTURES, STRUCT_FIRE, COMMUNITIES, SETTLEMENT3D, ROADS, SCORE, MISSIONS, FFA, PROVINCE, FAUNA, HELIPAD, TERRAIN_TEX, TREE_TEX,
+  FIRE3D, STRUCTURES, STRUCT_FIRE, COMMUNITIES, SETTLEMENT3D, ROADS, SCORE, MISSIONS, FFA, PROVINCE, FAUNA, HELIPAD, TERRAIN_TEX, TREE_TEX, GROUND, PRAIRIE, TREE_CARDS, BUILDINGS,
   QUALITY, POSTFX, ENV, GODRAYS, GRADE, TOD_ARC, FIRELIGHT, EMBERS, AMBIENT_EMBERS,
-  WATER, CLOUDS, SPRAY, SMOKE, HAZE, AUDIO, CAMERA, LIVEFIRE,
+  WATER, CLOUDS, SKY, SPRAY, SMOKE, HAZE, AUDIO, CAMERA, LIVEFIRE,
 };
 
 // A deep clone captured BEFORE overrides are applied — the panel's "reset to default" baseline.
