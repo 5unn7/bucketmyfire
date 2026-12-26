@@ -52,6 +52,7 @@ export class Placement {
       // keeps the seed far enough in that the rendered centroid doesn't drift past the rim. No-op on square
       // maps (isInProvince → true).
       if (!this.world.isInProvince(x, z, provinceMargin)) continue;
+      if (this.world.builtAt(x, z) > 0.3) continue; // wildfires start in the bush, not on somebody's street
       const fuel = this.fuelAt(x, z);
       if (fuel <= 0) continue;
       if (rng() < fuel) return { x, z }; // accept in proportion to flammability
