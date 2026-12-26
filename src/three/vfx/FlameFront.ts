@@ -78,7 +78,7 @@ export class FlameFront {
       if (heat[i] < FLAMES.minHeat) continue;
       const x = ((i % nx) + 0.5) * cs - halfX;
       const z = (((i / nx) | 0) + 0.5) * cs - halfZ;
-      this.order[cells++] = Math.round((x - eye.x) ** 2 + (z - eye.z) ** 2) * 65536 + i; // distance first, cell in the low bits
+      this.order[cells++] = Math.round((x - eye.x) ** 2 + (z - eye.z) ** 2) * CELL_BITS + i; // distance first, cell in the low bits
       wanted += FLAMES.perCell;
     }
     const near = this.order.subarray(0, cells);
@@ -95,7 +95,7 @@ export class FlameFront {
     // Written far to near, so near flames cover the ones behind.
     let n = 0;
     for (let k = used - 1; k >= 0; k--) {
-      const i = near[k] % 65536;
+      const i = near[k] % CELL_BITS;
       const h = heat[i];
       for (let t = 0; t < this.shares[k]; t++) {
         const r = hash(i * 7 + t * 131);
@@ -120,6 +120,8 @@ export class FlameFront {
     }
   }
 }
+
+const CELL_BITS = 2 ** 20; // room for the largest fire grid beside a distance in one double
 
 function hash(n: number): number {
   const s = Math.sin(n * 12.9898 + 4.1) * 43758.5453;

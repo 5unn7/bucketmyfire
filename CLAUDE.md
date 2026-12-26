@@ -111,7 +111,7 @@ Three escalating levels (use the cheapest that catches your bug class):
    "MCP Playwright browser is locked" workaround (vite preview + temp `playwright-core`).
 
 The full pure-Node gate is **`npm run verify`** — now **11** gates: campaign · crash · voice ·
-feel · world · coach · **province** · **livefire** · ui · **contrast** · tokens.
+feel · world · area · coach · **province** · **livefire** · ui · **contrast** · tokens.
 **`npm run verify:all`** adds the headless render/shader smoke (`verify:render`). All are wired
 into `deploy.yml`, so a red gate blocks the deploy. New since the old list:
 **`verify:province`** (the open-world dispatch mode stays winnable), **`verify:livefire`** (the
@@ -242,6 +242,13 @@ grows the chosen region. **Four regions ship now:** `saskatchewan` (the primary,
 playfield, with `terrain` + `card`), plus `british-columbia`, `alberta`, and `ontario` (geography fleshed
 out to varying depth). **The old `world/regions.ts` + `world/terrainProfile.ts` + `world/maps/saskatchewan-true.ts`
 are DELETED** — do not reference them; add a map under `maps/`, not to those. See the `bmf-map` skill.
+
+**`maps/la-ronge` is the one map at REAL distances** (10 km across, 1u = 1.21 m; `geo.realKm` + `geo.raster`). Its ground, shoreline,
+tree cover, roads and buildings are baked from public data by `scripts/geo/` into `public/maps/la-ronge.bin` (credits beside it), fetched by
+`maps/loadMap.ts` before `new World()`, and read through `maps/groundRaster.ts` behind the same locked World API (`world.raster` is set).
+Nothing on it is built whole: `render/TileStream.ts` loads land (`streamedGround`), town (`surveyedTown`) and trees (`streamedTrees`)
+around the camera within `STREAMED.budgetMs` a frame, and the data runs 3 km past the border so no edge shows. Real-size trees and
+buildings (`render/realScale.ts`) are always on there. Gate: `npm run verify:area`. Every other map takes the old path unchanged.
 
 ### The sim boundary (architecture invariant — hold it)
 

@@ -25,6 +25,7 @@ export interface TreeRingOptions {
   heightAt: (x: number, z: number) => number; // world terrain surface Y (place each trunk base on the ground)
   species?: TreeSpecies; // optional tree look (card foliage) — defaults to the solid conifer
   sample: (x: number, z: number) => TreeSample; // biome sample at a WORLD xz — only its `treeTint` is used (band drives density)
+  stature?: { height: number; girth: number }; // size multipliers (real-size mode)
   rng: () => number; // seeded PRNG → a deterministic ring for a given world seed
   innerR?: number; // clear cutout radius (defaults to HOVER_RING.innerR)
   outerR?: number; // outer edge of the tree wall (defaults to HOVER_RING.outerR)
@@ -55,6 +56,7 @@ export function createTreeRing(opts: TreeRingOptions): TreeField {
     },
     rng: opts.rng,
     species: opts.species,
+    stature: opts.stature,
     burnable: false, // a controlled drill feature (the Low Hover Drill mission carries no fires) — not a burn target
   });
 

@@ -1239,6 +1239,7 @@ export const HOVER_RING = {
 // Procedural now (zero-asset); the factory is the swap point for a CC0 glTF later.
 export const FAUNA = {
   ungulatePer1000: 14, // moose+deer per (1000 units)² of land → sparse, like real encounters
+  ungulateMax: 90, // herd cap on maps at real distances
   mooseFraction: 0.4, // share of ungulates that are moose (rest deer)
   loonsPerLake: 3, // waterfowl floating on each lake
   wanderSpeed: 1.6, // ground-animal stroll speed (units/s)
@@ -1344,6 +1345,29 @@ export const HELIPAD = {
 // tier (adds ~7 texture taps/fragment — low stays fully procedural). Load-time (↻ reload to apply).
 // The realistic ground surface (meshes/groundSurface.ts). Colours are what the material looks like in neutral
 // light; the sun and sky do the rest.
+/** Maps at real distances: what is loaded around the helicopter, and how far out (units). */
+export const STREAMED = {
+  groundTile: 413.4375, // 500 m: side of a ground tile
+  groundLods: [
+    { within: 330, segments: 64 }, // ~6.5u triangles under the helicopter
+    { within: 1000, segments: 32 },
+    { within: 2150, segments: 12 }, // out to the fog
+  ],
+  skirt: 5, // how far a tile's edge hangs down to hide seams between levels of detail
+  waterSegments: 25, // lake cells per tile side (doubled close up)
+  treeTile: 400,
+  treeDensity: 2.2, // trees per area relative to the small maps (real forest is closer packed)
+  townDetail: 620, // full buildings within this, plain boxes with roofs beyond
+  townFar: 2100,
+  roadStep: 6, // spacing of a road's cross-sections
+  roadLift: 0.3,
+  asphalt: 0x4c4c4e,
+  budgetMs: 2.5, // building time per frame while flying, shared by land, town and trees
+  fireWindow: 256, // cells of the fire field drawn around the helicopter (3.4k units)
+  edgeSoft: 260, // past the border the air pushes back harder and harder over this distance
+  radarPixels: 640,
+} as const;
+
 export const GROUND = {
   tileTexels: { low: { brush: 512, bedrock: 256 }, high: { brush: 1024, bedrock: 512 } }, // painted once at load
   shadeTexels: 1536, // resolution of the tree-shade map along the world's long side
@@ -1378,6 +1402,17 @@ export const PRAIRIE = {
 
 // Card foliage (meshes/foliageCards.ts): branch cards per tree at each level, and how far out the
 // full tree is drawn before three crossed pictures of it take over.
+// Real-size mode (`?scale=real`, see render/realScale.ts). The helicopter is the ruler: the Bell 205's ~12.7 m
+// fuselage is drawn 10.5 units long, so 1 unit is about 1.2 m. These bring everything else up to it.
+export const REAL_SCALE = {
+  treeHeight: 2, // mean spruce ~6u (7.5 m) → ~12u (15 m), a mature boreal stand
+  treeGirth: 1.35, // boreal spruce are narrow spires, so the crown widens less than it rises
+  house: 1.6, // door ~1.4 m → ~2.2 m
+  block: 2, // storey ~1.6 m → ~3.1 m
+  cabin: 1.3, // door ~1.6 m → ~2.1 m
+  depot: 1.35, // the hangar becomes long enough for the helicopter
+} as const;
+
 export const TREE_CARDS = {
   low: { tiers: 6, perTier: 5, leafCards: 12, lodDist: 130 },
   high: { tiers: 9, perTier: 6, leafCards: 20, lodDist: 175 },

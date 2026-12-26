@@ -53,11 +53,11 @@ export class ProvinceMode {
   private ended = false;
   private outcome: 'none' | 'complete' | 'stooddown' = 'none'; // how the shift ended (win vs overrun)
 
-  constructor(seed: number, towns: readonly DispatchTown[], onboarding = false, endless = false) {
+  constructor(seed: number, towns: readonly DispatchTown[], onboarding = false, endless = false, patience = 1) {
     this.seed = seed;
     this.towns = towns;
     this.endless = endless;
-    this.state = new ProvinceState(towns.map((t) => t.ref));
+    this.state = new ProvinceState(towns.map((t) => t.ref), patience);
     // A brand-new pilot (career.onboarded false) flies the reactive teaching arc first; the open regime
     // is created at the handoff (so its first call lands AFTER teaching, via DispatchDirector startAt).
     this.onboard = onboarding ? new OnboardingScript(seed, towns) : null;
