@@ -247,7 +247,7 @@ are DELETED** — do not reference them; add a map under `maps/`, not to those. 
 tree cover, roads and buildings are baked from public data by `scripts/geo/` into `public/maps/la-ronge.bin` (credits beside it), fetched by
 `maps/loadMap.ts` before `new World()`, and read through `maps/groundRaster.ts` behind the same locked World API (`world.raster` is set).
 Nothing on it is built whole: `render/TileStream.ts` loads land (`streamedGround`), town (`surveyedTown`) and trees (`streamedTrees`)
-around the camera within `STREAMED.budgetMs` a frame, and the data runs 4 km past the border so no edge shows. Real-size trees and
+around the camera within `STREAMED.budgetMs` a frame, and the data runs 3 km past the border so no edge shows. Real-size trees and
 buildings (`render/realScale.ts`) are always on there. Gate: `npm run verify:area`. Every other map takes the old path unchanged.
 
 ### The sim boundary (architecture invariant — hold it)
