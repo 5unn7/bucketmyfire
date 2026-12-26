@@ -1,4 +1,4 @@
-import{a,i as s,b as n,c as i,d as r,e as p,D as f,s as h,w as l,O as d,g as c,h as m,n as g,j as b,t as u}from"./frontShell-lyHovx9W.js";a();s();n();i();r();p();v();const t=document.getElementById("game");if(t){const e=document.createElement("div");e.className="bmf-app front",e.innerHTML=f+y(),t.innerHTML="",t.appendChild(e),document.getElementById("fd-boot")?.remove(),h(e,13),l(e),e.querySelectorAll("[data-notify-shop]").forEach(o=>o.addEventListener("click",()=>d()))}function y(){return`
+import{a,i as s,b as n,c as i,d as r,e as p,D as f,s as h,w as l,R as d,h as c,j as m,r as b,l as g,t as u}from"./frontShell-DHil1QXz.js";a();s();n();i();r();p();v();const t=document.getElementById("game");if(t){const e=document.createElement("div");e.className="bmf-app front",e.innerHTML=f+y(),t.innerHTML="",t.appendChild(e),document.getElementById("fd-boot")?.remove(),h(e,13),l(e),e.querySelectorAll("[data-notify-shop]").forEach(o=>o.addEventListener("click",()=>d()))}function y(){return`
 ${c()}
 ${m("shop")}
 <div class="pad fhome">
@@ -15,7 +15,7 @@ ${m("shop")}
     <div class="fshop-art"><img src="/images/cardsbg/wearthefightbg.webp" alt="Wear the fight: the black BMF hoodie, its back print a helicopter bucket-drop over a burning ridge, floating in a misty boreal forest" /></div>
     <div class="fshop-scrim"></div>
     <div class="fshop-body">
-      <span class="fshop-ey">${g("shop")}First collection</span>
+      <span class="fshop-ey">${b("shop")}First collection</span>
       <h2 class="fshop-h">The doors open soon.</h2>
       <p class="fshop-sub">Leave your email and you'll be the first one through. One message when the
         gear drops, nothing else.</p>
@@ -23,7 +23,7 @@ ${m("shop")}
     </div>
   </section>
 
-  ${b()}
+  ${g()}
 </div>
 ${u("shop")}`}function v(){if(document.getElementById("fd-shop-css"))return;const e=document.createElement("style");e.id="fd-shop-css",e.textContent=`
 .bmf-app.front .fshop-hero { padding: 2px 2px 0; }
