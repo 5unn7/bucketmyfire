@@ -50,6 +50,8 @@ import { FireHeadMarkers } from './vfx/FireHeadMarkers';
 import { SmokePlume } from './vfx/SmokePlume';
 import { SmokeColumns, type Smoke, type SkyLights } from './vfx/SmokeColumns';
 import { FlameFront } from './vfx/FlameFront';
+import { RotorVortices } from './vfx/RotorVortices';
+import { createSheen } from './meshes/sheen';
 import { smokeSheets } from './vfx/smokeBake';
 import { Embers } from './vfx/Embers';
 import { AmbientEmbers } from './vfx/AmbientEmbers';
@@ -88,7 +90,7 @@ import { seedFires, structurePlan, crewZones, resolveCrewZone, igniteFromPlaceme
 import { ProvinceMode, type TownPin, type ShiftResult } from './province/ProvinceMode';
 import { provinceTownRefs } from './province/buildProvince';
 import { markFlown as markProvinceFlown, recordShift as recordProvinceShift, type ShiftSummary } from './province/career';
-import { WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, resolveHeliClass } from './config';
+import { WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass } from './config';
 
 // Instrument calibration factors (world units → real-world HUD units). Derived from
 // the FLIGHT caps so the gauges stay consistent if those are retuned.
@@ -165,11 +167,20 @@ export class Game {
   private readonly frame = new FrameContext(); // shared time/wind/sun uniform bus (B0)
   private readonly ripples = new Ripples(); // 8-slot water ripple pool (B1)
   private readonly spray = new WaterSpray(); // pooled water-drop spray (B4/C2)
+  private readonly airLevel = fxLevel('air');
+  private vortices: RotorVortices | null = null; // vapour off the rotor tips in hard turns
+  private rotorLoad = 0; // 0..1 eased: how hard the rotor is pulling (bank or flare, at speed)
+  private rotorSize = { of: null as THREE.Object3D | null, radius: 6 }; // measured off whichever model is on
+  private readonly rotorHub = new THREE.Vector3();
+  private readonly vapourLight = new THREE.Color();
+  private readonly white = new THREE.Color();
+  /** The hot plume behind the engine, bent into the picture by the composer. */
+  readonly exhaust = { from: new THREE.Vector3(), to: new THREE.Vector3(), heat: 0 };
   private readonly smoke: Smoke; // pooled smoke over every fire
   private readonly flames: FlameFront | null; // flames over the whole burning area; null = the simple ones per fire
   private readonly embers = new Embers(); // pooled per-fire sparks/embers (cinematic layer)
   private readonly ambientEmbers = new AmbientEmbers(); // subtle drifting amber motes around the camera
-  private readonly audio = new HeliAudio(); // procedural rotor drone + scoop/drop/win SFX
+  private readonly audio = new HeliAudio(fxLevel('air')); // rotor drone, wind + scoop/drop/win SFX
   private readonly lakes: Lake[] = [];
   // C3: engine-agnostic fire sim (owns fire state as numbers) + a FIXED pool of fire
   // meshes synced to its active fires each frame (no runtime scene add/remove → no
@@ -986,7 +997,12 @@ export class Game {
 
     // Helicopter + the bucket slung beneath it on a rope. The selected model (if any)
     // swaps in behind the procedural hero; unknown ids fall back to the Bell 205A-1.
-    this.heli = createHelicopter(this.heliId);
+    const sheenLevel = fxLevel('sheen', tier.current.name);
+    this.heli = createHelicopter(
+      this.heliId,
+      this.realSky && sheenLevel !== 'off' ? createSheen(this.realSky, (this.scene.fog as THREE.Fog).color, this.sun.color, sheenLevel) : undefined,
+    );
+    if (this.airLevel !== 'off') this.scene.add((this.vortices = new RotorVortices(this.airLevel)).mesh);
     this.scene.add(this.heli.group);
     const p = this.heliSim.position;
     this.bucketSim = new BucketSim(p.x, p.y, p.z);
@@ -1973,8 +1989,9 @@ export class Game {
     const heatProx = Math.max(0, 1 - this.nearestFireDist(hp.x, hp.z, activeFires) / CAMERA.rumbleHeatDist);
     const rumble = this.heliSim.crashing
       ? 0.8
-      : this.wash.surface * CAMERA.rumbleWash + heatProx * CAMERA.rumbleHeat;
+      : this.wash.surface * CAMERA.rumbleWash + heatProx * CAMERA.rumbleHeat + this.rotorLoad * AIR.shudder;
     this.chase.update(dt, this.heliSim.position, this.heliSim.yaw, this.input.look, armBombing, spool, speed01, visualBank, rumble);
+    this.updateAir(dt);
     this.realSky?.update(this.frame.uSunDir.value, this.chase.camera, this.scene);
     this.skyDome.position.copy(this.chase.camera.position); // keep the sky centered on the eye
     // Ambient amber motes drift in the air around the eye and thicken near a blaze (atmosphere).
@@ -2300,9 +2317,55 @@ export class Game {
       scooping,
       dropping,
       won: this.won,
+      load: this.rotorLoad,
       rpm: this.rotorRpm, // cold-start spool: the drone winds up with the rotor
       engineHolding: !this.engineStarted && this.hud.engineHold, // crank only sounds while START is held
     });
+  }
+
+  /** What the air does round the aircraft: rotor load (sound, shudder), tip vapour and the exhaust plume. */
+  private updateAir(dt: number): void {
+    if (this.airLevel === 'off') return;
+    const sim = this.heliSim;
+    const { smoothstep } = THREE.MathUtils;
+    const speed01 = Math.min(1, sim.speed / FLIGHT.maxSpeed);
+    const pull = Math.max(smoothstep(Math.abs(sim.bank), ...AIR.loadBank), smoothstep(sim.pitch, ...AIR.loadPull));
+    const want = this.engineStarted && !sim.crashing && !this.lost ? pull * smoothstep(speed01, 0.35, 0.8) : 0;
+    this.rotorLoad += (want - this.rotorLoad) * Math.min(1, AIR.loadEase * dt);
+
+    const { group, rotor } = this.heli;
+    group.updateMatrixWorld();
+    const model = rotor.children[0] ?? null;
+    if (model && this.rotorSize.of !== model) {
+      // Blade reach: the longest horizontal half-side of the rotor in its own frame, whatever way it is turned now.
+      const turned = rotor.rotation.y;
+      rotor.rotation.y = 0;
+      const pose = group.quaternion.clone();
+      group.quaternion.identity();
+      group.updateMatrixWorld(true);
+      const size = new THREE.Box3().setFromObject(rotor).getSize(new THREE.Vector3());
+      group.quaternion.copy(pose);
+      rotor.rotation.y = turned;
+      group.updateMatrixWorld(true);
+      this.rotorSize = { of: model, radius: Math.max(size.x, size.z) / 2 };
+    }
+    const R = this.rotorSize.radius;
+    const { sun, hemi } = this;
+    this.vapourLight.copy(sun.color).multiplyScalar(sun.intensity * 0.32);
+    for (const c of ['r', 'g', 'b'] as const) this.vapourLight[c] += hemi.color[c] * hemi.intensity * 0.6;
+    this.rotorHub.setFromMatrixPosition(rotor.matrixWorld);
+    // Mist scatters every colour alike: keep the brightness of the light but only part of its tint.
+    const { r, g, b } = this.vapourLight;
+    this.vapourLight.lerp(this.white.setScalar(Math.max(r, g, b)), 0.65);
+    this.vortices?.update(dt, this.rotorHub, R, group.quaternion, this.rotorLoad, this.wind.vx * FLIGHT.windSpeed, this.wind.vz * FLIGHT.windSpeed, this.chase.camera.position, this.vapourLight);
+
+    // Hot gas leaves the pipe behind the mast, streams aft and is left behind by the airspeed.
+    this.exhaust.heat = this.airLevel === 'high' ? this.rotorRpm : 0;
+    this.exhaust.from.set(rotor.position.x - R * 0.34, rotor.position.y - R * 0.13, 0).applyMatrix4(group.matrixWorld);
+    this.exhaust.to
+      .set(-AIR.exhaustLength * (0.6 + 0.4 * speed01), AIR.exhaustLength * 0.25 * (1 - speed01), 0)
+      .applyQuaternion(group.quaternion)
+      .add(this.exhaust.from);
   }
 
   /** Execute one reactive-beat action — the thin Game-side bridge from the pure director to the

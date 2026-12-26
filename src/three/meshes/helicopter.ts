@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { swapInModel } from './heliModels';
+import type { Sheen } from './sheen';
 
 /**
  * Procedural HIGH-POLY Bell 205A-1 — the civilian single-engine derivative of the
@@ -49,7 +50,7 @@ export interface HelicopterMesh {
   bankSign: number;
 }
 
-export function createHelicopter(heliId?: string): HelicopterMesh {
+export function createHelicopter(heliId?: string, sheen?: Sheen): HelicopterMesh {
   const group = new THREE.Group();
   group.name = 'helicopter';
 
@@ -288,7 +289,7 @@ export function createHelicopter(heliId?: string): HelicopterMesh {
   // Try to swap in the selected downloaded glTF behind this same contract; the
   // procedural model above stays visible as the instant fallback if the load fails
   // (or if the chosen heli has no model — it falls back to the hero Bell 205A-1).
-  swapInModel(heli, heliId);
+  swapInModel(heli, heliId, undefined, sheen);
   return heli;
 }
 

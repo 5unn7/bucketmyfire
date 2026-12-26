@@ -5,8 +5,9 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { QualityTier } from '../render/QualityTier';
-import { POSTFX, GRADE, GODRAYS, HAZE } from '../config';
-import { createGodRaysShader } from './GodRaysPass';
+import { AIR, POSTFX, GRADE, GODRAYS, HAZE } from '../config';
+import { SunBeams } from './SunBeams';
+import { fxLevel } from '../render/fxSettings';
 import { createHeatHazeShader } from './HeatHaze';
 
 /** A fire the heat-haze pass shimmers over — a world-space point + its 0..1 heat. */
@@ -14,6 +15,13 @@ export interface HazeSource {
   x: number;
   y: number;
   z: number;
+  heat: number;
+}
+
+/** Hot gas trailing from the engine pipe: world-space ends of the plume, half-widths there, and 0..1 heat. */
+export interface ExhaustPlume {
+  readonly from: THREE.Vector3;
+  readonly to: THREE.Vector3;
   heat: number;
 }
 
@@ -30,7 +38,7 @@ export interface LensState {
 /**
  * Post-process chain (Track B3 + cinematic lens). A thin wrapper over an EffectComposer:
  *
- *   RenderPass → [GodRaysPass] → UnrealBloomPass → OutputPass(ACES tonemap + sRGB) → [HeatHaze] → GradePass
+ *   RenderPass → [SunBeams] → UnrealBloomPass → OutputPass(ACES tonemap + sRGB) → [HeatHaze] → GradePass
  *
  * Bloom is the glow that makes the emissive fires and sun halo bloom; the **GradePass** is
  * the "lens" — a teal-orange color grade (cool shadows, warm highlights), a vignette, and
@@ -117,7 +125,7 @@ export class Composer {
   private readonly composer: EffectComposer | null;
   private renderPass: RenderPass | null = null; // stored so an in-place mission switch can re-aim it
   private readonly grade: ShaderPass | null = null;
-  private readonly godrays: ShaderPass | null = null;
+  private readonly beams: SunBeams | null = null;
   private readonly haze: ShaderPass | null = null;
   private aspect = 1;
   // Reusable scratch (no per-frame allocation) for projecting the sun + fires to screen space.
@@ -156,16 +164,9 @@ export class Composer {
     this.renderPass = new RenderPass(scene, camera);
     this.composer.addPass(this.renderPass);
 
-    // God-rays first (operating on the lit HDR scene) so the shafts then bloom + tonemap with
-    // everything else. Tier-gated automatically: this whole composer only exists on med/high —
-    // and HIGH bakes the fuller 48-step march at construction (a load-time pick, never recompiled).
-    if (GODRAYS.enabled) {
-      const godrays = new ShaderPass(
-        createGodRaysShader(tier.current.name === 'high' ? GODRAYS.samplesHigh : GODRAYS.samples),
-      );
-      this.composer.addPass(godrays);
-      this.godrays = godrays;
-    }
+    // Sunbeams first, on the lit HDR scene, so they bloom and tone-map with everything else.
+    const beams = fxLevel('beams', tier.current.name);
+    if (beams !== 'off') this.composer.addPass((this.beams = new SunBeams(beams)));
 
     this.composer.addPass(
       new UnrealBloomPass(size, POSTFX.bloomStrength, POSTFX.bloomRadius, POSTFX.bloomThreshold),
@@ -228,6 +229,7 @@ export class Composer {
     sunDir?: THREE.Vector3,
     fires?: readonly HazeSource[],
     lens?: LensState,
+    exhaust?: ExhaustPlume,
   ): void {
     if (this.composer) {
       const now = performance.now() * 0.001;
@@ -242,8 +244,11 @@ export class Composer {
           u.uVigPulse.value = lens.vignettePulse;
         }
       }
-      if (this.godrays && sunDir) this.updateSunRays(camera, sunDir);
-      if (this.haze) this.updateHaze(camera, now, fires);
+      if (this.beams && sunDir) this.updateSunRays(camera, sunDir, now);
+      if (this.haze) {
+        this.updateHaze(camera, now, fires);
+        this.updateExhaust(camera, exhaust);
+      }
       this.composer.render();
     } else {
       renderer.render(scene, camera);
@@ -279,10 +284,25 @@ export class Composer {
     for (let i = n; i < slots.length; i++) slots[i].w = 0; // disable the unused tail
   }
 
+  /** Project the exhaust plume to screen space; off when it is behind the eye or too far to see. */
+  private updateExhaust(camera: THREE.Camera, plume?: ExhaustPlume): void {
+    const { uJet, uJetSize } = this.haze!.uniforms;
+    const size = uJetSize.value as THREE.Vector3;
+    size.z = 0;
+    if (!plume || plume.heat <= 0) return;
+    const dist = plume.from.distanceTo(camera.position);
+    if (dist > 120) return;
+    const a = this.hazePt.copy(plume.from).project(camera);
+    const b = this.hazeToFire.copy(plume.to).project(camera);
+    if (a.z > 1 || b.z > 1) return;
+    (uJet.value as THREE.Vector4).set(a.x * 0.5 + 0.5, a.y * 0.5 + 0.5, b.x * 0.5 + 0.5, b.y * 0.5 + 0.5);
+    const perUnit = camera.projectionMatrix.elements[5] / (2 * dist); // world units → screen heights
+    size.set(AIR.exhaustWidth[0] * perUnit, AIR.exhaustWidth[1] * perUnit, AIR.exhaust * plume.heat * Math.min(1, 40 / dist));
+  }
+
   /** Project the (distant) sun to screen UV and fade the shafts when it's off-screen / below the
    *  horizon / behind the camera. No allocation — reuses scratch vectors. */
-  private updateSunRays(camera: THREE.Camera, sunDir: THREE.Vector3): void {
-    const u = this.godrays!.uniforms;
+  private updateSunRays(camera: THREE.Camera, sunDir: THREE.Vector3, now: number): void {
     // A far point along the sun direction from the eye, projected to NDC → its screen position.
     this.sunWorld.copy(sunDir).multiplyScalar(5000).add(camera.position);
     camera.getWorldDirection(this.camFwd);
@@ -290,7 +310,6 @@ export class Composer {
     this.sunWorld.project(camera);
     const sx = this.sunWorld.x * 0.5 + 0.5;
     const sy = this.sunWorld.y * 0.5 + 0.5;
-    u.uSunPos.value.set(sx, sy);
 
     // Fade out when the sun sets below the horizon, drops behind the camera, or drifts well
     // outside the frame (so the shafts never pop on/off).
@@ -299,6 +318,6 @@ export class Composer {
     const dy = Math.max(0, -sy, sy - 1);
     const off = Math.hypot(dx, dy);
     const edge = 1 - THREE.MathUtils.smoothstep(off, 0, 0.6);
-    u.uIntensity.value = inFront ? above * edge : 0;
+    this.beams!.aim(sx, sy, inFront ? above * edge : 0, this.aspect, now);
   }
 }

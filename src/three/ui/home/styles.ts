@@ -1060,7 +1060,8 @@ const CSS = `
   border-radius:var(--r-xl); box-shadow:var(--shadow-card), inset 0 1px 0 rgba(255,255,255,0.05); padding:18px 18px 16px; }
 .bmf-app .modal.danger .modal-card{ border-color:var(--warm-stroke); box-shadow:var(--shadow-card), 0 0 26px var(--warn-16); }
 /* a phone has no room for the hint beside three levels: names only, so every effect fits without scrolling */
-@media (max-width:480px){ .bmf-app .fxrow .s{ display:none; } .bmf-app .fxrow .ic{ display:none; } }
+@media (max-width:480px){ .bmf-app .fxrow{ padding:5px 2px; } .bmf-app .fxrow .s,.bmf-app .fxrow .ic{ display:none; } }
+@media (min-width:760px){ .bmf-app .modal-card:has(.fxgrid){ max-width:760px; } .bmf-app .fxgrid{ display:grid; grid-template-columns:1fr 1fr; column-gap:28px; } }
 .bmf-app .modal-head{ display:flex; align-items:flex-start; gap:11px; margin-bottom:13px; }
 .bmf-app .modal-head .mglyph{ width:34px; height:34px; flex:0 0 auto; display:grid; place-items:center; border-radius:var(--r-sm); border:1px solid var(--warm-stroke);
   background:radial-gradient(circle at 40% 30%, var(--warm-38), rgba(10,12,14,0.9)); color:var(--ember-hi); }
