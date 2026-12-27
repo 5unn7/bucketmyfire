@@ -313,6 +313,12 @@ export class Input {
     }, ms);
   }
 
+  /** Free flight has nothing to drop, so it has no DROP button. */
+  setDropVisible(on: boolean): void {
+    if (this.dropBtn) this.dropBtn.style.visibility = on ? '' : 'hidden';
+    if (!on) this.btnDrop = false;
+  }
+
   /** Show/hide the DETACH (jettison-bucket) button. Game shows it on a water mission while a bucket is
    *  attached — press it to release the slung bucket; you then RTB to a base for a fresh one. */
   setDetachVisible(on: boolean): void {

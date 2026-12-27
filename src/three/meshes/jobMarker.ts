@@ -24,7 +24,7 @@ export class JobMarker {
     if (stop !== this.shown) {
       this.shown = stop;
       this.zone.group.visible = stop?.kind === 'land';
-      if (stop?.kind === 'land') this.zone.group.position.set(stop.x, this.groundAt(stop.x, stop.z), stop.z);
+      if (stop?.kind === 'land') this.zone.group.position.set(stop.x, stop.y ?? this.groundAt(stop.x, stop.z), stop.z);
       [stop, after].forEach((s, k) => {
         const ring = this.rings[k];
         ring.visible = s?.kind === 'gate';

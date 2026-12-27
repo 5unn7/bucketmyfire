@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import type { World } from '../World';
 import type { CityData } from '../maps/cityData';
+import type { CitySolids } from '../sim/CitySolids';
 
 /**
  * The shapes everyone knows Vancouver by, which outlines and heights alone can't give: the Lions Gate suspension bridge,
  * the sails of Canada Place and the Science World dome. Their places and sizes are the real ones.
  */
-export function createVancouverLandmarks(world: World, city: CityData): THREE.Group {
+export function createVancouverLandmarks(world: World, city: CityData, solids: CitySolids): THREE.Group {
   const group = new THREE.Group();
   group.name = 'city-landmarks';
   const steel = new THREE.MeshStandardMaterial({ color: 0x6f9a7c, roughness: 0.6, metalness: 0.2 });
@@ -55,6 +56,7 @@ export function createVancouverLandmarks(world: World, city: CityData): THREE.Gr
         const foot = Math.min(world.groundHeightAt(p.x, p.z), 0) - 2;
         box(p.x, (TOP + foot) / 2, p.z, 3.6, TOP - foot, 2.6, yaw);
         box(p.x, 1, p.z, 9, 6, 8, yaw);
+        solids.box(p.x, p.z, 1.8, 1.3, yaw, foot, TOP);
       }
     }
     for (const q of [0, MAIN]) {
@@ -79,16 +81,27 @@ export function createVancouverLandmarks(world: World, city: CityData): THREE.Gr
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.4, 32, 12), new THREE.MeshStandardMaterial({ color: 0xb4b0a6, roughness: 0.9 }));
   mast.position.set(917, 16 + 103 + world.groundHeightAt(924, 3565), 3573); // holds up the Harbour Centre lookout, which the data leaves floating
   group.add(mast);
+  solids.box(917, 3573, 4, 4, 0, 0, mast.position.y + 16);
   const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), steel, boxes.length);
   boxes.forEach((m, i) => inst.setMatrixAt(i, m));
   inst.castShadow = true;
   inst.computeBoundingSphere();
   group.add(inst);
 
-  group.add(sails(new THREE.Vector3(915, 11.6, 3246), new THREE.Vector3(1112, 11.6, 3136)));
+  const [from, to] = [new THREE.Vector3(915, 11.6, 3246), new THREE.Vector3(1112, 11.6, 3136)];
+  group.add(sails(from, to));
+  const line = Math.atan2(from.z - to.z, to.x - from.x);
+  for (let s = 0; s < 5; s++) {
+    const p = from.clone().lerp(to, (s + 0.5) / 5);
+    solids.box(p.x, p.z, 11, 14, line, 0, 18);
+    solids.box(p.x, p.z, 4, 11, line, 0, 27);
+  }
   const dome = new THREE.Mesh(new THREE.IcosahedronGeometry(19.5, 3), new THREE.MeshStandardMaterial({ color: 0xc9d2d8, roughness: 0.22, metalness: 0.75, flatShading: true }));
   dome.position.set(1415, 24, 4616);
   dome.name = 'science-world';
+  solids.box(1415, 4616, 16, 9, 0, 0, 34);
+  solids.box(1415, 4616, 9, 16, 0, 0, 34);
+  solids.box(1415, 4616, 9, 9, Math.PI / 4, 0, 42);
   group.add(dome);
   return group;
 }

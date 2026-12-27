@@ -12,7 +12,7 @@ export interface Stop {
   kind: 'land' | 'gate' | 'fire';
   x: number;
   z: number;
-  y?: number; // gates hang in the air
+  y?: number; // gates hang in the air, rooftops stand above the street
   facing?: number; // gates: heading through it
   label: string;
 }
@@ -36,6 +36,7 @@ export interface Place {
 /** What the board needs to know about the land. */
 export interface JobLand {
   places: readonly Place[];
+  roofs?: readonly { x: number; y: number; z: number }[]; // towers with room to land
   roads: readonly { name: string; pts: readonly { x: number; z: number }[] }[];
   groundAt(x: number, z: number): number;
   landable(x: number, z: number): boolean; // dry, and level enough for the skids
@@ -132,7 +133,7 @@ export class JobBoard {
     let there = false;
     if (s.kind === 'gate') there = far(f, s) < J.gateRadius && Math.abs(f.y - s.y!) < J.gateRadius;
     else if (s.kind === 'land') {
-      this.hold = f.landed && far(f, s) < J.landRadius ? this.hold + dt / J.holdSec : 0;
+      this.hold = f.landed && far(f, s) < J.landRadius && (s.y === undefined || Math.abs(f.y - s.y) < 6) ? this.hold + dt / J.holdSec : 0;
       there = this.hold >= 1;
     } else if ((this.look -= dt) <= 0) {
       this.look = 0.5;
@@ -215,15 +216,23 @@ export class JobBoard {
 
   /** Someone hurt on a summit or a highway, and the nearest base to take them to. */
   private medevac(f: { x: number; z: number }): Job | null {
-    const from = this.rng() < 0.5 ? (this.summit(f) ?? this.roadside(f)) : (this.roadside(f) ?? this.summit(f));
+    const from: { x: number; y?: number; z: number; title: string; call: string } | null = this.rooftop(f) ?? (this.rng() < 0.5 ? (this.summit(f) ?? this.roadside(f)) : (this.roadside(f) ?? this.summit(f)));
     if (!from) return null;
     const to = this.place(from, 200, true);
     if (!to) return null;
     const stops: Stop[] = [
-      { kind: 'land', x: from.x, z: from.z, label: 'Land and pick up the patient' },
+      { kind: 'land', x: from.x, z: from.z, y: from.y, label: from.y !== undefined ? 'Land on the roof and pick up the patient' : 'Land and pick up the patient' },
       { kind: 'land', x: to.x, z: to.z, label: `Fly the patient to ${to.name}` },
     ];
     return { kind: 'medevac', title: from.title, call: from.call, stops, pay: this.price('medevac', f, stops), limit: this.limit(f, stops) };
+  }
+
+  /** In a city, most rescues are off a tower. */
+  private rooftop(f: { x: number; z: number }): { x: number; y: number; z: number; title: string; call: string } | null {
+    const near = (this.land.roofs ?? []).filter((r) => far(r, f) > J.near * 0.4 && far(r, f) < J.far);
+    if (!near.length || this.rng() > 0.65) return null;
+    const r = near[Math.floor(this.rng() * near.length)];
+    return { ...r, title: 'Rooftop rescue', call: `Worker hurt on a tower roof, near ${this.nearest(r)}. The lifts are out.` };
   }
 
   private summit(f: { x: number; z: number }): { x: number; z: number; title: string; call: string } | null {

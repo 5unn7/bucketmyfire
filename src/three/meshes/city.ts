@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { World } from '../World';
 import { CITY } from '../config';
-import { KIND, type CityBuilding, type CityData, type CityDeck } from '../maps/cityData';
+import { KIND, roofPlant, type CityBuilding, type CityData, type CityDeck } from '../maps/cityData';
+import type { CitySolids } from '../sim/CitySolids';
 import type { FrameContext } from '../render/FrameContext';
 import { TileStream } from '../render/TileStream';
 import { createVancouverLandmarks } from './cityLandmarks';
@@ -12,7 +13,7 @@ import { mkRng } from './buildingKit';
  * Close by, everything stands; further out only what still shows at that distance, so the skyline reaches the horizon
  * for a few thousand triangles. One material draws it all: windows are worked out per pixel, not modelled.
  */
-export function createCity(world: World, city: CityData, scene: THREE.Scene, frame: FrameContext): { update(x: number, z: number, budgetMs: number): boolean } {
+export function createCity(world: World, city: CityData, solids: CitySolids, scene: THREE.Scene, frame: FrameContext): { update(x: number, z: number, budgetMs: number): boolean } {
   const size = CITY.tile;
   const half = Math.ceil(world.raster!.half / size) * size;
   const n = Math.round((half * 2) / size);
@@ -25,8 +26,8 @@ export function createCity(world: World, city: CityData, scene: THREE.Scene, fra
     else byTile.set(k, [b]);
   }
   const material = facadeMaterial(frame);
-  scene.add(createVancouverLandmarks(world, city));
-  const decks = deckMesh(city.decks, world);
+  scene.add(createVancouverLandmarks(world, city, solids));
+  const decks = deckMesh(city.decks, world, solids);
   if (decks) scene.add(decks);
 
   const stream = new TileStream<THREE.Object3D>({
@@ -116,17 +117,15 @@ class Walls {
       const up = (B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x) < 0;
       this.index.push(q + i, q + (up ? j : k), q + (up ? k : j));
     }
-    if (lod === 0 && b.height > 14 && b.r > 7) this.plant(b, top, rnd, seed);
+    if (lod === 0) this.plant(b, top, seed);
   }
 
   /** Lift and cooling housing on a tower's roof. */
-  private plant(b: CityBuilding, top: number, rnd: () => number, seed: number): void {
-    const s = b.r * (0.26 + rnd() * 0.14);
-    const h = 2 + rnd() * 2.5;
-    const [ax, az] = [b.pts[2] - b.pts[0], b.pts[3] - b.pts[1]];
-    const len = Math.hypot(ax, az) || 1;
-    const [ux, uz] = [ax / len, az / len];
-    const corner = (i: number, k: number): [number, number] => [b.x + ux * s * i - uz * s * 0.7 * k, b.z + uz * s * i + ux * s * 0.7 * k];
+  private plant(b: CityBuilding, top: number, seed: number): void {
+    const p = roofPlant(b);
+    if (!p) return;
+    const h = p.tall;
+    const corner = (i: number, k: number): [number, number] => [p.x + p.ux * p.along * i - p.uz * p.across * k, p.z + p.uz * p.along * i + p.ux * p.across * k];
     const tint = new THREE.Color(CITY.flatRoofs[0]);
     const ring = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
     ring.forEach(([x, z], i) => {
@@ -272,7 +271,7 @@ totalEmissiveRadiance += cityLit * mix(vec3(1.0, 0.72, 0.4), vec3(0.9, 0.95, 1.0
 }
 
 /** Bridges and viaducts: road surface, edge beams, parapet, and piers down to the ground or the water. */
-function deckMesh(decks: readonly CityDeck[], world: World): THREE.Mesh | null {
+function deckMesh(decks: readonly CityDeck[], world: World, solids: CitySolids): THREE.Mesh | null {
   const pos: number[] = [];
   const col: number[] = [];
   const road = new THREE.Color(CITY.deckRoad);
@@ -308,6 +307,7 @@ function deckMesh(decks: readonly CityDeck[], world: World): THREE.Mesh | null {
         since = 0;
         for (const s of [-0.6, 0.6]) {
           const [x, z] = [c.x + across[i][0] * d.w * s, c.z + across[i][1] * d.w * s];
+          solids.box(x, z, 0.8, 0.8, 0, ground - 1, c.y - 1.7);
           for (let f = 0; f < 4; f++) {
             const o = [[-0.8, -0.8], [0.8, -0.8], [0.8, 0.8], [-0.8, 0.8]];
             const [a, b] = [o[f], o[(f + 1) % 4]];

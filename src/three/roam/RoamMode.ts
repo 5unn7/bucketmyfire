@@ -7,6 +7,9 @@ import { JobBoard, type JobEvent, type JobFrame, type JobLand, type Stop } from 
 import { StuntSim, type StuntFrame, type StuntKind } from './StuntSim';
 import { repairBill, type Savings } from './wallet';
 
+/** What a job hangs on the aircraft; nothing the rest of the time. */
+export type Rig = 'bucket' | 'cargo' | 'stretcher' | null;
+
 export interface RoamFrame extends StuntFrame, JobFrame {}
 
 export type RoamCue =
@@ -25,7 +28,7 @@ export interface RoamHud {
   job: { title: string; step: string; km: number; left: number; hold: number; pay: number } | null;
 }
 
-const NAMES: Record<StuntKind, string> = { low: 'Low pass', trees: 'Treetop run', skim: 'Water skim', canyon: 'Canyon run', spin: '360 spin', dive: 'Dive and pull out', bridge: 'Under the bridge', summit: 'Summit landing' };
+const NAMES: Record<StuntKind, string> = { low: 'Low pass', trees: 'Treetop run', skim: 'Water skim', canyon: 'Canyon run', spin: '360 spin', dive: 'Dive and pull out', bridge: 'Under the bridge', summit: 'Summit landing', roof: 'Rooftop landing' };
 export const dollars = (n: number): string => `$${Math.round(n).toLocaleString('en-CA')}`;
 const { town: TOWN } = ROAM;
 
@@ -42,6 +45,14 @@ export class RoamMode {
 
   get stop(): Stop | null {
     return this.jobs.stop;
+  }
+
+  /** The bucket for a fire; crates and patients from where they are picked up. */
+  get rig(): Rig {
+    const { active: job, at } = this.jobs;
+    if (job?.kind === 'fire') return 'bucket';
+    if (!job || at === 0) return null;
+    return job.kind === 'supply' ? 'cargo' : job.kind === 'medevac' ? 'stretcher' : null;
   }
 
   update(dt: number, f: RoamFrame): RoamCue[] {

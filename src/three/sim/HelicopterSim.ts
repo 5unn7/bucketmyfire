@@ -135,6 +135,20 @@ export class HelicopterSim {
   }
 
   /** Horizontal speed (units/s). */
+  /** Flew into something upright: put back outside it, and the speed into it thrown back. Returns that speed. */
+  hitWall(nx: number, nz: number, depth: number, bounce: number): number {
+    this.position.x += nx * depth;
+    this.position.z += nz * depth;
+    const into = -(this.vel.x * nx + this.vel.z * nz);
+    if (into <= 0) return 0;
+    const back = into * (1 + bounce);
+    this.vel.x += nx * back;
+    this.vel.z += nz * back;
+    this.prevVelX += nx * back; // not a manoeuvre: the airframe must not lean into it
+    this.prevVelZ += nz * back;
+    return into;
+  }
+
   /** Swap in a stronger (or weaker) airframe without touching how it is flying. */
   refit(cls: HeliClass): void {
     this.cls = cls;

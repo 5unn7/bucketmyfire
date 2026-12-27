@@ -3,8 +3,11 @@
  * what they say they pay for, and money survives saving, spending and a crash. Run: npm run verify:roam
  */
 import './nodeMaps';
-import { FLIGHT, HELI_CLASSES, ROAM } from '../src/three/config';
+import { CITY, FLIGHT, HELI_CLASSES, ROAM } from '../src/three/config';
 import { HelicopterSim } from '../src/three/sim/HelicopterSim';
+import { CitySolids } from '../src/three/sim/CitySolids';
+import { getCity } from '../src/three/maps/cityData';
+import { jobLand } from '../src/three/roam/jobLand';
 import { World } from '../src/three/World';
 import { getMap } from '../src/three/maps/registry';
 import { buildRoam, isRoamId, ROAM_MAPS } from '../src/three/roam/buildRoam';
@@ -27,15 +30,9 @@ for (const id of ROAM_MAPS) {
   const w = new World(def.seed, { regionId: id });
   let a = 11;
   const rng = (): number => (a = (a * 16807) % 2147483647) / 2147483647;
-  const land: JobLand = {
-    places: w.communities.map((c) => ({ name: c.name, x: c.x, z: c.z, base: c.kind === 'base' })),
-    roads: w.roads.filter((r) => r.name && r.pts.length > 2),
-    groundAt: (x, z) => w.groundHeightAt(x, z),
-    landable: (x, z) => !w.isOverWater(x, z) && w.slopeAt(x, z) < 0.8,
-    burnable: (x, z) => !w.isOverWater(x, z) && w.placement.fuelAt(x, z) > 0.35 && w.slopeAt(x, z) < 0.7,
-    waterNear: (x, z) => w.isScoopWaterWithin(x, z, 700),
-    inside: (x, z) => w.isInProvince(x, z),
-  };
+  const city = getCity(id);
+  const solids = city && new CitySolids(city, (x, z) => Math.max(w.groundHeightAt(x, z), (w.waterLevelAt(x, z) ?? -Infinity) + CITY.pier));
+  const land = jobLand(w, city, solids);
   const board = new JobBoard(land, rng);
   const jobs: { job: Job; from: { x: number; z: number } }[] = [];
   const silent: string[] = [];
@@ -88,6 +85,54 @@ for (const id of ROAM_MAPS) {
   }
 }
 
+// --- A real city is solid ---
+{
+  const w = new World(4242, { regionId: 'vancouver' });
+  const city = getCity('vancouver')!;
+  const t0 = performance.now();
+  const solids = new CitySolids(city, (x, z) => Math.max(w.groundHeightAt(x, z), (w.waterLevelAt(x, z) ?? -Infinity) + CITY.pier));
+  console.log(`       ${city.buildings.length} buildings laid out in ${(performance.now() - t0).toFixed(0)} ms`);
+  const S = CITY.solid;
+  const towers = city.buildings.filter((b) => b.height > 60 && b.base === 0 && b.r > 10 && Math.hypot(b.x - 400, b.z - 3300) < 900);
+  let [through, soft, steps, ms, runs] = [0, 0, 0, 0, 0];
+  for (const b of towers) {
+    for (let k = 0; k < 6; k++) {
+      // Straight at it from 160 u out, full throttle, 25 u above the street.
+      const h = new HelicopterSim(b.x, b.z);
+      const yaw = k * 1.047 + 0.2;
+      const y = w.groundHeightAt(b.x, b.z) + 25;
+      h.land(b.x - Math.cos(yaw) * 160, b.z + Math.sin(yaw) * 160, y);
+      h.yaw = yaw;
+      if (solids.wall(h.position.x, y, h.position.z, S.radius, S.tall)) continue; // starts inside a neighbour
+      runs++;
+      let blow = 0;
+      for (let t = 0; t < 12; t += DT) {
+        h.update(DT, { turn: 0, throttle: 1, lateral: 0, lift: 0 }, Math.max(y - 10, solids.roofUnder(h.position.x, h.position.z, h.position.y) ?? -Infinity)); // roofs hold it up, as in the game
+        const t1 = performance.now();
+        blow = Math.max(blow, solids.collide(h));
+        ms += performance.now() - t1;
+        steps++;
+        const inside = solids.wall(h.position.x, h.position.y, h.position.z, 0.1, S.tall);
+        if (inside && inside.depth > 1) through++;
+      }
+      if (blow < 8) soft++;
+    }
+  }
+  check(towers.length > 20 && through === 0, `no way through ${towers.length} downtown towers from any side (${through} frames inside a wall)`);
+  check(soft < runs * 0.1, `flying straight at one is a real blow (${runs - soft} of ${runs} runs)`);
+  check(ms / steps < 0.05, `wall check costs ${(ms / steps * 1000).toFixed(1)} microseconds a frame`);
+  const roofs = jobLand(w, city, solids).roofs!;
+  check(roofs.length > 60 && roofs.every((r) => solids.roofUnder(r.x, r.z, r.y + 1) === r.y && !solids.wall(r.x, r.y, r.z, S.radius, S.tall)), `${roofs.length} tower roofs have clear room to land`);
+  const lions = city.decks.filter((d) => /Lions Gate/.test(d.name)).sort((p, q) => q.pts.length - p.pts.length)[0];
+  const mid = Math.floor(lions.pts.length / 6) * 3;
+  const over = Array.from({ length: lions.pts.length / 3 }, (_, i) => i * 3).filter((i) => w.isOverWater(lions.pts[i], lions.pts[i + 2]));
+  const at = over[Math.floor(over.length / 2)] ?? mid;
+  const [bx, by, bz] = lions.pts.slice(at, at + 3);
+  check(solids.underBridge(bx, 15, bz) && !solids.wall(bx, 15, bz, S.radius, S.tall) && solids.clipped(bx, by - 4, bz, S.tall) && solids.roofUnder(bx, bz, by + 3) !== null, `Lions Gate Bridge: room to fly under, solid from below, road on top (${by.toFixed(0)} u up)`);
+  const homes = jobLand(w, city, solids).places.filter((p) => solids.top(p.x, p.z, 8) > -Infinity).map((p) => p.name);
+  check(homes.length === 0, `every stop has open ground${homes.length ? `: not ${homes}` : ''}`);
+}
+
 // --- Stunts ---
 const flat = (): number => 0;
 const base: StuntFrame = { x: 0, y: 200, z: 0, track: [1, 0], speed: 40, climb: 0, yaw: 0, agl: 200, over: 'open', landed: false, town: false, bridges: 0 };
@@ -112,6 +157,11 @@ const fly = (sim: StuntSim, secs: number, at: (t: number) => Partial<StuntFrame>
   check(fly(s, 5, () => ({ agl: 6, over: 'water' })).done.join() === 'skim', 'low over water is a skim');
   s.spoil();
   check(fly(s, 10, () => ({})).banked === 0, 'hitting something loses the pot');
+}
+{
+  const roof = { landed: true, roof: 100 };
+  const s = new StuntSim(flat);
+  check(fly(s, 4, (t) => (t < 1 ? {} : roof)).done.join() === 'roof' && fly(s, 4, (t) => (t < 1 ? {} : roof)).done.length === 0, 'landing on a tower pays once');
 }
 {
   const s = new StuntSim(flat);

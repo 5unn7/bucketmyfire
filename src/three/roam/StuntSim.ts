@@ -6,7 +6,7 @@ import { ROAM } from '../config';
 
 const S = ROAM.stunts;
 
-export type StuntKind = 'low' | 'trees' | 'skim' | 'canyon' | 'spin' | 'dive' | 'bridge' | 'summit';
+export type StuntKind = 'low' | 'trees' | 'skim' | 'canyon' | 'spin' | 'dive' | 'bridge' | 'summit' | 'roof';
 
 export interface StuntFrame {
   x: number;
@@ -20,6 +20,7 @@ export interface StuntFrame {
   agl: number; // above the ground or water
   over: 'water' | 'forest' | 'open';
   landed: boolean;
+  roof?: number; // standing on a building: its height above the street
   town: boolean; // over people: nothing counts here
   bridges: number; // clean passes so far this session
 }
@@ -50,7 +51,7 @@ export class StuntSim {
   private diveTop: number | null = null;
   private bridges = 0;
   private wasLanded = true;
-  private readonly summits = new Set<string>();
+  private readonly touched = new Set<string>();
 
   constructor(private readonly ground: (x: number, z: number) => number) {}
 
@@ -70,6 +71,7 @@ export class StuntSim {
     if (f.bridges > this.bridges) this.score('bridge', S.bridgePay * (f.bridges - this.bridges), news);
     this.bridges = f.bridges;
     if (f.landed && !this.wasLanded && this.isSummit(f)) this.score('summit', S.peakPay, news);
+    if (f.landed && !this.wasLanded && f.roof && f.roof >= S.roofLevel && this.fresh(f, 40)) this.score('roof', S.roofPay + f.roof * S.roofPer, news);
     this.wasLanded = f.landed;
     this.prevYaw = f.yaw;
     const spinning = Math.abs(this.turned) > Math.PI / 2; // a full turn outlasts comboSec, so one under way holds the combo open
@@ -170,9 +172,14 @@ export class StuntSim {
     for (let a = 0; a < 8; a++) {
       if (this.ground(f.x + Math.cos((a * Math.PI) / 4) * S.peakReach, f.z + Math.sin((a * Math.PI) / 4) * S.peakReach) > here + 4) return false;
     }
-    const key = `${Math.round(f.x / 300)},${Math.round(f.z / 300)}`;
-    if (this.summits.has(key)) return false;
-    this.summits.add(key);
+    return this.fresh(f, 300);
+  }
+
+  /** The first landing in this spot, to within `cell`. */
+  private fresh(f: StuntFrame, cell: number): boolean {
+    const key = `${cell}:${Math.round(f.x / cell)},${Math.round(f.z / cell)}`;
+    if (this.touched.has(key)) return false;
+    this.touched.add(key);
     return true;
   }
 }

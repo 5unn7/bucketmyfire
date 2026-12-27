@@ -605,6 +605,7 @@ export const FIREHEAD = {
 export interface HeliClass {
   id: string;
   hook: readonly [number, number]; // cargo hook in the airframe's own frame: [toward the nose, above the skids], under the rotor mast
+  side: readonly [number, number, number]; // where a stretcher rides outside the cabin: [toward the nose, up, out to the right]
   // --- Bucket payload (absolute) ---
   capacity: number; // litres the bucket holds (205 = half the Black Hawk)
   fillRate: number; // litres/sec while scooping (a bigger bucket fills a touch slower)
@@ -622,17 +623,17 @@ export interface HeliClass {
 
 export const HELI_CLASSES: Record<string, HeliClass> = {
   'bell-205a1': {
-    id: 'bell-205a1', hook: [2.4, 0.5], capacity: 100, fillRate: 45,
+    id: 'bell-205a1', hook: [2.4, 0.5], side: [2.2, 0.95, 1.75], capacity: 100, fillRate: 45,
     powerMul: 1.0, speedMul: 1.0, climbMul: 1.0, yawMul: 1.0, dragMul: 1.0, controlMul: 1.0, collectiveMul: 1.0,
     toughness: 1.0,
   },
   'bell-212': {
-    id: 'bell-212', hook: [1.1, 0.42], capacity: 150, fillRate: 55,
+    id: 'bell-212', hook: [1.1, 0.42], side: [1.6, 0.95, 1.75], capacity: 150, fillRate: 55,
     powerMul: 1.15, speedMul: 1.12, climbMul: 1.1, yawMul: 1.05, dragMul: 0.92, controlMul: 0.95, collectiveMul: 0.95,
     toughness: 1.15,
   },
   'uh-60': {
-    id: 'uh-60', hook: [2.4, 0.5], capacity: 200, fillRate: 70,
+    id: 'uh-60', hook: [2.4, 0.5], side: [2.4, 0.95, 1.9], capacity: 200, fillRate: 70,
     powerMul: 1.4, speedMul: 1.34, climbMul: 1.25, yawMul: 1.25, dragMul: 0.78, controlMul: 0.82, collectiveMul: 0.82,
     toughness: 1.3,
   },
@@ -1419,6 +1420,15 @@ export const CITY = {
   storey: 2.7, // 3.3 m
   windowLight: 0.8,
   smoke: 0.35, // sea air: clear days, blue mountains
+  solid: {
+    radius: 4.6, // how near a wall the rotor gets before it touches: a little kinder than the real disc
+    tall: 4.2,
+    step: 1.6, // a roof this much above the skids is still landed on, not hit
+    bounce: 0.35, // share of the speed into the wall that comes back
+    bridgeRoom: 11, // a bridge with less than this under it is no stunt
+    bridgeAgain: 20, // s before the same stunt pays again
+    eye: 7, // the camera never comes closer than this when a wall is behind you
+  },
   pier: 2.2, // a building over water starts this far above it
   walls: [
     [0x7fa096, 0x6f8c98, 0x9db8ae, 0x5f7a88, 0xa9bcc0, 0x7d9c8c, 0x55686f, 0x8fa8b4],
@@ -2181,6 +2191,9 @@ export const ROAM = {
     divePay: 350,
     bridgePay: 600,
     peakPay: 1000,
+    roofPay: 400, // landing on a tower, once each...
+    roofPer: 5, // ...and more for every unit of height
+    roofLevel: 40, // roofs lower than this above the street are just roofs
     peakLevel: 720, // a landing counts as a summit above here
     peakReach: 110, // nothing higher within this
     comboSec: 5, // the pot is banked after this long without a stunt
@@ -2194,6 +2207,8 @@ export const ROAM = {
     near: 900, // sites are picked this far from the pilot...
     far: 5200, // ...to this far
     landRadius: 16,
+    cargoLoad: 0.45, // slung supplies weigh this share of a full bucket
+    roofHeight: 45, // towers at least this tall get rooftop rescues
     gateRadius: 26,
     gates: 9,
     gateStep: 420,
