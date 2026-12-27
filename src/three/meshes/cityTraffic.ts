@@ -23,7 +23,7 @@ interface Car {
  * Cars on the real streets: a fixed number of them, always near the player, turning at random where streets meet.
  * One instanced mesh; a car left behind is simply put back on a street ahead of you.
  */
-export function createCityTraffic(world: World, city: CityData, scene: THREE.Scene, frame: FrameContext, count: number): { update(dt: number, x: number, z: number): void } {
+export function createCityTraffic(world: World, city: Pick<CityData, 'buildings' | 'decks'>, scene: THREE.Scene, frame: FrameContext, count: number): { update(dt: number, x: number, z: number): void } {
   const T = CITY.traffic;
   const lanes: Lane[] = [];
   const ends = new Map<string, number[]>();

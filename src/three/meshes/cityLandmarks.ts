@@ -7,7 +7,7 @@ import type { CitySolids } from '../sim/CitySolids';
  * The shapes everyone knows Vancouver by, which outlines and heights alone can't give: the Lions Gate suspension bridge,
  * the sails of Canada Place and the Science World dome. Their places and sizes are the real ones.
  */
-export function createVancouverLandmarks(world: World, city: CityData, solids: CitySolids): THREE.Group {
+export function createVancouverLandmarks(world: World, city: Pick<CityData, 'buildings' | 'decks'>, solids: CitySolids): THREE.Group {
   const group = new THREE.Group();
   group.name = 'city-landmarks';
   const steel = new THREE.MeshStandardMaterial({ color: 0x6f9a7c, roughness: 0.6, metalness: 0.2 });

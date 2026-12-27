@@ -1429,6 +1429,7 @@ export const CITY = {
     bridgeAgain: 20, // s before the same stunt pays again
     eye: 7, // the camera never comes closer than this when a wall is behind you
   },
+  yard: 22, // clear ground kept around a base's pad and hangar
   pier: 2.2, // a building over water starts this far above it
   walls: [
     [0x7fa096, 0x6f8c98, 0x9db8ae, 0x5f7a88, 0xa9bcc0, 0x7d9c8c, 0x55686f, 0x8fa8b4],

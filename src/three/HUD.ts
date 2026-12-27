@@ -27,6 +27,7 @@ import { Radar } from './hud/Radar';
 import { EndScreen } from './hud/EndScreen';
 import { EngineStart } from './hud/engineStart';
 import { MessageBar } from './hud/MessageBar';
+import { FLIGHT_TIPS, ROAM_TIPS } from './hud/tips';
 import { CoachOverlay } from './ui/coach/CoachOverlay';
 import type { CoachPrompt } from './ui/coach/CoachDirector';
 import { fmtTime, AIRFRAME_OK, personalize } from './hud/common';
@@ -459,6 +460,11 @@ export class HUD {
     this.radar.draw(s);
 
     if ((s.won || s.lost) && !this.endScreen.shown) this.endScreen.show(s);
+  }
+
+  /** Tips about fire only while there is a bucket to fight it with. */
+  setFireTips(on: boolean): void {
+    this.messages.tips = on ? FLIGHT_TIPS : ROAM_TIPS;
   }
 
   /** Free roam: hand the left panel over to money, jobs and stunts. */

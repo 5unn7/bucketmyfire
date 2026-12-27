@@ -699,7 +699,10 @@ export class Game {
         this.deferredBuild.push(this.streamers[2]);
       }
       const [loadLand, loadTown] = this.streamers;
-      const city = getCity(this.world.regionId);
+      const whole = getCity(this.world.regionId);
+      // The bases are ours, not the data's: whatever really stands there gives way to the pad and hangar.
+      const yards = [...this.landingPads, ...this.world.bases()];
+      const city = whole && { decks: whole.decks, buildings: whole.buildings.filter((b) => yards.every((p) => Math.hypot(b.x - p.x, b.z - p.z) > b.r + CITY.yard)) };
       if (city) {
         this.solids = new CitySolids(city, (x, z) => Math.max(this.world.groundHeightAt(x, z), (this.world.waterLevelAt(x, z) ?? -Infinity) + CITY.pier));
         const blocks = createCity(this.world, city, this.solids, this.scene, this.frame);
@@ -2340,7 +2343,7 @@ export class Game {
       water: this.water,
       waterMax: this.capacity,
       scooping, // bucket actively filling → the HUD glows the water bar so "keep dipping" reads
-      bucketDetached: this.payloadMode === 'water' && !this.bucketAttached, // jettisoned → water pod reads "NO BUCKET"
+      bucketDetached: !this.roam && this.payloadMode === 'water' && !this.bucketAttached, // jettisoned → water pod reads "NO BUCKET"
 
       health: this.healthSim.health,
       healthLow: this.healthSim.low,
@@ -2729,6 +2732,7 @@ export class Game {
     this.bucketFull = this.dumping = this.dropActive = false;
     this.dropMarker.hide();
     this.input.setDropVisible(rig === 'bucket');
+    this.hud.setFireTips(rig === 'bucket');
     const p = this.heliSim.position;
     this.bucketSim.parkAt(p.x, p.y - BUCKET3D.ropeLength, p.z);
   }

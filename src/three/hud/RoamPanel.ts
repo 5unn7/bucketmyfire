@@ -45,6 +45,7 @@ export class RoamPanel {
     this.shop = makeButton({ label: 'Workshop', size: 'sm', onClick: () => this.workshop() });
     this.go = makeButton({ label: hooks.travel?.label ?? '', size: 'sm', variant: 'secondary', onClick: () => hooks.travel?.go() });
     this.bar.appendChild(this.fill);
+    for (const b of [this.shop.el, this.go.el]) Object.assign(b.style, { padding: '0 9px', whiteSpace: 'nowrap' }); // side by side in a narrow column
     this.row.append(this.take.el, this.drop.el, this.shop.el, this.go.el);
     host.classList.add('show');
     host.replaceChildren(this.cash, this.pot, this.title, this.step, this.bar, this.row);

@@ -26,7 +26,7 @@ export class CitySolids {
   private free: { x: number; z: number } | null = null;
   private readonly grid = new Map<number, Solid[]>();
 
-  constructor(city: CityData, private readonly ground: (x: number, z: number) => number) {
+  constructor(city: Pick<CityData, 'buildings' | 'decks'>, private readonly ground: (x: number, z: number) => number) {
     for (const b of city.buildings) {
       const at = { x: b.x, z: b.z };
       this.put({ pts: b.pts, lo: b.base > 0 ? b.base : -Infinity, hi: b.height, deck: false, at });
