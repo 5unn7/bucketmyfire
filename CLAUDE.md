@@ -264,19 +264,22 @@ Three-touching gameplay layer. Keep new physics here, not inlined into `Game`.
 
 ### Flight model (the core "feel")
 
-`sim/HelicopterSim.ts` integrates velocity **manually** so the aircraft carries
-momentum. Helicopter-style steering: the pilot **yaws the nose directly** and applies
-variable throttle **along it** (thrust → velocity → drag bleed → hard speed cap), then
-the airframe banks into turns and pitches with throttle. The nose does **not** chase
-the velocity vector — that's deliberate, it's what keeps the chase camera stable.
+`sim/HelicopterSim.ts`: the stick tilts the **rotor disc**, the tilted disc pushes, drag pushes back. So the craft leans
+before it moves, takes about 4 s to reach speed, runs on when the stick is let go, and stick position sets speed. The
+fuselage swings after the disc (`pitch`/`bank`). The tail is a spring on the turn rate; turns at speed are flown by
+banking, with some skid. Descents gain speed, climbs cost it; a slow descent settles on the ground cushion; `Game.feelAir`
+feeds it rough air, rising air over fires and the swinging bucket. **Easy / Real** (`handling.ts`, `HANDLING` in config;
+Settings and the in-flight "?" panel) changes how much the craft helps, live. `verify:feel` holds the character
+(leans first, takes seconds to build, stops, cushions) and proves the real aircraft keeps up with the pace the missions are proven at.
+
+The nose does not chase the velocity vector beyond a slight weathervane: that keeps the chase camera stable.
 
 Altitude is a **real Y axis** now (the 2D build faked it). Collective is **AGL**: the
 altitude band rides `World.flightFloorAt`, so a full descent always bottoms out a fixed
 clearance above whatever's below (canopy over land, just-dipping over water). A full
 bucket flies **heavy** — `payloadRatio` shaves engine power / top speed / climb rate.
 
-Do **not** replace the integrator with `setVelocity(input * speed)` — that removes the
-inertia that is the whole point.
+Do **not** let input set velocity or acceleration directly: that removes the inertia that is the whole point.
 
 ### Bucket physics
 
@@ -407,17 +410,15 @@ adds a `@supabase/realtime-js` shared lobby for ghost pilots.
 ### Input
 
 `Input.ts` merges keyboard and on-screen touch behind one `read(): ControlState`
-(`turn`, `throttle`, `lift`, `drop`). Touch = bottom-left virtual joystick (turn +
-variable throttle) plus a right-hand ▲/▼/DROP cluster, built as pointer-captured DOM
-over the canvas. Keyboard = WASD/arrows (steer + throttle), Space/Shift (collective),
-E (drop); held keys are scaled below full deflection so desktop feels closer to the
-analog stick. Touch overrides keyboard when the stick is engaged.
+(`turn`, `throttle`, `lateral`, `lift`, `drop`). Touch = a left stick that centres itself under the thumb (turn +
+throttle) and a right pad (up/down = climb/descend, left/right = slide sideways), plus DROP. Keyboard = WASD/arrows,
+I/J (climb/descend), Q/E (slide), Space (drop). Touch overrides keyboard when engaged.
 
 ### Tuning
 
 `src/three/config.ts` is the **single source of gameplay + visual tuning** — ~30 blocks now:
 `WORLD3D`/`MAPGEO` (world size + true-shape mask: `unitsPerKm`, `worldSizeMin/Max`, `outlineBlendBand`,
-`offProvinceLevel`)/`TERRAIN`/`LAKE_SHAPE`/`STREAM`/`BIOMES` (world gen), `FLIGHT`/`WASH`/`BUCKET3D`
+`offProvinceLevel`)/`TERRAIN`/`LAKE_SHAPE`/`STREAM`/`BIOMES` (world gen), `FLIGHT`/`HANDLING`/`WASH`/`BUCKET3D`
 (physics feel), `FIRE3D`/`STRUCTURES`/`COMMUNITIES`/`ROADS` (fire + map), `MISSIONS`/`SCORE`
 (campaign mechanics + scoring), `QUALITY`/`POSTFX`/`GODRAYS`/`GRADE`/`FIRELIGHT`/`EMBERS`/`WATER`/
 `CLOUDS`/`SPRAY`/`SMOKE`/`HAZE` (visuals), `AUDIO`, `CAMERA`, `FAUNA`, `INSTRUMENTS`. Prefer

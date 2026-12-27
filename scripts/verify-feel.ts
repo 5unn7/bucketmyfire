@@ -19,7 +19,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { HelicopterSim, type FlightInput } from '../src/three/sim/HelicopterSim';
 import { BucketSim } from '../src/three/sim/BucketSim';
-import { HELI_CLASSES } from '../src/three/config';
+import { BUCKET3D, FLIGHT, HEALTH, HELI_CLASSES } from '../src/three/config';
+import { PACED } from '../src/three/missions/oracle';
 
 const DT = 1 / 30; // fixed step — deterministic; finer than the campaign verifier's 0.1 so banks/dives read
 const FLOOR = 0; // flat floor under the whole maneuver (no terrain coupling — we're testing the airframe)
@@ -40,6 +41,8 @@ interface Leg {
   fill: number; // bucket fill 0..1 — doubles as the heli payload ratio (a full bucket flies heavy)
   submerged: boolean; // bucket dipped in a lake → physical scoop tip/dip
   windX: number; // world units/s of crosswind air-mass drift
+  lateral: number;
+  rough: number; // rough air, 0..1
 }
 
 const L = (name: string, frames: number, p: Partial<Leg> = {}): Leg => ({
@@ -51,6 +54,8 @@ const L = (name: string, frames: number, p: Partial<Leg> = {}): Leg => ({
   fill: 0,
   submerged: false,
   windX: 0,
+  lateral: 0,
+  rough: 0,
   ...p,
 });
 
@@ -69,6 +74,8 @@ const MANEUVER: Leg[] = [
   L('heavy-cruise', 75, { throttle: 1, fill: 1 }),
   L('crosswind', 60, { throttle: 1, windX: 6 }),
   L('scoop-dip', 30, { lift: -1, submerged: true, fill: 0.5 }),
+  L('slide', 45, { lateral: 1 }),
+  L('rough-coast', 60, { rough: 1 }),
 ];
 
 type Row = number[];
@@ -81,7 +88,8 @@ function trace(classId: string): Row[] {
   const rows: Row[] = [];
   let frame = 0;
   for (const leg of MANEUVER) {
-    const input: FlightInput = { turn: leg.turn, throttle: leg.throttle, lift: leg.lift };
+    const input: FlightInput = { turn: leg.turn, throttle: leg.throttle, lateral: leg.lateral, lift: leg.lift };
+    heli.rough = leg.rough;
     for (let i = 0; i < leg.frames; i++) {
       heli.update(DT, input, FLOOR, leg.fill, leg.windX, 0);
       bucket.update(DT * 1000, heli.position, heli.velX, heli.velZ, leg.fill, leg.submerged, NO_OBSTACLE);
@@ -106,7 +114,8 @@ function peakSpeed(classId: string): number {
   const heli = new HelicopterSim(0, 0, cls);
   let peak = 0;
   for (const leg of MANEUVER) {
-    const input: FlightInput = { turn: leg.turn, throttle: leg.throttle, lift: leg.lift };
+    const input: FlightInput = { turn: leg.turn, throttle: leg.throttle, lateral: leg.lateral, lift: leg.lift };
+    heli.rough = leg.rough;
     for (let i = 0; i < leg.frames; i++) {
       heli.update(DT, input, FLOOR, leg.fill, leg.windX, 0);
       peak = Math.max(peak, heli.speed);
@@ -175,6 +184,81 @@ const s205 = peakSpeed('bell-205a1');
 const s212 = peakSpeed('bell-212');
 const s60 = peakSpeed('uh-60');
 ok('feel: heli classes stay distinct (205 < 212 < UH-60 peak speed)', s205 < s212 && s212 < s60, `205=${s205.toFixed(2)} 212=${s212.toFixed(2)} uh60=${s60.toFixed(2)}`);
+
+// --- How it should fly, in words. These hold whatever the numbers are tuned to. ---
+type Stick = Partial<FlightInput>;
+function airborne(classId = 'bell-205a1', easy = false): HelicopterSim {
+  const h = new HelicopterSim(0, 0, HELI_CLASSES[classId]);
+  h.assist = easy;
+  h.hoverAt(0, 0, FLOOR);
+  return h;
+}
+/** Fly for `sec`, or until `until` says so. Returns the seconds flown. */
+function fly(h: HelicopterSim, sec: number, stick: Stick | (() => Stick), load = 0, until?: () => boolean): number {
+  let t = 0;
+  for (; t < sec && !until?.(); t += DT) {
+    h.slingX = -h.velX * BUCKET3D.swayFromVel;
+    h.slingZ = -h.velZ * BUCKET3D.swayFromVel;
+    h.update(DT, { turn: 0, throttle: 0, lift: 0, ...(typeof stick === 'function' ? stick() : stick) }, FLOOR, load);
+  }
+  return t;
+}
+for (const id of Object.keys(HELI_CLASSES)) {
+  const cls = HELI_CLASSES[id];
+  const h = airborne(id);
+  fly(h, 0.3, { throttle: 1 });
+  ok(`${id}: leans before it moves`, h.pitch < -0.04 && h.speed < 3, `pitch=${h.pitch.toFixed(2)} speed=${h.speed.toFixed(1)}`);
+  const top = FLIGHT.maxSpeed * cls.speedMul;
+  const build = fly(h, 20, { throttle: 1 }, 0, () => h.speed > top * 0.9);
+  ok(`${id}: takes seconds, not an instant, to reach speed`, build > 2.5 && build < 7, `${build.toFixed(1)} s`);
+  fly(h, 20, { throttle: 1 });
+  ok(`${id}: full stick settles at its top speed`, Math.abs(h.speed - top) < 1, `${h.speed.toFixed(1)} vs ${top.toFixed(1)}`);
+  fly(h, 1, {});
+  ok(`${id}: carries on when the stick is let go`, h.speed > top * 0.6);
+  const half = airborne(id);
+  fly(half, 30, { throttle: 0.5 });
+  ok(`${id}: half stick is a middling speed`, half.speed > top * 0.5 && half.speed < top * 0.8, half.speed.toFixed(1));
+}
+{
+  const h = airborne();
+  fly(h, 20, { throttle: 1 });
+  const yaw0 = h.yaw;
+  fly(h, 0.25, { throttle: 1, turn: 1 });
+  ok('turn: the bank leads the nose', h.bank > yaw0 - h.yaw && h.bank > 0.03, `bank=${h.bank.toFixed(2)} turned=${(yaw0 - h.yaw).toFixed(2)}`);
+  const coast = (easy: boolean): number => {
+    const c = airborne('bell-205a1', easy);
+    fly(c, 20, { throttle: 1 });
+    return fly(c, 60, {}, 0, () => c.speed < 3);
+  };
+  ok('easy handling stops itself sooner', coast(true) < coast(false) * 0.7, `${coast(true).toFixed(1)} s vs ${coast(false).toFixed(1)} s`);
+  const down = airborne();
+  let hit = 0;
+  fly(down, 30, () => ((hit = Math.max(hit, down.landingImpact)), { lift: -1 }));
+  ok('a slow full descent lands on the cushion, undented', hit > 0 && hit < HEALTH.hardLandingSink, hit.toFixed(1));
+  const jump = airborne();
+  fly(jump, 5, {}, 1);
+  const before = jump.vertSpeed;
+  fly(jump, DT, {}, 0);
+  ok('it jumps when the load goes', jump.vertSpeed > before + 2);
+}
+// The missions are proven with a paced pilot covering ground at PACED.speed. The real aircraft has to be able to.
+for (const load of [0, 1])
+  for (const dist of [60, 150, 400, 1000]) {
+    const h = airborne();
+    h.yaw = 1; // starts pointing well off the line
+    const time = fly(h, 120, () => {
+      const dx = dist - h.position.x;
+      const dz = -h.position.z;
+      const off = Math.atan2(-dz, dx) - h.yaw;
+      const err = Math.atan2(Math.sin(off), Math.cos(off));
+      const gap = Math.hypot(dx, dz);
+      const stopping = (h.speed * h.speed) / 26 + h.speed * 0.45;
+      return { turn: Math.max(-1, Math.min(1, -err * 2.5)), throttle: Math.abs(err) > 0.7 ? 0 : gap > stopping ? 1 : -1 };
+    }, load, () => Math.hypot(dist - h.position.x, h.position.z) < 15 && h.speed < 8);
+    const allowed = dist / PACED.speed + PACED.settleSec;
+    ok(`pace: ${dist} u with ${load ? 'a full' : 'an empty'} bucket`, time <= allowed, `${time.toFixed(1)} s, missions allow ${allowed.toFixed(1)}`);
+    console.log(`  leg ${dist} u, bucket ${load ? 'full' : 'empty'}: ${time.toFixed(1)} s (missions allow ${allowed.toFixed(1)})`);
+  }
 
 console.log(
   `\nControl-feel golden trace — ${baseTrace.length} rows × ${FIELDS.length} fields @ dt=${DT.toFixed(4)}\n` +

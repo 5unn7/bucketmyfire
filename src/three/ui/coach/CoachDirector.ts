@@ -72,7 +72,7 @@ const STEPS: Step[] = [
   {
     id: 'fly',
     title: 'Fly',
-    body: 'Push the stick to move. Ease off early.',
+    body: 'Push the stick to lean in and go. Pull back early to stop.',
     tone: 'cyan',
     highlight: 'stick',
     hold: 0.3,

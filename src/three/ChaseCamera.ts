@@ -43,6 +43,8 @@ export class ChaseCamera {
   // --- Operated-camera pack (speed-FOV / roll-into-bank / impulse shake) ---
   private baseVfov = CAMERA.fov; // the aspect-derived vertical FOV (Hor+ in portrait) — speed widens FROM this
   private fovOffset = 0; // eased extra FOV from speed (deg)
+  private lastYaw = 0;
+  private turnRate = 0;
   private rollCur = 0; // eased camera lean (rad) following the airframe's visual bank
   // Trauma spring: impulses (drop recoil, douse thump, hard landing, crash) ADD trauma which decays
   // exponentially; continuous sources (rotor wash in ground effect, fire-proximity heat) feed a rumble
@@ -181,7 +183,12 @@ export class ChaseCamera {
     const ahead =
       (lookAheadBase + CAMERA.bombingExtraLookAhead * this.engage) *
       Math.max(0, 1 - Math.abs(this.curYaw) / (Math.PI * 0.5));
-    this.desiredLook.set(pos.x + fx * ahead, pos.y, pos.z + fz * ahead);
+    // Look into the turn: the aim slides toward the inside, so you see where you are going, not where you point.
+    const turned = this.initialized && dt > 0 ? clampN(wrapPi(this.lastYaw - yaw) / dt, -2, 2) : 0; // rad/s, + = nose going right
+    this.lastYaw = yaw;
+    this.turnRate += (turned - this.turnRate) * (1 - Math.pow(0.92, dt * 60));
+    const inside = look?.active ? 0 : this.turnRate * CAMERA.lookIntoTurn * clampN(speed01, 0, 1);
+    this.desiredLook.set(pos.x + fx * ahead - fz * inside, pos.y, pos.z + fz * ahead + fx * inside);
 
     if (!this.initialized) {
       // Snap on the first frame so we don't sweep in from the origin.

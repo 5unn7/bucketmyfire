@@ -6,6 +6,7 @@ import { createStreamedTrees, type StreamedTrees } from './meshes/streamedTrees'
 import { createSurveyedTown } from './meshes/surveyedTown';
 import { buildErosion, type ErosionField } from './world/erosion';
 import { fxLevel, type FxLevel } from './render/fxSettings';
+import { handling } from './handling';
 import { sceneScale, setRealScaleMap } from './render/realScale';
 import { createGroundSurface, yardWear } from './meshes/groundSurface';
 import { leafyBirch, spruceSpecies } from './meshes/foliageCards';
@@ -1585,6 +1586,7 @@ export class Game {
         lateral = 0;
         lift = Math.min(lift, MISSIONS.starveSinkLift);
       }
+      this.feelAir(payloadRatio);
       this.heliSim.update(dt, { turn, throttle, lateral, lift }, floorY, payloadRatio, windX, windZ, this.wash.groundEffect);
 
       // Drain / refuel after the flight step (so speed + AGL reflect this frame).
@@ -3037,6 +3039,21 @@ export class Game {
       }
       st.under = under;
     }
+  }
+
+  /** Tell the flight model about the air it is in and the load on its hook: gusts, fire below, a swinging bucket. */
+  private feelAir(load: number): void {
+    const sim = this.heliSim;
+    const p = sim.position;
+    sim.assist = handling() === 'easy';
+    const [out, up] = FLIGHT.fireAirReach;
+    const over = Math.max(0, 1 - this.nearestFireDist(p.x, p.z, this.fireSystem.active()) / out) * Math.max(0, 1 - sim.agl / up);
+    const flying = Math.min(1, sim.agl / 12); // nothing shakes it on the ground
+    sim.rough = flying * Math.min(1, this.wind.strength * FLIGHT.roughWind * (0.5 + 0.5 * Math.min(1, sim.agl / 80)) + over * FLIGHT.roughFire);
+    sim.updraft = flying * over * FLIGHT.fireLift;
+    const hung = load > 0 && this.payloadMode === 'water' && this.bucketAttached;
+    sim.slingX = hung ? this.bucketSim.position.x - this.cargoHook.position.x : -sim.velX * BUCKET3D.swayFromVel;
+    sim.slingZ = hung ? this.bucketSim.position.z - this.cargoHook.position.z : -sim.velZ * BUCKET3D.swayFromVel;
   }
 
   /**
