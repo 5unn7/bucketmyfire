@@ -254,39 +254,39 @@ export const FOREST = {
 // climbs/descents feel weighty.
 export const FLIGHT = {
   // The stick tilts the rotor disc and the disc does the pushing (sim/HelicopterSim.ts). Units: u, u/s, u/s², rad.
-  enginePower: 34, // push at full forward lean. With the drag below: about 2.5 s from a hover to 90% of top speed
+  enginePower: 30, // push at full forward lean. With the drag below: about 2.5 s from a hover to 90% of top speed
   linearDrag: 0.12, // thin drag (per s): how a slow drift dies. The rest of the drag is worked out so full stick = maxSpeed
-  maxSpeed: 54, // level AIRSPEED at full stick. INSTRUMENTS.topSpeedKt and the wind track this
+  maxSpeed: 50, // level AIRSPEED at full stick. INSTRUMENTS.topSpeedKt and the wind track this
   windSpeed: 8, // u/s of drift at full wind strength: headwinds eat ground speed, tailwinds add to it
   windHoldSpeed: 14, // airspeed below which wind fades out, so a hover holds station
-  controlResponse: 14, // per s: takes the step out of a key press. NOT where the weight lives
+  controlResponse: 7, // per s: takes the step out of a key press. NOT where the weight lives
   // --- Leaning ---
-  leanForward: 0.5, // disc tilt at full forward stick
-  leanBack: 0.42, // ...at full back: the flare that stops you
-  leanSide: 0.48, // ...at full slide
-  discResponse: 9, // per s: how quickly the disc follows the stick. Lower = heavier, slower to answer
+  leanForward: 0.4, // disc tilt at full forward stick
+  leanBack: 0.36, // ...at full back: the flare that stops you
+  leanSide: 0.26, // ...at full slide
+  discResponse: 8, // per s: how quickly the disc follows the stick. Lower = heavier, slower to answer
   holdGain: 0.03, // lean against the drift with the stick let go, per u/s (capped by HANDLING.*.holdLean)
   reversePower: 0.3, // push left once actually flying tail-first
-  bankPull: 26, // sideways pull of a 45° bank: sets how steeply a given turn has to be banked
-  maxBank: 1.05, // steepest commanded bank (60°)
-  leanCarve: 1, // ...at full side stick once moving: a bank that carries the turn on its own
+  bankPull: 46, // sideways pull of a 45° bank: sets how steeply a given turn has to be banked
+  maxBank: 0.8, // steepest commanded bank (46°)
+  carveRate: 0.66, // turn rate at full side stick once moving; the bank is whatever carries that turn at that speed
   carveSpeed: [6, 20], // forward speed where the side stick goes from sliding sideways to turning
   carvePower: 0.65, // least forward push held through a full-stick turn, so banking doesn't brake
   pedalFade: 0.65, // share of the pedals' turn rate lost to the airflow at speed
-  pedalBank: 0.35, // ...and the bank that comes with them there
+  pedalBank: 0.16, // ...and the bank that comes with them there
   hoverBank: 0.07, // the lean into a pedal turn at a standstill
   sideDrag: [0.35, 0.55], // per s, hover → cruise: how fast a skid through a turn scrubs off. Lower = more drift
-  turnBleed: 7, // speed lost in a steep turn
+  turnBleed: 3, // speed lost in a steep turn
   // --- The tail ---
-  yawRate: 1.05, // turn rate at full stick, middle of the speed range...
+  yawRate: 0.8, // turn rate at full stick, middle of the speed range...
   yawHover: 1.25, // ...times this in a hover
   yawCruise: 0.85, // ...and this at top speed
-  tailResponse: 11, // spring on the turn RATE: lower = the boom takes longer to get going and to stop
-  tailDamping: 0.65, // below 1 it swings a touch past and back
+  tailResponse: 7, // spring on the turn RATE: lower = the boom takes longer to get going and to stop
+  tailDamping: 1, // below 1 it swings past and back: that reads as a wobble, not weight
   weathervane: 0.5, // how hard the fin turns the nose into a sideways slide
   // --- The fuselage hanging under the disc ---
-  bodyResponse: 11,
-  bodyDamping: 0.5, // below 1 it nods once when the lean stops
+  bodyResponse: 6.5,
+  bodyDamping: 1, // below 1 it rocks past the lean and back: that reads as a wobble too
   cruiseLevel: 0.4, // share of the disc's nose-down tilt the cabin does NOT take at top speed
   diveCommand: 0.4, // extra nose-down at speed with the collective right down
   flareCommand: 0.16, // extra nose-up at speed with it right up
@@ -299,27 +299,27 @@ export const FLIGHT = {
   flareLift: 0.28, // climb per rad of nose-up per u/s forward: a hard stop balloons
   bankSink: 4, // sink × (1 − cos bank): steep turns want a little collective
   // --- Collective ---
-  climbSpeed: 20, // full UP, empty bucket
+  climbSpeed: 18, // full UP, empty bucket
   hoverClimb: 0.8, // ...times this from a standing hover, until the rotor is out of its own downwash
   cleanAir: [6, 18], // the speeds where that happens
-  descendSpeed: 22, // full DOWN
-  collectiveResponse: 0.085, // vertical inertia (per-60fps factor): lower = heavier
+  descendSpeed: 20, // full DOWN
+  collectiveResponse: 0.07, // vertical inertia (per-60fps factor): lower = heavier
   cushionSpeed: [10, 24], // slower than the first the ground cushion is full, faster than the second there is none
   settleRate: 4, // the cushion's sink limit on the deck...
   settleRise: 1.5, // ...plus this per unit of height
   // --- Air and load ---
-  roughLean: 0.05, // in fully rough air: lean...
-  roughYaw: 0.07, // ...nose wander (rad/s)...
-  roughPush: 1.6, // ...sideways shove...
-  roughLift: 1.6, // ...and bumps
+  roughLean: 0.02, // in fully rough air: lean...
+  roughYaw: 0.03, // ...nose wander (rad/s)...
+  roughPush: 1, // ...sideways shove...
+  roughLift: 0.8, // ...and bumps
   roughWind: 0.5, // roughness of a full-strength wind up high; half that down among the trees
   roughFire: 0.8, // roughness right over a fire
   fireLift: 2.5, // u/s of rising air over one
   fireAirReach: [90, 110], // how far out and how high up a fire stirs the air
   // --- Nothing on the hook: no line, no bucket, no drag of either. Quicker, never faster (map crossings are timed on maxSpeed). ---
-  barePower: 1.25,
-  bareNimble: 1.2,
-  bareClimb: 1.2,
+  barePower: 1.15,
+  bareNimble: 1.05,
+  bareClimb: 1.1,
   slingTug: 0.6, // how hard a full bucket swinging on the line pulls the aircraft (u/s² per unit of swing)
   dropLift: 5, // u/s the aircraft jumps when a full bucket goes
   rotorSpin: 26, // main-rotor visual spin (rad/s)
@@ -372,7 +372,7 @@ export const HANDLING = {
   // Stick let go: it leans back this far at most to stop / how closely the nose follows a banked turn round / how hard it corrects a
   // sideways drift / skid scrub / share of rough air and wind that gets through / lift spilled in a bank.
   real: { holdLean: 0.09, coordinate: 0.9, driftHold: 0.25, sideDrag: 1, rough: 1, wind: 1, spill: 1 },
-  easy: { holdLean: 0.3, coordinate: 1, driftHold: 1.4, sideDrag: 2, rough: 0.35, wind: 0.6, spill: 0 },
+  easy: { holdLean: 0.3, coordinate: 1, driftHold: 1.4, sideDrag: 2, rough: 0.25, wind: 0.6, spill: 0 },
 } as const;
 
 // Cold engine start. Every mission begins shut down ON THE DECK at the base: the pilot HOLDS the
@@ -414,8 +414,8 @@ export const WASH = {
 // (AS350-class): 80 kt empty / ~66 kt full airspeed, 2000 ft ceiling. The factors
 // are derived from the FLIGHT caps so changing those keeps the gauges consistent.
 export const INSTRUMENTS = {
-  topSpeedKt: 144, // empty FLIGHT.maxSpeed maps to this on the airspeed tape (raised WITH maxSpeed,
-  // 30→42→54, keeping the world→kt scale constant (~2.67 kt/unit) so the aircraft reads honestly; the
+  topSpeedKt: 133, // empty FLIGHT.maxSpeed maps to this on the airspeed tape (raised WITH maxSpeed,
+  // 30→42→50, keeping the world→kt scale constant (~2.67 kt/unit) so the aircraft reads honestly; the
   // faster Black Hawk still tapes well above this)
   ceilingFt: 2000, // top of the AGL band (FLIGHT.maxClearance) maps to this on the altimeter (LOWERED
   // from 2500 with maxClearance 555→444 — same ~4.5 ft/unit scale, just a lower cap)
@@ -1505,7 +1505,7 @@ export const AIR = {
   loadBank: [0.32, 0.8], // bank (rad) where the rotor starts to load up → fully loaded
   loadPull: [0.1, 0.42], // nose-up angle (rad), the same
   loadEase: 5, // how fast the load follows, per second
-  shudder: 0.16, // camera tremble at full load (0..1 of the shake scale)
+  shudder: 0.08, // camera tremble at full load (0..1 of the shake scale)
   trailPoints: { low: 26, high: 48 },
   trailStep: 0.03, // seconds between trail points
   trailWidth: [0.1, 1.0], // half-width: fresh → fading out
@@ -1513,11 +1513,6 @@ export const AIR = {
   trailSink: 5, // units/s the wake drops behind the rotor
   coilRate: 26, // rad/s of the twist left by each passing blade
   coilSize: 0.42,
-  specks: { low: 140, high: 300 }, // dust streaming past the camera: what makes speed show when nothing else is near
-  speckBox: 70, // units across the box of air around the camera that holds them
-  speckSpeed: [0.3, 1], // share of top speed where they start to show → full strength
-  speckSmear: 0.06, // seconds of travel each one is drawn out into
-  speckOpacity: 0.5,
   exhaust: 0.0055, // most the picture bends behind the engine (screen fraction)
   exhaustLength: 6,
   exhaustWidth: [0.5, 1.7], // half-width at the pipe → where it has mixed away
@@ -1890,17 +1885,17 @@ export const AUDIO = {
 // the Forza/GTA follow-cam. Lerped so it eases rather than snapping.
 export const CAMERA = {
   fov: 60,
-  distance: [11, 13.5], // how far behind the heli: nothing underneath, bucket on
-  height: [4.4, 5.6], // how far above, likewise
+  distance: [13.5, 16], // how far behind the heli: nothing underneath, bucket on
+  height: [5.2, 6.6], // how far above, likewise
   lookAhead: 12, // aim point ahead of the nose
   lookUp: [0.5, -2.5], // ...and this far above it. Below, with a bucket on: that lifts the helicopter in the frame to fit it in
-  yawLerp: 0.075, // how late the camera comes round behind a turning nose (per 60fps frame)
+  swing: 4.5, // per s: the camera comes round behind a turning nose on a damped spring, so a view swing never starts or stops sharply
   rigEase: 0.03, // moving between the two framings
-  speedDistance: 1.5, // drops this much further back at top speed
-  surge: 9, // ...and this much per (top speed)/s of acceleration: left behind as you pull away...
+  speedDistance: 1, // drops this much further back at top speed
+  surge: 4, // ...and this much per (top speed)/s of acceleration: left behind as you pull away...
   surgeBrake: 0.25, // ...closing up as you brake, by this share of it (a flare points the tail at the lens)
   surgeEase: 0.05,
-  heave: 0.09, // units left behind per u/s of climb or descent
+  heave: 0.05, // units left behind per u/s of climb or descent
   liftEase: 0.12, // how smoothly ground behind the craft raises it
   minGroundClearance: 5, // never let the cam dip below the ground at its XZ + this
   // --- Cold-start fly-in: every mission opens with the camera tucked CLOSE to the parked heli (a low
@@ -1931,7 +1926,7 @@ export const CAMERA = {
   // --- Gentle "bombing-run" look-down assist: when low + slow + carrying water near a fire, lift the cam
   // and tilt it down so the impact zone shows. Additive on free-look, portrait-only, eases in/out. ---
   bombingRun: true, // master enable
-  bombingPortraitOnly: false, // the camera is close enough now that the ground under the bucket needs it in landscape too
+  bombingPortraitOnly: true, // engage only in portrait (aspect<1); landscape framing never moves on its own
   bombingExtraHeight: 10, // extra cam height at full engage (on top of `height`)
   bombingExtraPitch: 0.32, // extra look-down (rad ≈18°) ADDED to free-look curPitch, clamped to lookPitchMax
   bombingExtraLookAhead: 14, // extra lookAhead at full engage — frame the impact zone, not the nose
@@ -1944,14 +1939,13 @@ export const CAMERA = {
   // every signal is a plain number Game already owns (sim boundary intact). Shake is ROTATION-ONLY —
   // the sky dome / forest cull / ambient embers read camera.position right after chase.update, so a
   // positional shake would jitter the culling. All of it scales to 0 under prefers-reduced-motion. ---
-  speedFovMax: 17, // extra vertical FOV (deg) at the top-speed cap — full throttle WIDENS the lens
+  speedFovMax: 9, // extra vertical FOV (deg) at the top-speed cap — full throttle WIDENS the lens
   speedFovEase: 0.06, // per-60fps ease of the FOV change (slow zoom, never a pump)
-  lookIntoTurn: 9, // units the aim slides toward the inside of a turn, per rad/s of turn
-  rollFollow: 0.34, // fraction of the airframe's visual bank the camera leans into a turn (0 = old flat
+  lookIntoTurn: 3, // units the aim slides toward the inside of a turn, per rad/s of turn
+  rollFollow: 0.14, // fraction of the airframe's visual bank the camera leans into a turn (0 = old flat
   // horizon). Negative flips the lean if a future model's pose reads mirrored.
   shakeAmp: 0.035, // peak shake rotation (rad) at full trauma — a violent kick, still readable
   shakeDecay: 1.7, // trauma shed per second (an impulse rings ~0.6s)
-  rumbleSpeed: 0.42, // continuous trauma-floor at top speed: the airframe buzzing
   rumbleWash: 0.22, // continuous trauma-floor from rotor wash in ground effect (× wash.surface)
   rumbleHeat: 0.4, // continuous trauma-floor skimming a fire (× proximity falloff) — the heat tremble
   rumbleHeatDist: 70, // full heat tremble at the fire's seat, fading to none this far out (units)

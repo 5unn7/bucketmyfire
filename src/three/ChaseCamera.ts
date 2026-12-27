@@ -29,6 +29,7 @@ export class ChaseCamera {
   slung = false;
   private readonly lookTarget = new THREE.Vector3();
   private trailYaw = 0; // the heading the camera is behind: follows the nose a beat late
+  private trailSpin = 0; // rad/s it is coming round at
   private rig = 0; // 0 clean .. 1 bucket on, eased
   private lastSpeed = 0;
   private surge = 0; // units the camera is left behind (+) or closes up (-) by a change of speed
@@ -166,6 +167,7 @@ export class ChaseCamera {
     const s01 = clampN(speed01, 0, 1);
     if (!this.initialized) {
       this.trailYaw = this.lastYaw = yaw;
+      this.trailSpin = 0;
       this.lastSpeed = s01;
       this.lastY = pos.y;
       this.rig = this.slung ? 1 : 0;
@@ -192,7 +194,9 @@ export class ChaseCamera {
 
     // The trail sits behind `trailYaw`, which follows the nose late, so a turn shows the helicopter's flank. Free-look adds
     // `curYaw` around it and `pitch` lifts the cam, shrinking the horizontal reach so it orbits over the top.
-    this.trailYaw += wrapPi(yaw - this.trailYaw) * ease60(CAMERA.yawLerp);
+    const { swing } = CAMERA;
+    this.trailSpin += (swing * swing * wrapPi(yaw - this.trailYaw) - 2 * swing * this.trailSpin) * dt;
+    this.trailYaw += this.trailSpin * dt;
     const ang = Math.PI - this.trailYaw + this.curYaw;
     const horiz = Math.cos(pitch);
     const eye = this.camera.position;
@@ -214,11 +218,11 @@ export class ChaseCamera {
     // Look into the turn: the aim slides toward the inside, so you see where you are going, not where you point.
     const turned = clampN(wrapPi(this.lastYaw - yaw) * rate, -2, 2); // rad/s, + = nose going right
     this.lastYaw = yaw;
-    this.turnRate += (turned - this.turnRate) * ease60(0.08);
+    this.turnRate += (turned - this.turnRate) * ease60(0.04);
     const inside = look?.active ? 0 : this.turnRate * CAMERA.lookIntoTurn * s01;
-    // Aim along the trail heading, not the nose, so a pedal turn swings the helicopter in the frame before the view comes round.
-    const ax = lerpN(fx, Math.cos(this.trailYaw), 0.5);
-    const az = lerpN(fz, -Math.sin(this.trailYaw), 0.5);
+    // Aim along the trail heading, never the nose: a twitch of the stick moves the helicopter in the frame, not the whole view.
+    const ax = Math.cos(this.trailYaw);
+    const az = -Math.sin(this.trailYaw);
     this.lookTarget.set(pos.x + ax * ahead - fz * inside, pos.y + lerpN(CAMERA.lookUp[0], CAMERA.lookUp[1], this.rig * this.introT), pos.z + az * ahead + fx * inside);
     this.initialized = true;
 
@@ -240,7 +244,7 @@ export class ChaseCamera {
     // lean is a local-Z roll; eased so a stick flick never snaps the horizon. Suppressed while
     // free-looking (the orbit can face any direction — a heading-frame roll there reads wrong).
     const rollTarget = look?.active ? 0 : -bank * CAMERA.rollFollow * this.motionScale;
-    this.rollCur += (rollTarget - this.rollCur) * ease60(0.08);
+    this.rollCur += (rollTarget - this.rollCur) * ease60(0.05);
     if (Math.abs(this.rollCur) > 1e-4) this.camera.rotateZ(this.rollCur);
 
     // Impulse/rumble shake — rotation-only (culling reads camera.position; see the field comment).

@@ -207,7 +207,7 @@ function fly(h: HelicopterSim, sec: number, stick: Stick | (() => Stick), load =
 for (const id of Object.keys(HELI_CLASSES)) {
   const cls = HELI_CLASSES[id];
   const h = airborne(id);
-  fly(h, 0.15, { throttle: 1 });
+  fly(h, 0.25, { throttle: 1 });
   ok(`${id}: leans before it moves`, h.pitch < -0.04 && h.speed < 3.5, `pitch=${h.pitch.toFixed(2)} speed=${h.speed.toFixed(1)}`);
   const top = FLIGHT.maxSpeed * cls.speedMul;
   const build = fly(h, 20, { throttle: 1 }, 0, () => h.speed > top * 0.9);
@@ -226,6 +226,18 @@ for (const id of Object.keys(HELI_CLASSES)) {
   const yaw0 = h.yaw;
   fly(h, 0.25, { throttle: 1, lateral: 1 });
   ok('turn: the bank leads the nose', h.bank > yaw0 - h.yaw && h.bank > 0.03, `bank=${h.bank.toFixed(2)} turned=${(yaw0 - h.yaw).toFixed(2)}`);
+  // It rolls in and out of a turn once, without rocking past and back.
+  const w = airborne();
+  fly(w, 12, { throttle: 1 });
+  let [last, turns, way] = [w.bank, 0, 1];
+  for (const lateral of [1, 0])
+    fly(w, 4, () => {
+      const step = w.bank - last;
+      last = w.bank;
+      if (Math.abs(step) > 1e-3 && Math.sign(step) !== way) [way, turns] = [Math.sign(step), turns + 1];
+      return { throttle: 1, lateral };
+    });
+  ok('no wobble: one roll in, one roll out', turns <= 1, `${turns} reversals`);
   const coast = (easy: boolean): number => {
     const c = airborne('bell-205a1', easy);
     fly(c, 20, { throttle: 1 });
@@ -243,9 +255,10 @@ for (const id of Object.keys(HELI_CLASSES)) {
   ok('it jumps when the load goes', jump.vertSpeed > before + 2);
 }
 // The missions are proven with a paced pilot covering ground at PACED.speed. The real aircraft has to be able to.
-for (const load of [0, 1])
+for (const easy of [true, false])
+ for (const load of [0, 1])
   for (const dist of [60, 150, 400, 1000]) {
-    const h = airborne();
+    const h = airborne('bell-205a1', easy);
     h.yaw = 1; // starts pointing well off the line
     const time = fly(h, 120, () => {
       const dx = dist - h.position.x;
@@ -258,8 +271,8 @@ for (const load of [0, 1])
       return { turn: steer, lateral: h.speed > 15 ? steer : 0, throttle: Math.abs(err) > 0.7 ? 0 : gap > stopping ? 1 : -1 };
     }, load, () => Math.hypot(dist - h.position.x, h.position.z) < 15 && h.speed < 8);
     const allowed = dist / PACED.speed + PACED.settleSec;
-    ok(`pace: ${dist} u with ${load ? 'a full' : 'an empty'} bucket`, time <= allowed, `${time.toFixed(1)} s, missions allow ${allowed.toFixed(1)}`);
-    console.log(`  leg ${dist} u, bucket ${load ? 'full' : 'empty'}: ${time.toFixed(1)} s (missions allow ${allowed.toFixed(1)})`);
+    ok(`pace, ${easy ? 'easy' : 'real'}: ${dist} u with ${load ? 'a full' : 'an empty'} bucket`, time <= allowed, `${time.toFixed(1)} s, missions allow ${allowed.toFixed(1)}`);
+    console.log(`  ${easy ? 'easy' : 'real'} leg ${dist} u, bucket ${load ? 'full' : 'empty'}: ${time.toFixed(1)} s (missions allow ${allowed.toFixed(1)})`);
   }
 
 console.log(

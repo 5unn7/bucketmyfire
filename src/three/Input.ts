@@ -45,12 +45,14 @@ export interface ControlState {
 }
 
 /** Stick travel that reads as zero. Banking gets the wider band, so pushing straight ahead doesn't wander off course. */
-const BANK_DEADZONE = 0.12;
-const THROTTLE_DEADZONE = 0.06;
+const BANK_DEADZONE = 0.15;
+const THROTTLE_DEADZONE = 0.08;
 /** Curve after the deadzone. Lean sets speed roughly by its square root, so this makes speed follow the thumb evenly. */
 const STICK_EXPO = 1.6;
+/** Banking is gentler still around the middle, so small corrections stay small. */
+const BANK_EXPO = 2;
 /** Time constant (s) of the low-pass on the stick: takes finger jitter out. The weight is the flight model's job. */
-const STICK_SMOOTH_TC = 0.03;
+const STICK_SMOOTH_TC = 0.05;
 /** Right pad: a small rest zone up/down (hold height), a wider one sideways so a climb doesn't swing the nose. */
 const COLL_DEADZONE = 0.1;
 const YAW_DEADZONE = 0.22;
@@ -185,7 +187,7 @@ export class Input {
 
     // The touch stick overrides the keyboard for its axes when engaged (deadzoned + rescaled). It
     // self-centres, so releasing levels out.
-    const rawBank = this.leftActive ? deadzone(this.leftX, BANK_DEADZONE) : kBank;
+    const rawBank = this.leftActive ? deadzone(this.leftX, BANK_DEADZONE, BANK_EXPO) : kBank;
     const rawThrottle = this.leftActive ? deadzone(this.leftY, THROTTLE_DEADZONE) : kThrottle;
     // Cinematic glide: a frame-rate-independent one-pole low-pass smooths the stick command so finger
     // jitter never reaches the airframe and the input eases on/off like a weighted control. dt is real
@@ -205,7 +207,7 @@ export class Input {
     let turn: number;
     if (this.collActive) {
       lift = deadzone(this.collTouch, COLL_DEADZONE, 1.4);
-      turn = deadzone(this.yawTouch, YAW_DEADZONE, 1.3);
+      turn = deadzone(this.yawTouch, YAW_DEADZONE, 2);
     } else {
       lift = 0;
       turn = (k.has('KeyE') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyQ') || k.has('ArrowLeft') ? 1 : 0);
@@ -524,10 +526,6 @@ export class Input {
   private buildLeftStick(root: HTMLElement): void {
     const { base, zone } = this.makeJoystick({
       apply: (nx, ny) => {
-        // The dish is round but the controls are square: a full diagonal is full bank AND full forward.
-        const square = Math.hypot(nx, ny) / (Math.max(Math.abs(nx), Math.abs(ny)) || 1);
-        nx *= square;
-        ny *= square;
         this.leftX = nx; // push right → bank right
         this.leftY = ny; // push up → forward
         this.leftActive = true;

@@ -51,7 +51,6 @@ import { FireHeadMarkers } from './vfx/FireHeadMarkers';
 import { SmokePlume } from './vfx/SmokePlume';
 import { SmokeColumns, type Smoke, type SkyLights } from './vfx/SmokeColumns';
 import { FlameFront } from './vfx/FlameFront';
-import { AirStreaks } from './vfx/AirStreaks';
 import { RotorVortices } from './vfx/RotorVortices';
 import { createSheen } from './meshes/sheen';
 import { smokeSheets } from './vfx/smokeBake';
@@ -171,7 +170,6 @@ export class Game {
   private readonly ripples = new Ripples(); // 8-slot water ripple pool (B1)
   private readonly spray = new WaterSpray(); // pooled water-drop spray (B4/C2)
   private readonly airLevel = fxLevel('air');
-  private airStreaks: AirStreaks | null = null; // dust rushing past at speed
   private vortices: RotorVortices | null = null; // vapour off the rotor tips in hard turns
   private rotorLoad = 0; // 0..1 eased: how hard the rotor is pulling (bank or flare, at speed)
   private rotorSize = { of: null as THREE.Object3D | null, radius: 6 }; // measured off whichever model is on
@@ -1018,7 +1016,6 @@ export class Game {
     );
     if (this.airLevel !== 'off') {
       this.scene.add((this.vortices = new RotorVortices(this.airLevel)).mesh);
-      this.scene.add((this.airStreaks = new AirStreaks(this.airLevel)).mesh);
     }
     this.scene.add(this.heli.group);
     const p = this.heliSim.position;
@@ -2012,7 +2009,7 @@ export class Game {
     const heatProx = Math.max(0, 1 - this.nearestFireDist(hp.x, hp.z, activeFires) / CAMERA.rumbleHeatDist);
     const rumble = this.heliSim.crashing
       ? 0.8
-      : speed01 * speed01 * CAMERA.rumbleSpeed + this.wash.surface * CAMERA.rumbleWash + heatProx * CAMERA.rumbleHeat + this.rotorLoad * AIR.shudder;
+      : this.wash.surface * CAMERA.rumbleWash + heatProx * CAMERA.rumbleHeat + this.rotorLoad * AIR.shudder;
     this.chase.slung = !this.heliSim.bare;
     this.chase.update(dt, this.heliSim.position, this.heliSim.yaw, this.input.look, armBombing, spool, speed01, visualBank, rumble);
     this.updateAir(dt);
@@ -2383,7 +2380,6 @@ export class Game {
     const { r, g, b } = this.vapourLight;
     this.vapourLight.lerp(this.white.setScalar(Math.max(r, g, b)), 0.65);
     this.vortices?.update(dt, this.rotorHub, R, group.quaternion, this.rotorLoad, this.wind.vx * FLIGHT.windSpeed, this.wind.vz * FLIGHT.windSpeed, this.chase.camera.position, this.vapourLight);
-    this.airStreaks?.update(this.chase.camera.position, sim.velX, sim.vertSpeed, sim.velZ, speed01, this.vapourLight);
 
     // Hot gas leaves the pipe behind the mast, streams aft and is left behind by the airspeed.
     this.exhaust.heat = this.airLevel === 'high' ? this.rotorRpm : 0;

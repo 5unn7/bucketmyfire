@@ -220,10 +220,10 @@ export class HelicopterSim {
     const idle = Math.max(0, 1 - Math.abs(go) * 5);
     const wantPitch =
       -go * (go > 0 ? FLIGHT.leanForward : FLIGHT.leanBack) + idle * clamp(fwd * FLIGHT.holdGain, -help.holdLean, help.holdLean);
-    // Side to side: the stick's bank (a slide in a hover, a turn at speed), what comes with the pedals, plus a lean against any sideways drift.
+    // Side to side: the stick's bank (a slide in a hover; at speed, just what carries the turn asked for), what comes with the pedals, plus a lean against any sideways drift.
     const pull = -side * help.driftHold * (1 - Math.abs(lateral));
     const wantRoll = clamp(
-      Math.atan(pull / FLIGHT.bankPull) + turn * lerp(FLIGHT.hoverBank, FLIGHT.pedalBank, carve) + lateral * lerp(FLIGHT.leanSide, FLIGHT.leanCarve, carve),
+      Math.atan(pull / FLIGHT.bankPull) + turn * lerp(FLIGHT.hoverBank, FLIGHT.pedalBank, carve) + lerp(lateral * FLIGHT.leanSide, Math.atan((lateral * FLIGHT.carveRate * cls.yawMul * Math.max(0, fwd)) / FLIGHT.bankPull), carve),
       -FLIGHT.maxBank,
       FLIGHT.maxBank,
     );

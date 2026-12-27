@@ -274,7 +274,11 @@ Settings and the in-flight "?" panel) changes how much the craft helps, live. `v
 
 `ChaseCamera` is held relative to the craft (never eased after it in world space: that lags with speed and stutters) and sits close
 enough that the lean fills the frame; `CAMERA.distance/height/lookUp` are [clean, bucket on] pairs. With nothing on the longline
-(`rope.visible` false) `HelicopterSim.bare` makes it quicker, not faster. `vfx/AirStreaks.ts` (fx `air`) is the dust that shows speed up high.
+(`rope.visible` false) `HelicopterSim.bare` makes it quicker, not faster.
+
+**Smooth first.** A pass that added speed shake, a wide speed zoom, streaking dust, 57° banks and springy (underdamped) lean was rejected as
+"too rough" (2026-12-27). Nothing shakes the view for speed alone; the camera follows the nose on a damped spring and never copies it; lean and
+tail are critically damped; Easy is the default handling.
 
 The nose does not chase the velocity vector beyond a slight weathervane: that keeps the chase camera stable.
 

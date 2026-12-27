@@ -21,7 +21,7 @@ export function handling(): Handling {
   } catch {
     /* storage blocked */
   }
-  return (current = isHandling(url) ? url : isHandling(saved) ? saved : 'real');
+  return (current = isHandling(url) ? url : isHandling(saved) ? saved : 'easy');
 }
 
 function setHandling(v: Handling): void {
