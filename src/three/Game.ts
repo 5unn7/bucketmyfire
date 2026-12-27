@@ -943,7 +943,7 @@ export class Game {
     // Collision is live from frame 1 for the near patch + the hover-drill tree rings; the full forest joins
     // when it finishes (or, on a real-distance map, tile by tile as it is planted).
     this.obstacles = new Obstacles(this.world, [...nearColliders, ...ringColliders]);
-    const planted = raster && this.streamTrees(forestOpts, conifer ?? defaultConiferSpecies(), fullDensity, 0x6f1bbcdd, leaf, true);
+    const planted = raster && this.streamTrees(forestOpts, conifer ?? defaultConiferSpecies(), fullDensity, 0x6f1bbcdd, leaf);
     const forest = planted || createTreeField({
       ...forestOpts,
       species: conifer,
@@ -960,7 +960,7 @@ export class Game {
     if (!planted) this.deferredBuild.push((budgetMs) => {
       const done = forest.buildStep!(budgetMs);
       if (done) {
-        this.obstacles = new Obstacles(this.world, [...nearColliders, ...ringColliders, ...forest.colliders]); // full canopy collision now live
+        this.obstacles.add(forest.colliders); // full canopy collision now live
         swayFoliage(forest);
         ground?.shade.trees(forest.colliders);
       }
@@ -1299,7 +1299,7 @@ export class Game {
    * AFTER the first frame so it stays off the construction critical path (see the constructor's
    * deferred schedule). Reuses the conifer's chunk/LOD machinery via the species slot, on its OWN
    * seeded stream (so it never perturbs the conifer/fire layout) with its own tint. Birch sways too.
-   * (No colliders — conifers are the snag the bucket catches.) Guarded against a dispose racing the
+   * They are as solid as the conifers. Guarded against a dispose racing the
    * timer: if the scene's gone there's nothing to add to.
    */
   private buildAccentFoliage(forestDensityMul: number, leafDetail: LeafDetail | undefined, tier: TierName): void {
@@ -1314,9 +1314,9 @@ export class Game {
       this.groves = this.streamTrees(
         { ...base, burnable: true, sample: (x, z) => ({ treeDensity: cover(x, z) * 0.38 * (this.mountains ? CITY.streetTrees + (MOUNTAIN.leafy - CITY.streetTrees) * this.wild(x, z) : 1), treeTint: this.shadeTree(x, z, w.cityAt(x, z) > 0.5 ? [0.36, 0.5, 0.24] : [0.62, 0.66, 0.33]) }) },
         treeLevel === 'off' ? deciduousSpecies() : leafyBirch(deciduousSpecies(), treeLevel),
-        real(2800 * forestDensityMul), 0x2bd1e995, leafDetail, false,
+        real(2800 * forestDensityMul), 0x2bd1e995, leafDetail,
       );
-      this.snags = this.streamTrees({ ...base, sample: (x, z) => ({ treeDensity: cover(x, z) * 0.07, treeTint: [0.3, 0.28, 0.25] }) }, snagSpecies(), real(950), 0x7f4a7c13, null, false);
+      this.snags = this.streamTrees({ ...base, sample: (x, z) => ({ treeDensity: cover(x, z) * 0.07, treeTint: [0.3, 0.28, 0.25] }) }, snagSpecies(), real(950), 0x7f4a7c13, null);
       return;
     }
     this.groves = createTreeField({
@@ -1333,6 +1333,7 @@ export class Game {
       viewDist: this.treeViewDist,
     });
     this.scene.add(this.groves.object);
+    this.obstacles.add(this.groves.colliders);
     const gFol = this.groves.object.getObjectByName('TreeFoliage') as THREE.Mesh | null;
     if (gFol) applyFoliageSway(gFol.material as THREE.Material, this.frame, leafDetail);
 
@@ -1349,6 +1350,7 @@ export class Game {
       viewDist: this.treeViewDist,
     });
     this.scene.add(this.snags.object);
+    this.obstacles.add(this.snags.colliders);
   }
 
   /** In the mountains the land fades out much further off than the time-of-day presets say. */
@@ -1393,14 +1395,13 @@ export class Game {
     return [tint[0] * k, tint[1] * k, tint[2] * k];
   }
 
-  /** Plant one species around the player (real-distance maps). `solid` trees catch the bucket and the rotor. */
+  /** Plant one species around the player (real-distance maps). They all catch the bucket and the rotor. */
   private streamTrees(
     opts: Pick<TreeFieldOptions, 'heightAt' | 'sample' | 'burnable' | 'stature'> & { viewDist: number },
     species: TreeSpecies,
     perUnit2: number,
     seed: number,
     sway: LeafDetail | undefined | null, // null = this species doesn't move
-    solid: boolean,
   ): StreamedTrees {
     if (sway !== null) applyFoliageSway(species.foliageMat, this.frame, sway);
     const trees = createStreamedTrees({
@@ -1409,8 +1410,8 @@ export class Game {
       perUnit2,
       seed: WORLD3D.seed ^ seed,
       half: this.world.raster!.half,
-      onPlant: solid ? (c) => this.obstacles.add(c) : undefined,
-      onClear: solid ? (c) => this.obstacles.remove(c) : undefined,
+      onPlant: (c) => this.obstacles.add(c),
+      onClear: (c) => this.obstacles.remove(c),
     });
     this.scene.add(trees.object);
     this.streamers.push((ms) => trees.grow(this.chase.camera.position.x, this.chase.camera.position.z, ms));
@@ -1686,6 +1687,7 @@ export class Game {
         lift = Math.min(lift, MISSIONS.starveSinkLift);
       }
       if (this.mountains) this.heliSim.terrainRise = this.slopeAhead();
+      this.heliSim.hardGround = this.roofY !== null || !this.world.isOverWater(this.heliSim.position.x, this.heliSim.position.z);
       this.feelAir(payloadRatio);
       this.heliSim.update(dt, { turn, throttle, lateral, lift }, floorY, payloadRatio, windX, windZ, this.wash.groundEffect);
 
@@ -3415,12 +3417,12 @@ export class Game {
     return ((this.world.groundHeightAt(p.x + vx * reach, p.z + vz * reach) - this.world.groundHeightAt(p.x, p.z)) / reach) * speed;
   }
 
-  /** Mountain maps: will the present track run into the hill within a few seconds? */
+  /** Will the present track run into the ground ahead within a few seconds? */
   private hillAhead(): boolean {
     const { position: p, speed, vertSpeed } = this.heliSim;
     if (speed < 12) return false;
     const [vx, vz] = this.heliSim.track;
-    for (const s of MOUNTAIN.warnSeconds) {
+    for (const s of this.mountains ? MOUNTAIN.warnSeconds : CRASH.warnSeconds) {
       const y = p.y + Math.max(vertSpeed, 0) * s;
       if (this.world.groundHeightAt(p.x + vx * speed * s, p.z + vz * speed * s) > y) return true;
     }
@@ -3445,7 +3447,8 @@ export class Game {
 
     // Tree strike / canopy proximity (one O(1) grid query for the worst treetop near the airframe).
     const strike = this.obstacles.heliStrike(x, z, belly, CRASH.heliRadius, CRASH.canopyCore);
-    if (strike && strike.pen >= CRASH.strikeBite) {
+    const trunk = this.obstacles.heliStrike(x, z, belly, CRASH.bodyRadius, CRASH.canopyCore);
+    if ((strike && strike.pen >= CRASH.strikeBite) || (trunk && trunk.pen >= CRASH.bodyBite)) {
       this.goDown('tree');
       return null;
     }
@@ -3462,7 +3465,7 @@ export class Game {
     if (sinkArmed && agl < CRASH.pullUpAlt && sink >= CRASH.sinkWarningRate) return 'PULL UP';
     if (terrainClose && agl < CRASH.pullUpAlt) return 'TERRAIN: PULL UP';
     if (terrainClose) return 'TERRAIN';
-    if (this.mountains && this.hillAhead()) return 'TERRAIN: PULL UP';
+    if (this.hillAhead()) return 'TERRAIN: PULL UP';
     return null;
   }
 

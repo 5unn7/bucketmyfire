@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BUCKET3D, FLIGHT, HANDLING, WASH, CRASH, resolveHeliClass, type HeliClass } from '../config';
+import { BUCKET3D, FLIGHT, HANDLING, WASH, CRASH, HEALTH, resolveHeliClass, type HeliClass } from '../config';
 
 export interface FlightInput {
   /** Pedals: -1 swing the nose left … +1 right (right stick X). Quick in a hover; at speed the airflow holds the tail. */
@@ -42,6 +42,8 @@ export class HelicopterSim {
   /** How fast the ground under the craft is coming up at it along its track (units/s), set by Game on mountain maps. With it
    *  at 0 (everywhere else) rising ground simply carries the craft up, as it always has. */
   terrainRise = 0;
+  /** Is there ground (not water) under the skids? Then touching it with speed on is a blow. Set by Game. */
+  hardGround = false;
   /** True on the one frame the craft hit a slope it was flying into; the blow itself is in `landingImpact`. */
   slopeHit = false;
   private slopeHold = 0; // s before the same slope can hit again, so one brush is one knock
@@ -78,6 +80,7 @@ export class HelicopterSim {
   private altVel = 0; // vertical speed (units/s), eased toward the collective target
   // The rotor disc's own tilt (rad): what actually pushes the aircraft. The fuselage (`pitch`/`bank`) swings after it.
   private discPitch = 0;
+  private discPitchSpeed = 0;
   private discRoll = 0;
   private pitchSpeed = 0; // rad/s
   private rollSpeed = 0;
@@ -130,7 +133,7 @@ export class HelicopterSim {
 
   /** Zero everything the airframe is in the middle of doing, but not its heading. */
   private settle(): void {
-    this.discPitch = this.discRoll = this.pitchSpeed = this.rollSpeed = this.yawSpeed = this.yawAccel = 0;
+    this.discPitch = this.discPitchSpeed = this.discRoll = this.pitchSpeed = this.rollSpeed = this.yawSpeed = this.yawAccel = 0;
     this.turnInput = this.throttleInput = this.lateralInput = this.liftInput = 0;
     this.lastLoad = 0;
   }
@@ -212,7 +215,8 @@ export class HelicopterSim {
     // --- Take the edge off the raw inputs (a key press is a hard step). The weight comes from the airframe below. ---
     const ctlA = ease(FLIGHT.controlResponse);
     this.turnInput += (clamp(input.turn, -1, 1) - this.turnInput) * ctlA;
-    this.throttleInput += (clamp(input.throttle, -1, 1) - this.throttleInput) * ctlA;
+    const wantGo = clamp(input.throttle, -1, 1);
+    this.throttleInput += (wantGo - this.throttleInput) * (wantGo < this.throttleInput ? ease(FLIGHT.pullResponse) : ctlA); // coming back is gentler
     this.lateralInput += (clamp(input.lateral ?? 0, -1, 1) - this.lateralInput) * ctlA;
     this.liftInput += (clamp(input.lift, -1, 1) - this.liftInput) * ctlA;
     const { turnInput: turn, throttleInput: throttle, lateralInput: lateral, liftInput: lift } = this;
@@ -255,7 +259,10 @@ export class HelicopterSim {
     const go = throttle < 0 ? throttle : Math.max(throttle, Math.abs(lateral) * carve * FLIGHT.carvePower);
     const idle = Math.max(0, 1 - Math.abs(go) * 5);
     const wantPitch =
-      -go * (go > 0 ? FLIGHT.leanForward : lerp(FLIGHT.leanBack[0], FLIGHT.leanBack[1], ahead)) + idle * clamp(fwd * FLIGHT.holdGain, -help.holdLean, help.holdLean);
+      go < 0
+        ? // Pulling back picks up from the lean that is already holding it, so the first bit of stick never drops the nose.
+          lerp(clamp(fwd * FLIGHT.holdGain, 0, help.holdLean), lerp(FLIGHT.leanBack[0], FLIGHT.leanBack[1], ahead), -go)
+        : -go * FLIGHT.leanForward + idle * clamp(fwd * FLIGHT.holdGain, -help.holdLean, help.holdLean);
     // Side to side: the stick's bank (a slide in a hover; at speed, just what carries the turn asked for), what comes with the pedals, plus a lean against any sideways drift.
     const pull = -side * help.driftHold * (1 - Math.abs(lateral));
     const wantRoll = clamp(
@@ -264,11 +271,13 @@ export class HelicopterSim {
       FLIGHT.maxBank,
     );
     const discA = ease(FLIGHT.discResponse * nimble);
-    this.discPitch += (wantPitch - this.discPitch) * discA;
+    const spring = (go > 0 && this.discPitch <= 0 ? FLIGHT.pushEase : go > 0 ? FLIGHT.pushOver : FLIGHT.pullEase) * nimble;
+    this.discPitchSpeed += (spring * spring * (wantPitch - this.discPitch) - 2 * spring * this.discPitchSpeed) * dt;
+    this.discPitch += this.discPitchSpeed * dt;
     this.discRoll += (wantRoll - this.discRoll) * discA;
 
     // --- The tilted disc pushes; the air pushes back. Drag is set so full stick settles exactly at top speed. ---
-    const push = (-Math.sin(this.discPitch) / Math.sin(FLIGHT.leanForward)) * power;
+    const push = (-Math.sin(this.discPitch) / Math.sin(FLIGHT.leanForward)) * power * (this.discPitch > 0 ? lerp(1, FLIGHT.flarePower, ahead) : 1);
     const backing = fwd < 0 && push < 0 ? lerp(1, FLIGHT.reversePower, clamp(-fwd / 8, 0, 1)) : 1; // tail-first flight is slow
     // Height is speed in the bank: a descent runs away with you, a climb costs you.
     const trade = -this.altVel * (this.altVel < 0 ? FLIGHT.diveTrade : FLIGHT.climbTrade) * ahead;
@@ -317,9 +326,15 @@ export class HelicopterSim {
     this.landingImpact = 0;
     this.slopeHit = false;
     this.slopeHold = Math.max(0, this.slopeHold - dt);
+    // Skids on the ground: they drag, and arriving with speed on is a scrape or a crash however gently it comes down.
+    const touching = this.hardGround && this.altitude <= minAlt + 0.02;
+    if (touching && speed > FLIGHT.skidSpeed && this.slopeHold === 0) {
+      const share = ((speed - FLIGHT.skidSpeed) / (FLIGHT.skidCrash - FLIGHT.skidSpeed)) * HEALTH.explodeSeverity;
+      this.landingImpact = HEALTH.hardLandingSink + share * (HEALTH.fatalSink - HEALTH.hardLandingSink);
+    }
     if (this.altitude < minAlt) {
       if (this.altVel < 0) {
-        this.landingImpact = -this.altVel;
+        this.landingImpact = Math.max(this.landingImpact, -this.altVel);
         this.altVel = 0;
       }
       // A mountainside is solid: the hill coming up is the same blow as the craft coming down. It costs speed too.
@@ -334,6 +349,10 @@ export class HelicopterSim {
     } else if (this.altitude > maxAlt) {
       this.altitude = maxAlt;
       if (this.altVel > 0) this.altVel = 0;
+    }
+    if (touching) {
+      if (speed > FLIGHT.skidSpeed) this.slopeHold = Math.max(this.slopeHold, FLIGHT.slopeHold);
+      this.vel.multiplyScalar(Math.exp(-FLIGHT.skidDrag * dt));
     }
     this.agl = this.altitude - floorY;
 

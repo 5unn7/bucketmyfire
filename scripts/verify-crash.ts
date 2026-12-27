@@ -19,6 +19,8 @@
 import * as THREE from 'three';
 import { WreckSim, type WreckPiece } from '../src/three/sim/WreckSim';
 import { HelicopterSim } from '../src/three/sim/HelicopterSim';
+import { Obstacles } from '../src/three/Obstacles';
+import type { World } from '../src/three/World';
 import { HealthSim } from '../src/three/sim/HealthSim';
 import { CRASH, HEALTH, FLIGHT } from '../src/three/config';
 
@@ -183,6 +185,43 @@ const safeImpact = HEALTH.hardLandingSink - 2; // below the safe-settle line →
   const gentle = into(0.12, true);
   ok('slope: rolling ground still just carries the craft up', gentle.hits === 0 && gentle.hull.health === 1);
   ok('slope: other maps are untouched', into(1.4, false).hull.health === 1);
+}
+
+// === Touching the ground with speed on: slow is a landing, middling scrapes, fast is a crash; water never counts ===
+{
+  const touch = (speed: number, ground: boolean): { hull: HealthSim; speed: number } => {
+    const h = new HelicopterSim(0, 0);
+    const hull = new HealthSim(1);
+    h.hardGround = ground;
+    h.altitude = 0.4;
+    h.vel.set(speed, 0, 0);
+    for (let t = 0; t < 1.5 && !hull.dead; t += 1 / 60) {
+      h.update(1 / 60, { turn: 0, throttle: 0, lateral: 0, lift: -0.2 }, 0);
+      hull.update(1 / 60, { impact: h.landingImpact, repairing: false });
+    }
+    return { hull, speed: h.speed };
+  };
+  ok('ground: a slow run-on landing is free', touch(9, true).hull.health === 1);
+  const scrape = touch(24, true);
+  ok('ground: touching at a middling speed scrapes and slows it, once', !scrape.hull.dead && scrape.hull.health < 1 && scrape.hull.health > 0.4 && scrape.speed < 8, `health=${scrape.hull.health.toFixed(2)} speed=${scrape.speed.toFixed(1)}`);
+  ok('ground: touching at cruise is a crash, however gentle the descent', touch(42, true).hull.fatalImpact);
+  ok('ground: skimming a lake at speed is not', touch(42, false).hull.health === 1);
+  const taxi = new HelicopterSim(0, 0);
+  taxi.hardGround = true;
+  let worst = 0;
+  for (let t = 0; t < 6; t += 1 / 60) {
+    taxi.update(1 / 60, { turn: 0, throttle: 1, lateral: 0, lift: 0 }, 0);
+    worst = Math.max(worst, taxi.landingImpact);
+  }
+  ok('ground: full stick while parked slides along without damage', worst < HEALTH.hardLandingSink, `speed=${taxi.speed.toFixed(1)} impact=${worst.toFixed(1)}`);
+}
+
+// === Trees: the rotor needs a treetop well above the skids, the cabin only just above ===
+{
+  const trees = new Obstacles({ groundHeightAt: () => 0 } as unknown as World, [{ x: 0, z: 0, baseY: 0, topY: 12, radius: 2 }]);
+  const pen = (x: number, y: number, reach: number): number => trees.heliStrike(x, 0, y, reach, CRASH.canopyCore)?.pen ?? 0;
+  ok('tree: flying through the top half hits', pen(4, 7, CRASH.heliRadius) >= CRASH.strikeBite && pen(1, 10.5, CRASH.bodyRadius) >= CRASH.bodyBite);
+  ok('tree: just clearing it does not', pen(4, 10, CRASH.heliRadius) < CRASH.strikeBite && pen(0, 11.5, CRASH.bodyRadius) < CRASH.bodyBite);
 }
 
 // === The break-up: pieces tumble, never gain energy or sink through the ground, and come to rest ===

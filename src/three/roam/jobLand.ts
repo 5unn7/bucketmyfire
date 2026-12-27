@@ -17,6 +17,7 @@ export function jobLand(w: World, city: CityData | null, solids: CitySolids | nu
     }
     return c;
   };
+  const growth = (x: number, z: number): number => w.biomes.sample(x, z).treeDensity * w.clearingFactor(x, z);
   const roofs: { x: number; y: number; z: number }[] = [];
   if (city && solids) {
     for (const b of city.buildings) {
@@ -32,7 +33,8 @@ export function jobLand(w: World, city: CityData | null, solids: CitySolids | nu
     roads: w.roads.filter((r) => r.name && r.pts.length > 2),
     roofs,
     groundAt: (x, z) => Math.max(w.groundHeightAt(x, z), solids ? solids.top(x, z, 9) : -Infinity),
-    landable: (x, z) => !w.isOverWater(x, z) && w.slopeAt(x, z) < 0.8 && open(x, z, 7),
+    // Room for the rotor too: no more than a stray tree's chance of anything growing within reach of the blades.
+    landable: (x, z) => !w.isOverWater(x, z) && w.slopeAt(x, z) < 0.8 && open(x, z, 7) && [0, 1, 2, 3, 4, 5].every((k) => growth(x + Math.cos(k * 1.05) * 10, z + Math.sin(k * 1.05) * 10) < 0.12),
     burnable: (x, z) => !w.isOverWater(x, z) && w.placement.fuelAt(x, z) > 0.35 && w.slopeAt(x, z) < 0.7,
     waterNear: (x, z) => w.isScoopWaterWithin(x, z, 700),
     inside: (x, z) => w.isInProvince(x, z),

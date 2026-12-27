@@ -85,7 +85,7 @@ export class Obstacles {
    * O(1) per frame. A tree counts only if the heli's horizontal disc (radius `reach`) overlaps the
    * SOLID CORE of its canopy (the inner `coreFrac` of the footprint — the outer fringe is just needles,
    * not a hit). Returns the worst (tallest-poking) such tree and its penetration `pen = topY − bellyY`,
-   * or null if nothing is near. Game thresholds `pen`: past `CRASH.strikeBite` it's a fatal strike
+   * or null if nothing is near. Game thresholds `pen`: past `CRASH.strikeBite` (`bodyBite` close in) it's a fatal strike
    * (begin the crumble-and-fall); past the smaller `CRASH.warnBite` it raises the TERRAIN caution.
    * `bellyY` is the heli's lowest point (its group Y / skid line).
    */

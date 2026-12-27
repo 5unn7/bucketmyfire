@@ -260,11 +260,16 @@ export const FLIGHT = {
   windSpeed: 8, // u/s of drift at full wind strength: headwinds eat ground speed, tailwinds add to it
   windHoldSpeed: 14, // airspeed below which wind fades out, so a hover holds station
   controlResponse: 7, // per s: takes the step out of a key press. NOT where the weight lives
+  pullResponse: 3, // per s: the same for the left stick coming back, so a snatched pull is still a smooth one
   // --- Leaning ---
   leanForward: 0.4, // disc tilt at full forward stick
   leanBack: [0.36, 0.54], // ...at full back, hover → top speed: the flare that stops you, a hard pull-up when fast
   leanSide: 0.33, // ...at full slide
   discResponse: 8, // per s: how quickly the disc follows the stick. Lower = heavier, slower to answer
+  pushEase: 14, // spring on the disc's fore-and-aft tilt with the stick forward...
+  pushOver: 8, // ...forward from nose-up, so shoving over the top isn't a jolt...
+  flarePower: 0.5, // braking left in a flare at top speed (all of it by the time it's slow): speed runs off, it doesn't hit a wall
+  pullEase: 5, // ...and with it back or let go: the nose eases up and eases level again. Lower = gentler
   holdGain: 0.03, // lean against the drift with the stick let go, per u/s (capped by HANDLING.*.holdLean)
   reversePower: 0.3, // push left once actually flying tail-first
   bankPull: 35, // sideways pull of a 45° bank: sets how steeply a given turn has to be banked
@@ -335,6 +340,9 @@ export const FLIGHT = {
   // in the surface-specific offset (canopy over land, scoop over water); these two
   // are an extra global band around it.
   minClearance: 0, // hover margin above the floor at full descent (0 = sit on the floor)
+  skidSpeed: 12, // touching the ground slower than this (units/s, about 30 kt) is a landing, faster is a scrape...
+  skidCrash: 28, // ...and from this fast (about 75 kt) it tears the aircraft apart
+  skidDrag: 3, // per s: speed lost with the skids on the ground
   slopeRide: 8, // mountain maps: a slope rising at you slower than this (units/s) just carries the craft up
   slopeKeep: 0.45, // share of speed kept after hitting one that rises faster
   slopeBounce: 7, // ...and the climb (units/s) it is thrown into
@@ -682,7 +690,10 @@ export const CRASH = {
   heliRadius: 5, // horizontal collision reach of the airframe + rotor disc (units), added to a tree's core
   canopyCore: 0.62, // fraction of a tree's canopy radius that's a SOLID strike core (the outer fringe is just needles, no hit)
   strikeBite: 3, // a treetop must rise this far ABOVE the heli's belly (within reach) to be a fatal strike — raise to soften
+  bodyRadius: 2.2, // the cabin itself: this close to the trunk...
+  bodyBite: 1, // ...a treetop only has to reach this far above the skids
   warnBite: 1.5, // ...and this far above the belly to raise the "TERRAIN — PULL UP" caution (an early read on a rising canopy)
+  warnSeconds: [1], // call TERRAIN when the ground crosses the track this many seconds ahead (mountain maps: MOUNTAIN.warnSeconds)
   // --- The fall after a strike (crumble + drop to the ground) ---
   gravity: 30, // downward accel (units/s²) once the engine is dead and the airframe is falling
   maxFall: 60, // terminal sink (units/s) of the dead airframe
