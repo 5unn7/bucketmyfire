@@ -277,7 +277,7 @@ enough that the lean fills the frame; `CAMERA.distance/height/lookUp` are [clean
 (`rope.visible` false) `HelicopterSim.bare` makes it quicker, not faster.
 
 **Smooth first.** A pass that added speed shake, a wide speed zoom, streaking dust, 57° banks and springy (underdamped) lean was rejected as
-"too rough" (2026-12-27). Nothing shakes the view for speed alone; the camera follows the nose on a damped spring and never copies it; lean and
+"too rough" (2026-12-27). Then Sunny asked for a wider view and "more acrobatic": steep banks and dives are welcome, roughness is not. Nothing shakes the view for speed alone; the camera follows the nose on a damped spring and never copies it; lean and
 tail are critically damped; Easy is the default handling. `render/framePacer.ts` evens out the frame times everything moves by,
 and `QualityTier` never retries a sharpness that proved too heavy (each change is a visible hitch).
 

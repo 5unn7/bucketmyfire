@@ -219,7 +219,7 @@ export class HelicopterSim {
     const go = throttle < 0 ? throttle : Math.max(throttle, Math.abs(lateral) * carve * FLIGHT.carvePower);
     const idle = Math.max(0, 1 - Math.abs(go) * 5);
     const wantPitch =
-      -go * (go > 0 ? FLIGHT.leanForward : FLIGHT.leanBack) + idle * clamp(fwd * FLIGHT.holdGain, -help.holdLean, help.holdLean);
+      -go * (go > 0 ? FLIGHT.leanForward : lerp(FLIGHT.leanBack[0], FLIGHT.leanBack[1], ahead)) + idle * clamp(fwd * FLIGHT.holdGain, -help.holdLean, help.holdLean);
     // Side to side: the stick's bank (a slide in a hover; at speed, just what carries the turn asked for), what comes with the pedals, plus a lean against any sideways drift.
     const pull = -side * help.driftHold * (1 - Math.abs(lateral));
     const wantRoll = clamp(
@@ -257,7 +257,7 @@ export class HelicopterSim {
     const dive = Math.max(0, -lift) * ahead;
     want -= FLIGHT.diveSink * dive;
     // A flare balloons, a steep bank spills lift, fire below lifts you, rough air bumps.
-    want += Math.max(0, this.discPitch) * Math.max(0, -throttle) * Math.max(0, fwd) * FLIGHT.flareLift; // only when hauled on: hands off holds height
+    want += Math.max(0, this.discPitch) * Math.max(0, -throttle) * Math.max(0, fwd) * (FLIGHT.flareLift + FLIGHT.zoomLift * ahead * ahead); // only when hauled on: hands off holds height
     want -= (1 - Math.cos(this.discRoll)) * FLIGHT.bankSink * help.spill;
     want += this.updraft + shoveB * FLIGHT.roughLift * rough;
     // Ground effect (C4): pulling UP near the deck, the rotor rides its own downwash. Only when actually pulling, so a
