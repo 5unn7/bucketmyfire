@@ -206,7 +206,7 @@ function fly(h: HelicopterSim, sec: number, stick: Stick | (() => Stick), load =
 for (const id of Object.keys(HELI_CLASSES)) {
   const cls = HELI_CLASSES[id];
   const h = airborne(id);
-  fly(h, 0.3, { throttle: 1 });
+  fly(h, 0.2, { throttle: 1 });
   ok(`${id}: leans before it moves`, h.pitch < -0.04 && h.speed < 3, `pitch=${h.pitch.toFixed(2)} speed=${h.speed.toFixed(1)}`);
   const top = FLIGHT.maxSpeed * cls.speedMul;
   const build = fly(h, 20, { throttle: 1 }, 0, () => h.speed > top * 0.9);

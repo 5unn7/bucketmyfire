@@ -272,6 +272,10 @@ feeds it rough air, rising air over fires and the swinging bucket. **Easy / Real
 Settings and the in-flight "?" panel) changes how much the craft helps, live. `verify:feel` holds the character
 (leans first, takes seconds to build, stops, cushions) and proves the real aircraft keeps up with the pace the missions are proven at.
 
+`ChaseCamera` is held relative to the craft (never eased after it in world space: that lags with speed and stutters) and sits close
+enough that the lean fills the frame; `CAMERA.distance/height/lookUp` are [clean, bucket on] pairs. With nothing on the longline
+(`rope.visible` false) `HelicopterSim.bare` makes it quicker, not faster. `vfx/AirStreaks.ts` (fx `air`) is the dust that shows speed up high.
+
 The nose does not chase the velocity vector beyond a slight weathervane: that keeps the chase camera stable.
 
 Altitude is a **real Y axis** now (the 2D build faked it). Collective is **AGL**: the

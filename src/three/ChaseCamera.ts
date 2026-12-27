@@ -12,11 +12,12 @@ export interface LookOffset {
 }
 
 /**
- * Forza/GTA-style follow camera. It trails a fixed distance behind the
- * helicopter's heading, lifted above it, and aims at a point slightly ahead of
- * the nose. Position and aim are both eased (framerate-independent lerp) so the
- * camera flows through turns instead of snapping — that smoothing is a big part
- * of why a chase cam reads as "cinematic" rather than rigid.
+ * Forza/GTA-style follow camera. It trails close behind the helicopter's heading,
+ * lifted above it, and aims at a point slightly ahead of the nose. The camera is held
+ * RELATIVE to the helicopter, never chased after it in world space: a chase lags further
+ * the faster you fly and stutters with every uneven frame. What moves it instead is the
+ * flying itself: it swings wide late in a turn, drops back when the craft pulls away or
+ * goes fast, closes up under braking, and rises and sinks a beat behind the helicopter.
  *
  * The "eye" button feeds in a {@link LookOffset}: while it's active the camera
  * orbits freely around the heli by the dragged angles; on release the offsets
@@ -24,9 +25,16 @@ export interface LookOffset {
  */
 export class ChaseCamera {
   readonly camera: THREE.PerspectiveCamera;
+  /** Is anything hanging under the helicopter? With a bucket on, the camera sits back far enough to frame it. Set by Game. */
+  slung = false;
   private readonly lookTarget = new THREE.Vector3();
-  private readonly desiredPos = new THREE.Vector3();
-  private readonly desiredLook = new THREE.Vector3();
+  private trailYaw = 0; // the heading the camera is behind: follows the nose a beat late
+  private rig = 0; // 0 clean .. 1 bucket on, eased
+  private lastSpeed = 0;
+  private surge = 0; // units the camera is left behind (+) or closes up (-) by a change of speed
+  private lastY = 0;
+  private heave = 0; // units the camera is below (-) or above (+) its place while the craft climbs or sinks
+  private lift = 0; // units it is held up by ground behind the helicopter
   private initialized = false;
   // Accumulated orbit offsets — integrated from the drag rate while looking, then
   // eased back to 0 on release. `wasLooking` catches the release edge.
@@ -104,7 +112,7 @@ export class ChaseCamera {
   /**
    * Re-aim behind `pos` for heading `yaw`. Call every frame after the sim. `arm` (0..1) requests the
    * gentle "bombing-run" look-down (Game arms it when low + slow + carrying water near a fire); it's
-   * ignored while free-looking and — when `bombingPortraitOnly` — in landscape, and always eases in/out.
+   * ignored while free-looking (and in landscape if `bombingPortraitOnly`), and always eases in/out.
    * The operated-camera signals are all plain numbers: `speed01` (airspeed / cap) widens the lens,
    * `bank` (the airframe's VISUAL roll, rad) leans the camera into turns, and `rumble` (0..1) is the
    * continuous shake floor (wash buzz / fire-heat tremble) under the impulse trauma from `kick()`.
@@ -136,7 +144,7 @@ export class ChaseCamera {
     this.wasLooking = !!look?.active;
 
     // Bombing-run assist: ease `engage` toward the armed target — but never while the player is
-    // free-looking (don't fight the orbit), and only in portrait when bombingPortraitOnly is set.
+    // free-looking (don't fight the orbit), and only in portrait if bombingPortraitOnly is set.
     const armTarget = look?.active
       ? 0
       : !CAMERA.bombingRun
@@ -154,63 +162,71 @@ export class ChaseCamera {
     // Monotonic: introT only ever rises toward 1, so a released dial bleeding RPM never re-closes the cam.
     const pull = smoothstep(CAMERA.introPullStart, 1, spool);
     if (pull > this.introT) this.introT = pull;
-    const distance = lerpN(CAMERA.introDistance, CAMERA.distance, this.introT);
-    const height = lerpN(CAMERA.introHeight, CAMERA.height, this.introT);
+    const ease60 = (k: number): number => 1 - Math.pow(1 - k, dt * 60);
+    const s01 = clampN(speed01, 0, 1);
+    if (!this.initialized) {
+      this.trailYaw = this.lastYaw = yaw;
+      this.lastSpeed = s01;
+      this.lastY = pos.y;
+      this.rig = this.slung ? 1 : 0;
+      this.surge = this.heave = this.lift = 0;
+    }
+    this.rig += ((this.slung ? 1 : 0) - this.rig) * ease60(CAMERA.rigEase);
+    const rate = dt > 0 ? 1 / dt : 0;
+    const gain = clampN((s01 - this.lastSpeed) * rate, -1, 1);
+    const climb = clampN((pos.y - this.lastY) * rate, -30, 30);
+    this.lastSpeed = s01;
+    this.lastY = pos.y;
+    this.surge += (gain * (gain < 0 ? CAMERA.surgeBrake : 1) * CAMERA.surge * this.motionScale - this.surge) * ease60(CAMERA.surgeEase);
+    this.heave += (-climb * CAMERA.heave * this.motionScale - this.heave) * ease60(CAMERA.surgeEase);
+
+    const trail = lerpN(CAMERA.distance[0], CAMERA.distance[1], this.rig) + CAMERA.speedDistance * s01 * s01 + this.surge;
+    const above = lerpN(CAMERA.height[0], CAMERA.height[1], this.rig) + this.heave;
+    const distance = lerpN(CAMERA.introDistance, trail, this.introT);
+    const height = lerpN(CAMERA.introHeight, above, this.introT);
     const lookAheadBase = lerpN(CAMERA.introLookAhead, CAMERA.lookAhead, this.introT);
 
     // World-forward for this heading (matches the sim's convention).
     const fx = Math.cos(yaw);
     const fz = -Math.sin(yaw);
 
-    // Default trail sits at angle `atan2(-fz,-fx)` behind the heli; free-look adds
-    // `curYaw` around it and `pitch` lifts the cam, shrinking the horizontal reach
-    // so it orbits over the top rather than just drifting outward. With every offset
-    // at 0 this reproduces the plain `pos - forward*distance` trail exactly.
-    const ang = Math.atan2(-fz, -fx) + this.curYaw;
+    // The trail sits behind `trailYaw`, which follows the nose late, so a turn shows the helicopter's flank. Free-look adds
+    // `curYaw` around it and `pitch` lifts the cam, shrinking the horizontal reach so it orbits over the top.
+    this.trailYaw += wrapPi(yaw - this.trailYaw) * ease60(CAMERA.yawLerp);
+    const ang = Math.PI - this.trailYaw + this.curYaw;
     const horiz = Math.cos(pitch);
-    this.desiredPos.set(
+    const eye = this.camera.position;
+    eye.set(
       pos.x + Math.cos(ang) * distance * horiz,
       pos.y + height + CAMERA.bombingExtraHeight * this.engage + Math.sin(pitch) * distance,
       pos.z + Math.sin(ang) * distance * horiz,
     );
-    // Ground-clearance guard: never let the cam sink below the terrain at its own
-    // XZ (the trail point can be over a hill higher than the heli). Lift it to a
-    // minimum clearance above the ground there so we never clip through a ridge.
-    const groundMin = this.world.groundHeightAt(this.desiredPos.x, this.desiredPos.z) + CAMERA.minGroundClearance;
-    if (this.desiredPos.y < groundMin) this.desiredPos.y = groundMin;
+    // Ground-clearance guard: rising ground behind the helicopter lifts the camera, smoothly, and never lets it through.
+    const ground = this.world.groundHeightAt(eye.x, eye.z);
+    const need = Math.max(0, ground + CAMERA.minGroundClearance - eye.y);
+    this.lift = this.initialized ? this.lift + (need - this.lift) * ease60(CAMERA.liftEase) : need;
+    eye.y = Math.max(eye.y + this.lift, ground + CAMERA.minGroundClearance * 0.4);
     // Aim ahead of the nose normally; as the orbit swings round the side/front, fade
     // the lead to 0 so the camera keeps looking right at the heli instead of past it.
     const ahead =
       (lookAheadBase + CAMERA.bombingExtraLookAhead * this.engage) *
       Math.max(0, 1 - Math.abs(this.curYaw) / (Math.PI * 0.5));
     // Look into the turn: the aim slides toward the inside, so you see where you are going, not where you point.
-    const turned = this.initialized && dt > 0 ? clampN(wrapPi(this.lastYaw - yaw) / dt, -2, 2) : 0; // rad/s, + = nose going right
+    const turned = clampN(wrapPi(this.lastYaw - yaw) * rate, -2, 2); // rad/s, + = nose going right
     this.lastYaw = yaw;
-    this.turnRate += (turned - this.turnRate) * (1 - Math.pow(0.92, dt * 60));
-    const inside = look?.active ? 0 : this.turnRate * CAMERA.lookIntoTurn * clampN(speed01, 0, 1);
-    this.desiredLook.set(pos.x + fx * ahead - fz * inside, pos.y, pos.z + fz * ahead + fx * inside);
-
-    if (!this.initialized) {
-      // Snap on the first frame so we don't sweep in from the origin.
-      this.camera.position.copy(this.desiredPos);
-      this.lookTarget.copy(this.desiredLook);
-      this.initialized = true;
-    } else {
-      // Framerate-independent easing: convert a per-60fps-frame factor to dt.
-      const posA = 1 - Math.pow(1 - CAMERA.posLerp, dt * 60);
-      const lookA = 1 - Math.pow(1 - CAMERA.lookLerp, dt * 60);
-      this.camera.position.lerp(this.desiredPos, posA);
-      this.lookTarget.lerp(this.desiredLook, lookA);
-    }
+    this.turnRate += (turned - this.turnRate) * ease60(0.08);
+    const inside = look?.active ? 0 : this.turnRate * CAMERA.lookIntoTurn * s01;
+    // Aim along the trail heading, not the nose, so a pedal turn swings the helicopter in the frame before the view comes round.
+    const ax = lerpN(fx, Math.cos(this.trailYaw), 0.5);
+    const az = lerpN(fz, -Math.sin(this.trailYaw), 0.5);
+    this.lookTarget.set(pos.x + ax * ahead - fz * inside, pos.y + lerpN(CAMERA.lookUp[0], CAMERA.lookUp[1], this.rig * this.introT), pos.z + az * ahead + fx * inside);
+    this.initialized = true;
 
     this.camera.lookAt(this.lookTarget);
 
     // --- Operated-camera pack (all AFTER lookAt: pure view-orientation work, position untouched) ---
-    const ease60 = (k: number): number => 1 - Math.pow(1 - k, dt * 60);
-
     // Speed-FOV: full throttle widens the lens (quadratic — only real speed reads). The projection
     // recompute is a single mat4 — recompile-free, negligible.
-    const s01 = clampN(speed01, 0, 1);
     const fovTarget = CAMERA.speedFovMax * s01 * s01;
     this.fovOffset += (fovTarget - this.fovOffset) * ease60(CAMERA.speedFovEase);
     const fov = this.baseVfov + this.fovOffset;

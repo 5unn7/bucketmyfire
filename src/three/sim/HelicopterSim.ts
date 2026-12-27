@@ -44,6 +44,8 @@ export class HelicopterSim {
   rough = 0;
   /** Rising air under the craft (units/s). Set by Game. */
   updraft = 0;
+  /** Nothing hangs from the hook, not even an empty bucket: it answers quicker. Set by Game. */
+  bare = false;
   /** Where the slung load hangs relative to the hook, in world XZ (units). Set by Game; 0 with no bucket. */
   slingX = 0;
   slingZ = 0;
@@ -166,10 +168,10 @@ export class HelicopterSim {
     const cls = this.cls;
     const help = this.assist ? HANDLING.easy : HANDLING.real;
     const load = Number.isFinite(payloadRatio) ? clamp(payloadRatio, 0, 1) : 0;
-    const power = FLIGHT.enginePower * cls.powerMul * (1 - FLIGHT.payloadAccelPenalty * load);
+    const power = FLIGHT.enginePower * cls.powerMul * (1 - FLIGHT.payloadAccelPenalty * load) * (this.bare ? FLIGHT.barePower : 1);
     const maxSpeed = FLIGHT.maxSpeed * cls.speedMul * (1 - FLIGHT.payloadSpeedPenalty * load);
-    const climbSpeed = FLIGHT.climbSpeed * cls.climbMul * (1 - FLIGHT.payloadClimbPenalty * load);
-    const nimble = cls.controlMul * (1 - FLIGHT.payloadAttitudePenalty * load);
+    const climbSpeed = FLIGHT.climbSpeed * cls.climbMul * (1 - FLIGHT.payloadClimbPenalty * load) * (this.bare ? FLIGHT.bareClimb : 1);
+    const nimble = cls.controlMul * (1 - FLIGHT.payloadAttitudePenalty * load) * (this.bare ? FLIGHT.bareNimble : 1);
 
     // --- Take the edge off the raw inputs (a key press is a hard step). The weight comes from the airframe below. ---
     const ctlA = ease(FLIGHT.controlResponse);
