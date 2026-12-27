@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { loadMapData } from './maps/loadMap';
 import { Game } from './Game';
 import { FramePacer } from './render/framePacer';
+import { FrameReadout } from './render/frameReadout';
 import { QualityTier } from './render/QualityTier';
 import { Composer } from './postfx/Composer';
 import { loadEnvironment, applyEnvironment } from './render/Environment';
@@ -41,6 +42,12 @@ import type { EndScreenHooks } from './HUD';
  * `window.__game`); `?m=<id>` deep-links a specific mission.
  */
 const container = document.getElementById('game') as HTMLDivElement;
+
+// Blurring what is behind a panel means blurring the moving game again for every panel, every frame. Phones can't spare it:
+// in flight the panels keep their dark fill and lose the blur. Menus, where nothing moves, keep it.
+const noBlur = document.createElement('style');
+noBlur.textContent = '@media (pointer: coarse) { body > :not(.bmf-app), body > :not(.bmf-app) :not(.bmf-app, .bmf-app *) { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; } }';
+document.head.appendChild(noBlur);
 
 // Brand type — inject the self-hosted JetBrains Mono @font-face before any UI paints, so the
 // title/hub/HUD render in the real face (font-display:swap keeps the first paint instant on a cold cache).
@@ -500,6 +507,7 @@ function buildAndRunMission(mission: MissionDef): Game {
   // clock and bails: dt must be > 0 or the sim's acceleration term (Δvel / dt) divides by zero.
   let prevTime = 0;
   const pacer = new FramePacer();
+  const readout = params.has('fps') ? new FrameReadout(renderer, document.body) : null; // test flights on a real phone
   let loopErrorReported = false; // surface a frame-throw to the beacon ONCE, then keep going
   let consecutiveThrows = 0; // a PERSISTENT throw (NaN-poisoned sim / broken pass) → recover screen
   const LOOP_FATAL_AFTER = 60; // ~1s of solid throwing = unrecoverable; reload beats a silent 60fps spin
@@ -514,6 +522,7 @@ function buildAndRunMission(mission: MissionDef): Game {
     }
     const raw = Math.min((time - prevTime) / 1000, 1 / 10); // clamp big stalls so physics stays sane
     const dt = pacer.next(raw);
+    const gap = time - prevTime;
     prevTime = time;
     // GUARD THE LOOP. A throw escaping this rAF callback kills setAnimationLoop forever — the scene
     // freezes, audio keeps playing, controls go dead (the prod-freeze class: a bad mesh merge, a NaN,
@@ -525,12 +534,15 @@ function buildAndRunMission(mission: MissionDef): Game {
     // throwing, stop the loop and show a tap-to-reload screen (mirrors the context-loss recovery).
     try {
       tier.sample(raw); // adaptive frame-time watchdog (scales DPR down under load, up under headroom)
+      const t0 = performance.now();
       game.update(dt);
+      const t1 = performance.now();
       // Reactive lens: exposure rides the renderer (all tiers — smoke dims, a douse pops); the
       // flash/warm/vignette signals ride the composer's grade uniforms (med/high).
       renderer.toneMappingExposure =
         BASE_EXPOSURE * game.lens.exposure * (1 + game.lens.flash * GRADE.flashExposure);
       composer.render(renderer, game.scene, game.camera, game.sunDir, game.hazeSources, game.lens, game.exhaust);
+      readout?.frame(gap, t1 - t0, performance.now() - t1);
       if (params.has('qa') && !firstFrameLogged) {
         firstFrameLogged = true;
         console.log('[boot] first frame at', Math.round(performance.now() - tBoot), 'ms (since Game ctor start)');

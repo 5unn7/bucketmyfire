@@ -254,18 +254,23 @@ Nothing on a baked map is built whole: `render/TileStream.ts` loads land (`strea
 around the camera within `STREAMED.budgetMs` a frame, and the data runs 3 km past the border so no edge shows. Real-size trees and
 buildings (`render/realScale.ts`) are always on there. Gate: `npm run verify:area`. Every other map takes the old path unchanged.
 
-**British Columbia is the free-roam map** (`geo.mapKm: 36`, ~29768×24256 u, 32 u cells, same file size as Saskatchewan). `scripts/geo/bake-bc.ts`
+**British Columbia is the free-roam map** (`geo.mapKm: 36`, ~29768×27757 u, 32 u cells, same file size as Saskatchewan). `scripts/geo/bake-bc.ts`
 (`npm run bake:british-columbia`) downloads public elevation and coast data once (`scripts/geo/publicData.ts`, credited in `public/maps/ATTRIBUTION.txt`),
 squeezes it 1:45 across and about 1:1.8 up, and erodes the mountains between real drainage lines; towns, streets and roads come from
 `scripts/geo/settle.ts`, shared with the Saskatchewan bake. A raster map with snow counts as mountains (`Game.mountains`, `MOUNTAIN` in `config.ts`):
 a far-ridge ring, height haze (`render/mountainAir.ts`), a fixed ceiling, and slopes you can hit (`HelicopterSim.terrainRise`).
 A fire field above `FIRE3D.surveyAtLoad` cells reads its ground as fire arrives; never loop over all of `heat`, walk `liveLo`/`liveHi`.
 
-**Vancouver is the city map** (`region.geo.city`, `World.isCity`, ~10694×12702 u at true size, no squeeze). It is separate because BC is shrunk 1:45, which would
-leave the real city under 2 km wide; the two open onto each other from the base panel (`Game.startRoam` `travel`). `scripts/geo/vancouver_data.py` downloads Overture/OpenStreetMap
-data (developer only), `npm run bake:vancouver` writes `vancouver.bin` (ground) and `vancouver-city.bin` (`maps/cityData.ts`: 94k outlines + bridge decks). The data is ODbL: keep the
+**Vancouver is inside the BC map** (`region.geo.city`, a 6.8 km square at true size; everything else there is 1:45). `World.placer` parts the map along a line down
+the Strait of Georgia and moves Vancouver Island west to make the room, so the mainland keeps its shape. `project` is therefore not linear: never work out a BC position by scale.
+The square is a finer raster (`GroundRaster.city`, 12 u cells) blended over the province's; `World.cityAt(x,z)` is 0..1. Towns meant to be in the city must lie inside the square.
+`scripts/geo/vancouver_data.py` downloads Overture/OpenStreetMap data (developer only). `npm run bake:vancouver` writes `vancouver.bin` (ground) and `vancouver-city.bin`
+(`maps/cityData.ts`: outlines + bridge decks); **then run `npm run bake:british-columbia`**, which copies the city's ground and grows the North Shore mountains around it. The data is ODbL: keep the
 credits in `ATTRIBUTION.txt` and the Credits card. Drawn by `meshes/city.ts` (tiles, windows in the shader), `cityLandmarks.ts`, `cityTraffic.ts`; hit through `sim/CitySolids.ts`
 (walls, roofs, decks, sight line for the camera). Anything new that stands up must also be given to `CitySolids`. The sky clock runs day to night (`TOD_ARC.citySec`, `NIGHTFALL`).
+
+**Frame hitches:** `?fps` prints frame rate, longest gap, script time and draw counts on a real phone. Tile `make` generators must `yield` often (one step is one unbreakable stall),
+and per-frame work must skip what hasn't changed (fire texture, radar, tapes). Use squared distances in anything `groundHeightAt` calls.
 
 ### The sim boundary (architecture invariant — hold it)
 

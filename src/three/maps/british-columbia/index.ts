@@ -6,7 +6,7 @@ const card: MapCard = {
   id: 'british-columbia',
   name: 'British Columbia',
   tagline: 'Free roam',
-  blurb: 'The whole province, coast to Rockies, twelve minutes across. Take radio jobs, string stunts through the canyons, and spend the pay on your helicopter.',
+  blurb: 'The whole province, with downtown Vancouver at real size, ten minutes across. Take radio jobs, string stunts through the canyons, and spend the pay on your helicopter.',
   available: true,
   accent: '#4f86a8',
   glyph: '🏔️',

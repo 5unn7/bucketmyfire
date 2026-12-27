@@ -11,6 +11,8 @@ and grows the mountains, rivers and towns from it. Sources:
     (https://open.canada.ca/en/open-government-licence-canada). Also ETOPO1, courtesy of NOAA, and
     SRTM, GMTED2010 and 3DEP, courtesy of the U.S. Geological Survey.
   - Coastline, lakes and rivers: Natural Earth (https://www.naturalearthdata.com), public domain.
+Inside the city of Vancouver its ground, trees and built-up land are copied from vancouver.bin (below), so that part is
+available under the Open Database License too.
 Places and highways are this project's own list (src/three/maps/british-columbia/region.ts).
 
 vancouver.bin and vancouver-city.bin are made by scripts/geo/bake-vancouver.ts from public map data. Sources:
