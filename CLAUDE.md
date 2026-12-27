@@ -265,7 +265,7 @@ Three-touching gameplay layer. Keep new physics here, not inlined into `Game`.
 ### Flight model (the core "feel")
 
 `sim/HelicopterSim.ts`: the stick tilts the **rotor disc**, the tilted disc pushes, drag pushes back. So the craft leans
-before it moves, takes about 2.5 s to reach speed, runs on when the stick is let go, and stick position sets speed. The
+before it moves, takes about 3 s to reach speed, runs on when the stick is let go, and stick position sets speed. The
 fuselage swings after the disc (`pitch`/`bank`). The tail is a spring on the turn rate; turns at speed are flown by
 banking (`lateral`: the nose follows the bank round; in a hover the same stick slides sideways), pedals (`turn`) are for hovers and fine aim. Descents gain speed, climbs cost it; a slow descent settles on the ground cushion; `Game.feelAir`
 feeds it rough air, rising air over fires and the swinging bucket. **Easy / Real** (`handling.ts`, `HANDLING` in config;
@@ -278,7 +278,8 @@ enough that the lean fills the frame; `CAMERA.distance/height/lookUp` are [clean
 
 **Smooth first.** A pass that added speed shake, a wide speed zoom, streaking dust, 57° banks and springy (underdamped) lean was rejected as
 "too rough" (2026-12-27). Nothing shakes the view for speed alone; the camera follows the nose on a damped spring and never copies it; lean and
-tail are critically damped; Easy is the default handling.
+tail are critically damped; Easy is the default handling. `render/framePacer.ts` evens out the frame times everything moves by,
+and `QualityTier` never retries a sharpness that proved too heavy (each change is a visible hitch).
 
 The nose does not chase the velocity vector beyond a slight weathervane: that keeps the chase camera stable.
 

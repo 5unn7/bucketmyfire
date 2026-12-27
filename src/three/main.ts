@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { loadMapData } from './maps/loadMap';
 import { Game } from './Game';
+import { FramePacer } from './render/framePacer';
 import { QualityTier } from './render/QualityTier';
 import { Composer } from './postfx/Composer';
 import { loadEnvironment, applyEnvironment } from './render/Environment';
@@ -490,6 +491,7 @@ function buildAndRunMission(mission: MissionDef): Game {
   // dt is derived from the rAF timestamp Three hands the loop. The first frame only seeds the
   // clock and bails: dt must be > 0 or the sim's acceleration term (Δvel / dt) divides by zero.
   let prevTime = 0;
+  const pacer = new FramePacer();
   let loopErrorReported = false; // surface a frame-throw to the beacon ONCE, then keep going
   let consecutiveThrows = 0; // a PERSISTENT throw (NaN-poisoned sim / broken pass) → recover screen
   const LOOP_FATAL_AFTER = 60; // ~1s of solid throwing = unrecoverable; reload beats a silent 60fps spin
@@ -502,7 +504,8 @@ function buildAndRunMission(mission: MissionDef): Game {
       prevTime = time;
       return;
     }
-    const dt = Math.min((time - prevTime) / 1000, 1 / 20); // clamp big stalls so physics stays sane
+    const raw = Math.min((time - prevTime) / 1000, 1 / 10); // clamp big stalls so physics stays sane
+    const dt = pacer.next(raw);
     prevTime = time;
     // GUARD THE LOOP. A throw escaping this rAF callback kills setAnimationLoop forever — the scene
     // freezes, audio keeps playing, controls go dead (the prod-freeze class: a bad mesh merge, a NaN,
@@ -513,7 +516,7 @@ function buildAndRunMission(mission: MissionDef): Game {
     // at 60fps on a black canvas, which is no better than the old freeze — so after ~1s of solid
     // throwing, stop the loop and show a tap-to-reload screen (mirrors the context-loss recovery).
     try {
-      tier.sample(dt); // adaptive frame-time watchdog (scales DPR down under load, up under headroom)
+      tier.sample(raw); // adaptive frame-time watchdog (scales DPR down under load, up under headroom)
       game.update(dt);
       // Reactive lens: exposure rides the renderer (all tiers — smoke dims, a douse pops); the
       // flash/warm/vignette signals ride the composer's grade uniforms (med/high).
