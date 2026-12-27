@@ -294,6 +294,10 @@ Settings and the in-flight "?" panel) changes how much the craft helps, live. `v
 enough that the lean fills the frame; `CAMERA.distance/height/lookUp` are [clean, bucket on] pairs. With nothing on the longline
 (`rope.visible` false) `HelicopterSim.bare` makes it quicker, not faster.
 
+**What crashes you:** every tree is solid, leafy and dead ones too (`Obstacles.heliStrike`: the rotor within `heliRadius`, the cabin within `bodyRadius`), and so is ground met with
+speed on (`HelicopterSim.hardGround`, `FLIGHT.skidSpeed`/`skidCrash`): under about 30 kt is a landing, faster scrapes, about 75 kt is a crash. Water is exempt, so scooping at speed is fine.
+Coming back on the stick is eased more than going forward (`pullResponse`, `pullEase`, `flarePower`).
+
 **Crashing** is a sequence, never a freeze: `Game.goDown` (blades off, load drops, spinning fall) → `hitGround` (the airframe breaks up) → the fuel goes up →
 the wreck burns, or it splashes and sinks. `sim/WreckSim.ts` moves the pieces, `vfx/CrashScene.ts` cuts them from the real model once, `vfx/Blast.ts` draws the
 puffs; values in `CRASH`. The camera backs off and holds its own heading. `verify:crash` proves pieces settle and stay above ground.
