@@ -33,6 +33,8 @@ import { HelicopterSim } from './sim/HelicopterSim';
 import { BucketSim } from './sim/BucketSim';
 import { Wind } from './sim/Wind';
 import { RotorWash } from './sim/RotorWash';
+import type { WreckGround } from './sim/WreckSim';
+import { CrashScene } from './vfx/CrashScene';
 import { FireSystem, fireGridFor } from './sim/FireSystem';
 import { Structures } from './sim/Structures';
 import { createFire, FireMesh } from './meshes/fire';
@@ -102,7 +104,7 @@ import type { RoamPanel } from './hud/RoamPanel';
 import { ProvinceMode, type TownPin, type ShiftResult } from './province/ProvinceMode';
 import { provinceTownRefs } from './province/buildProvince';
 import { markFlown as markProvinceFlown, recordShift as recordProvinceShift, type ShiftSummary } from './province/career';
-import { MAPGEO, ROAM, WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN, CITY } from './config';
+import { MAPGEO, ROAM, WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, HEALTH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN, CITY } from './config';
 
 // Instrument calibration factors (world units → real-world HUD units). Derived from
 // the FLIGHT caps so the gauges stay consistent if those are retuned.
@@ -133,6 +135,9 @@ const _bellyAnchor = new THREE.Vector3(); // what the pendulum hangs from: over 
  * drop / fire-spread game logic, trails the camera, and syncs the HUD. All the
  * "feel" math lives in the sim modules so Game.ts stays "draw + rules".
  */
+type CrashCause = 'tree' | 'impact' | 'airframe' | 'bridge' | 'collision';
+const _wreckVel = new THREE.Vector3();
+
 export class Game {
   readonly scene = new THREE.Scene();
   private readonly chase: ChaseCamera;
@@ -251,7 +256,7 @@ export class Game {
   private won = false;
   private lost = false; // C3: every structure destroyed → mission failed (latches the sim off)
   private crashed = false; // airframe destroyed (a Game-level loss, any mission) — explosion has fired
-  private crashCause: 'tree' | 'impact' | 'airframe' | 'bridge' | 'collision' | null = null; // why the wreck — picks the mayday copy
+  private crashCause: CrashCause | null = null; // why the wreck — picks the mayday copy
   /** The scenic bridges on this map (empty on maps without any / when BRIDGE.enabled is false). Public for QA via __game. */
   bridges: Bridge[] = [];
   // Per-bridge clean-pass tracking (indices align with `bridges`): are we under it, which side we
@@ -259,7 +264,11 @@ export class Game {
   private bridgePass: { under: boolean; enterU: number; cd: number }[] = [];
   /** Clean pass-throughs under any bridge this session (read by QA / future achievements). */
   bridgePasses = 0;
-  private crashHold = 0; // s remaining to linger on the explosion before the MISSION FAILED modal (CRASH.deathHold)
+  private crashHold = Infinity; // s left to watch the wreck before the game moves on (set once it burns or goes under)
+  private crash!: CrashScene; // the break-up: pieces, blast, burning wreck
+  private wreckHouses: [x: number, z: number, len: number, wid: number, dir: number, roof: number][] = [];
+  private crashYaw = 0; // heading the camera keeps while the helicopter spins under it
+  private readonly crashEye = new THREE.Vector3(); // what the camera follows through a crash: the airframe, a beat late
   private airframeHitCd = 0; // cooldown (s) so one hard landing fires ONE damage warning, not a per-frame burst
   private bucketFull = false; // latched once a scoop tops off — one "bucket full" cue per fill, re-armed on release
   private finalScore = 0; // computed once when the mission ends (win or loss)
@@ -1077,6 +1086,8 @@ export class Game {
       this.scene.add((this.vortices = new RotorVortices(this.airLevel)).mesh);
     }
     this.scene.add(this.heli.group);
+    this.crash = new CrashScene(this.heli, this.wreckGround(), this.frame, fireLevel === 'high' ? 80 : 56);
+    this.scene.add(this.crash.root);
     const p = this.heliSim.position;
     this.bucketSim = new BucketSim(p.x, p.y, p.z);
     this.bucket = createBucket();
@@ -1578,6 +1589,8 @@ export class Game {
 
   update(dt: number): void {
     if (this.disposed) return; // a frame slipped in after an in-place switch began — do nothing
+    // The moment of impact runs slow, then picks up again.
+    if (this.crashed && this.crash.since < CRASH.slowFor * 0.6) dt *= THREE.MathUtils.lerp(CRASH.slowTo, 1, Math.max(0, this.crash.since / (CRASH.slowFor * 0.6)) ** 2);
     const dtMs = dt * 1000;
     this.elapsed += dt;
     const c = this.input.read();
@@ -1605,11 +1618,9 @@ export class Game {
     const frozen = this.won || this.lost || this.crashed || this.inBriefing || !this.engineStarted;
     let hazardAlert: string | null = null; // GPWS-style caption to show this frame (null = clear it)
 
-    // Death hold: after a detonation the sim is frozen but the explosion VFX keep animating (the pools
-    // update every frame). Linger for CRASH.deathHold so the player SEES the crash, winding the rotor
-    // down meanwhile, THEN drop the MISSION FAILED modal (finishCrash latches `lost` → banner).
+    // Down: gameplay is over but the wreck is not. It tumbles, stops, goes up and burns, and only then does the game move on.
     if (this.crashed && !this.lost) {
-      this.rotorRpm = Math.max(0, this.rotorRpm - dt / CRASH.rotorCutSeconds);
+      this.rotorRpm = Math.max(0, this.rotorRpm - (dt * 3) / CRASH.rotorCutSeconds);
       this.crashHold -= dt;
       if (this.crashHold <= 0) this.finishCrash();
     }
@@ -1637,14 +1648,12 @@ export class Game {
     }
 
     if (this.heliSim.crashing && !this.crashed) {
-      // CRASH FALL: the airframe flew into the canopy — the pilot has no control. It crumbles and FALLS
-      // under gravity (updateCrash), the rotor winds down, and when it hits the ground we detonate the
-      // wreck (which sets `crashed` → this branch stops and the death hold takes over). The pose block
-      // below copies the tumbling sim transform to the mesh, so the fall is all visible.
-      const floorY = this.landingFloorAt(this.heliSim.position.x, this.heliSim.position.z);
-      this.heliSim.updateCrash(dt, floorY);
+      // Going down: no control. It spins and falls, trailing smoke, until it meets the ground and comes apart.
+      const sim = this.heliSim;
+      sim.updateCrash(dt, this.landingFloorAt(sim.position.x, sim.position.z));
+      this.solids?.collide(sim);
       this.rotorRpm = Math.max(0, this.rotorRpm - dt / CRASH.rotorCutSeconds);
-      if (this.heliSim.crashLanded) this.detonate(this.crashCause ?? 'tree');
+      if (sim.crashLanded) this.hitGround(this.crashCause ?? 'tree', sim.crashSink);
     } else if (!frozen) {
       this.missionElapsed += dt; // mission clock (drives survive/timeout; stops on win/lose)
       // Open Skies (endless): drive the wind off a SHARED wall-clock so peers sample the same wind from one
@@ -1737,6 +1746,9 @@ export class Game {
     this.heli.rotor.rotation.y += FLIGHT.rotorSpin * this.rotorRpm * dt;
     this.heli.tailRotor.rotation.x += FLIGHT.tailRotorSpin * this.rotorRpm * dt;
 
+    if (this.crashed || this.heliSim.crashing) this.updateWreck(dt);
+    else if (this.engineStarted && !this.crash.ready && g.getObjectByName('heliModel')) this.crash.prepare();
+
     // --- Swing the bucket, pose it, and redraw the rope between heli and bucket ---
     // "Submerged" is read from the World water plane under the bucket's XZ (using
     // last frame's position — one-frame lag is imperceptible), and is consistent
@@ -1748,7 +1760,7 @@ export class Game {
     let scraping = false;
     let dropping = false;
     let overWater = false;
-    if (this.payloadMode === 'water' && (this.bucketAttached || this.rig === 'cargo')) {
+    if (this.payloadMode === 'water' && (this.bucketAttached || this.rig === 'cargo') && !this.crashed && !this.heliSim.crashing) {
       ({ scooping, scraping, dropping, overWater } = this.updateSlungBucket(dtMs, c, frozen));
     }
 
@@ -1934,9 +1946,9 @@ export class Game {
         if (this.roam) this.runRoam(this.roam.knock());
       }
       // Airframe destroyed: an unsurvivable slam (fatalImpact → explode in place) or ground down across
-      // several bad landings. Either way the airframe is gone → detonate it (VFX + boom + mission loss).
+      // several bad landings. Either way the airframe is gone: wreck it.
       if (this.healthSim.dead && !this.won && !this.lost && !this.crashed) {
-        this.detonate(this.healthSim.fatalImpact ? 'impact' : 'airframe');
+        this.wreck(this.healthSim.fatalImpact ? 'impact' : 'airframe');
       }
     }
     // Sync the structure meshes: char + progressive collapse with damage, flames + HDR glow while
@@ -1976,6 +1988,7 @@ export class Game {
       const heat = (s.kind === 'depot' ? STRUCT_FIRE.lightHeatDepot : STRUCT_FIRE.lightHeatCabin) * (0.5 + 0.5 * (1 - s.health));
       lightTargets.push({ x: s.x, y: s.y + 2, z: s.z, intensity: heat });
     }
+    if (this.crash.fire > 0) lightTargets.push({ x: this.crash.at.x, y: this.crash.at.y + 2.5, z: this.crash.at.z, intensity: this.crash.fire });
     this.heroFire.update(lightTargets, this.heliSim.position, this.elapsed);
 
     // B4 heat haze: refresh the pooled fire-crown list the postfx HeatHaze pass reads. Pooled
@@ -2107,15 +2120,22 @@ export class Game {
     // the airframe's VISUAL bank (sim bank × the model's chirality sign) leans the view into turns,
     // and rotor wash in ground effect + fire proximity feed the continuous shake floor. Impulse
     // kicks (drop recoil / douse thump / hard landing / strike / detonation) arrive via chase.kick
-    // at their events. A crash fall rides a high rumble so the tumble reads violent.
+    // at their events.
     const speed01 = Math.min(1, this.heliSim.speed / FLIGHT.maxSpeed);
     const visualBank = this.heliSim.bank * this.heli.bankSign;
     const heatProx = Math.max(0, 1 - this.nearestFireDist(hp.x, hp.z, activeFires) / CAMERA.rumbleHeatDist);
-    const rumble = this.heliSim.crashing
-      ? 0.8
+    const downed = this.crashed || this.heliSim.crashing;
+    const rumble = downed
+      ? 0
       : this.wash.surface * CAMERA.rumbleWash + heatProx * CAMERA.rumbleHeat + this.rotorLoad * AIR.shudder;
     this.chase.slung = !this.heliSim.bare;
-    this.chase.update(dt, this.heliSim.position, this.heliSim.yaw, this.input.look, armBombing, spool, speed01, visualBank, rumble);
+    // Through a crash the camera backs off and keeps its own heading while the helicopter spins and tumbles in front of it.
+    this.chase.standBack = downed;
+    if (downed) {
+      this.crashYaw += CRASH.orbit * dt;
+      this.crashEye.lerp(this.heliSim.position, 1 - Math.exp(-CRASH.follow * dt));
+    }
+    this.chase.update(dt, downed ? this.crashEye : this.heliSim.position, downed ? this.crashYaw : this.heliSim.yaw, this.input.look, armBombing, spool, speed01, downed ? 0 : visualBank, rumble);
     if (this.solids) {
       // A tower behind you would hide everything: come in until the view is clear.
       const [eye, h] = [this.chase.camera.position, this.heliSim.position];
@@ -2931,7 +2951,7 @@ export class Game {
     // window — so helis parked at a base (or just-respawned over the pad) don't "collide".
     if (this.ffaInvuln <= 0 && this.engineStarted && !this.crashed && !this.heliSim.crashing && !this.inBriefing && this.heliSim.agl >= FFA.collideMinAgl) {
       const p = this.heliSim.position;
-      if (this.remotePilots.collides(p.x, p.y, p.z, FFA.collideRadius, FFA.collideMinAgl)) this.detonate('collision');
+      if (this.remotePilots.collides(p.x, p.y, p.z, FFA.collideRadius, FFA.collideMinAgl)) this.wreck('collision');
     }
   }
 
@@ -3040,7 +3060,7 @@ export class Game {
 
   /**
    * Finish a crash: latch the mission LOSS once the death hold has elapsed (the modal trigger — `lost`
-   * keeps `frozen` true and the HUD shows the MISSION FAILED banner next frame). `detonate()` already
+   * keeps `frozen` true and the HUD shows the MISSION FAILED banner next frame). `hitGround()` already
    * fired the explosion + mayday at the impact; this is just the delayed end-of-run. Kept Game-level
    * (not a MissionRuntime fail) so it's universal and the campaign verifier is untouched.
    */
@@ -3105,8 +3125,9 @@ export class Game {
     if (this.roam) this.runRoam(this.roam.crash());
     // Clear the crash state.
     this.crashed = false;
-    this.crashHold = 0;
+    this.crashHold = Infinity;
     this.crashCause = null;
+    this.crash.reset();
     this.heliSim.crashing = false;
     this.heliSim.crashLanded = false;
     // Back in the air over home, engine running (no spool), level attitude. The home pad is the SAME
@@ -3163,74 +3184,142 @@ export class Game {
     this.audio.playSquelch('alert');
   }
 
+  /** The airframe is finished. On the deck it breaks up where it is; higher up it has to fall first. */
+  private wreck(cause: CrashCause): void {
+    if (this.crashed || this.heliSim.crashing) return;
+    if (this.heliSim.agl > CRASH.fallAbove) this.goDown(cause);
+    else this.hitGround(cause, Math.max(this.heliSim.landingImpact, HEALTH.hardLandingSink));
+  }
+
+  /** Control is lost in the air: the blades go, the load drops, and it spins down. `hitGround` finishes it. */
+  private goDown(cause: CrashCause): void {
+    const sim = this.heliSim;
+    if (sim.crashing || this.crashed || this.won || this.lost) return;
+    this.crashCause = cause;
+    if (cause === 'bridge') for (const st of this.bridgePass) st.under = false; // a clipped pass is not a clean one
+    this.startCrashCamera();
+    this.crash.strike(_wreckVel.set(sim.velX, sim.vertSpeed, sim.velZ), this.dropLoad());
+    sim.beginCrash();
+    this.chase.kick(CAMERA.kickStrike);
+    this.hud.flashDamage(1);
+    this.hud.setAlert(null);
+    this.audio.playCrash('strike');
+    this.hud.pushComms(
+      'warning',
+      cause === 'tree' ? 'Mayday! Rotor strike! Going down!' : cause === 'bridge' ? 'Clipped it. Mayday, going in!' : cause === 'collision' ? 'Mid-air! We tangled with another ship, going down!' : 'Mayday! She’s coming apart. Going down!',
+      'alert',
+    );
+    this.audio.playSquelch('alert');
+  }
+
   /**
-   * Blow up the wreck: the airframe has been destroyed (a tree strike that just hit the ground, an
-   * unsurvivable hard-landing slam, or the airframe ground to zero). Bursts a ball of embers + smoke at
-   * the airframe, flashes the screen, fires the impact boom + cause-specific mayday call — all RIGHT NOW
-   * — then starts the death hold (`crashed` freezes gameplay; the modal waits CRASH.deathHold so the
-   * player SEES the crash). Fires ONCE (guarded on `crashed`). `cause` picks the radio line.
+   * It meets the ground at `sink` u/s, still carrying its forward speed. Gameplay stops here (`crashed`), but the wreck keeps going:
+   * `CrashScene` breaks it up, and `updateWreck` answers the fuel going up. Fires once.
    */
-  private detonate(cause: 'tree' | 'impact' | 'airframe' | 'bridge' | 'collision'): void {
-    if (this.crashed) return; // the wreck only blows once
+  private hitGround(cause: CrashCause, sink: number): void {
+    if (this.crashed) return;
+    const sim = this.heliSim;
+    if (!sim.crashing) this.startCrashCamera();
     this.crashed = true;
-    // Free-for-all: linger only briefly on the fireball, then respawn in flight (finishCrash). A normal
-    // mission holds longer before the MISSION FAILED modal.
-    this.crashHold = this.endless ? FFA.respawnSec : CRASH.deathHold;
-    const p = this.heliSim.position;
-    // Explosion: a fountain of sparks + a few dense smoke puffs off the impact point (reuses the
-    // fire VFX pools — no new scene objects, no recompiles), plus a hard red screen flash + boom.
-    for (let i = 0; i < CRASH.explodeEmbers; i++) this.embers.emit(p.x, p.y + 1.5, p.z, 1);
-    for (let i = 0; i < CRASH.explodeSmoke; i++) this.smoke.emit(p.x, p.y + 2, p.z, 1);
-    this.chase.kick(CAMERA.kickCrash); // the detonation slams the camera
-    this.lens.vignettePulse = 1; // and the lens flinches hard
+    this.crashCause = cause;
+    const { group } = this.heli;
+    group.position.copy(sim.position);
+    group.rotation.set(sim.bank * this.heli.bankSign, sim.yaw, sim.pitch, 'YZX');
+    // Forward speed pitches it over its nose; whatever turn or roll it had carries on.
+    const v = _wreckVel.set(sim.velX, -sink, sim.velZ);
+    const spin = new THREE.Vector3(v.z, 0, -v.x).multiplyScalar(0.05).add(new THREE.Vector3(0, -sim.turning, 0));
+    this.wreckHouses = this.housesNear(sim.position.x, sim.position.z);
+    this.crash.land(v, spin, this.dropLoad());
+    if (this.stretcher) this.stretcher.visible = false;
+    if (this.crash.drowned) {
+      for (let i = 0; i < 3; i++) this.ripples.spawn(sim.position.x + (i - 1) * 3, sim.position.z + (i % 2) * 3, WATER.dropStrength);
+      this.crashHold = CRASH.holdAfter + 1;
+    } else for (let i = 0; i < CRASH.explodeEmbers / 2; i++) this.embers.emit(sim.position.x, sim.position.y + 0.8, sim.position.z, 0.5);
+    this.chase.kick(CAMERA.kickCrash * 0.7);
+    this.lens.vignettePulse = 1;
     this.hud.flashDamage(1);
-    this.hud.setAlert(null); // the warnings have done their job — it's a wreck now
-    this.audio.playCrash();
-    const message =
-      cause === 'tree'
-        ? 'Airframe down in the trees. Mayday, mayday.'
-        : cause === 'impact'
-          ? 'Heavy impact. She’s gone. Mayday.'
-          : cause === 'bridge'
-            ? 'She’s in the river by the bridge. Mayday.'
-            : cause === 'collision'
-              ? 'Mid-air! We tangled with another ship, going down!'
-              : 'Mayday. Airframe down!';
-    this.hud.pushComms('warning', message, 'alert');
+    this.hud.setAlert(null);
+    this.audio.playCrash(this.crash.drowned ? 'splash' : 'hit');
+    this.hud.pushComms(
+      'warning',
+      this.crash.drowned
+        ? 'She’s in the water. Mayday, mayday.'
+        : cause === 'tree'
+          ? 'Airframe down in the trees. Mayday, mayday.'
+          : cause === 'impact'
+            ? 'Heavy impact. She’s gone. Mayday.'
+            : 'Mayday. Airframe down!',
+      'alert',
+    );
     this.audio.playSquelch('alert');
   }
 
-  /**
-   * Begin a tree-strike crash: the airframe flew into the canopy. Hands the flight model into its
-   * crumble-and-fall state (it now tumbles to the ground, where detonate() finishes it), and sells the
-   * strike immediately with a red flash + an alert squelch + a mayday call. No-op if already going down.
-   */
-  private beginTreeCrash(): void {
-    if (this.heliSim.crashing || this.won || this.lost) return;
-    this.crashCause = 'tree';
-    this.heliSim.beginCrash();
-    this.chase.kick(CAMERA.kickStrike); // the rotor strike — the world hits back
-    this.hud.flashDamage(1);
-    this.hud.setAlert(null);
-    this.hud.pushComms('warning', 'Mayday! Rotor strike! Going down!', 'alert');
-    this.audio.playSquelch('alert');
+  /** Per frame from the moment control is lost: the pieces, the blast, and the camera's eye on the cabin. */
+  private updateWreck(dt: number): void {
+    const { crash, heliSim: sim } = this;
+    if (!this.crashed) crash.fallTrail(dt, sim.position, _wreckVel.set(sim.velX, sim.vertSpeed, sim.velZ));
+    const news = crash.update(dt, { x: this.wind.vx, z: this.wind.vz }, this.chase.camera, this.skyLights);
+    if (!this.crashed) return;
+    sim.followWreck(crash.at, crash.drift, this.surfaceAt(crash.at.x, crash.at.z));
+    if (news.knock > 7 && crash.since > 0.25) this.audio.playCrash('scrape', Math.min(1, news.knock / 25));
+    if (!news.blast) return;
+    const { x, y, z } = crash.at;
+    for (let i = 0; i < CRASH.explodeEmbers; i++) this.embers.emit(x, y + 1.5, z, 1);
+    this.chase.kick(CAMERA.kickCrash * 0.6);
+    this.lens.flash = Math.max(this.lens.flash, 0.3);
+    this.audio.playCrash('blast');
+    this.crashHold = CRASH.holdAfter;
   }
 
-  /**
-   * Begin a bridge-strike crash: the airframe clipped a bridge while threading it. Same crumble-and-
-   * fall as a tree strike (it tumbles to the river, where detonate('bridge') finishes it), with a
-   * bridge-specific mayday so the cause is unmistakable. No-op if already going down.
-   */
-  private beginBridgeCrash(): void {
-    if (this.heliSim.crashing || this.won || this.lost) return;
-    this.crashCause = 'bridge';
-    for (const st of this.bridgePass) st.under = false; // a clipped pass is not a clean one
-    this.heliSim.beginCrash();
-    this.chase.kick(CAMERA.kickStrike); // clipped the bridge — same violent read as a tree strike
-    this.hud.flashDamage(1);
-    this.hud.setAlert(null);
-    this.hud.pushComms('warning', 'Clipped the bridge. Mayday, going in!', 'alert');
-    this.audio.playSquelch('alert');
+  private startCrashCamera(): void {
+    this.crashYaw = this.heliSim.yaw;
+    this.crashEye.copy(this.heliSim.position);
+  }
+
+  /** Let go of whatever hangs on the line, so it falls on its own. Null if nothing does. */
+  private dropLoad(): THREE.Object3D | null {
+    this.dropMarker.hide();
+    if (!this.rope.visible) return null;
+    this.rope.visible = this.cargoHook.visible = false;
+    return this.slung;
+  }
+
+  /** The ground as the wreck meets it: drawn land, roofs, water, city walls, and the town houses near where it came down. */
+  private wreckGround(): WreckGround {
+    /** How far inside a house a point is, and the shortest way out; null outside. */
+    const inside = (x: number, z: number, r: number): { nx: number; nz: number; depth: number; roof: number } | null => {
+      for (const [hx, hz, len, wid, dir, roof] of this.wreckHouses) {
+        const [c, s] = [Math.cos(dir), Math.sin(dir)];
+        const along = (x - hx) * c - (z - hz) * s;
+        const across = (x - hx) * s + (z - hz) * c;
+        const [dl, dw] = [len / 2 + r - Math.abs(along), wid / 2 + r - Math.abs(across)];
+        if (dl <= 0 || dw <= 0) continue;
+        const [a, b] = dl < dw ? [Math.sign(along) || 1, 0] : [0, Math.sign(across) || 1];
+        return { nx: a * c + b * s, nz: b * c - a * s, depth: Math.min(dl, dw), roof };
+      }
+      return null;
+    };
+    const step = 1.2; // a piece this close under a roof line rides up onto it
+    return {
+      height: (x, z, y) => {
+        const land = this.world.groundHeightAt(x, z) + this.drawOffset(x, z);
+        const house = inside(x, z, 0);
+        return Math.max(land, this.solids?.roofUnder(x, z, y) ?? -Infinity, house && y > house.roof - step ? house.roof : -Infinity);
+      },
+      water: (x, z) => ((this.solids?.roofUnder(x, z, this.heliSim.position.y) ?? null) === null ? this.world.waterLevelAt(x, z) : null),
+      wall: (x, y, z, r) => {
+        const wall = this.solids?.wall(x, y, z, r, 1.5);
+        if (wall) return wall;
+        const house = inside(x, z, r);
+        return house && y < house.roof - step ? house : null;
+      },
+    };
+  }
+
+  /** Town houses close enough for the wreck to reach: middle, length, width, direction, roof height. */
+  private housesNear(x: number, z: number): typeof this.wreckHouses {
+    const near = (this.world.raster?.buildings ?? []).filter(([hx, hz]) => Math.abs(hx - x) < 80 && Math.abs(hz - z) < 80);
+    return near.map(([hx, hz, len, wid, dir, tall]) => [hx, hz, len, wid, dir, this.world.groundHeightAt(hx, hz) + (tall ?? 3 + Math.min(2, wid * 0.15))]);
   }
 
   /**
@@ -3301,7 +3390,7 @@ export class Game {
     if (!this.solids) return;
     const S = CITY.solid;
     const p = this.heliSim.position;
-    if (this.solids.clipped(p.x, p.y, p.z, S.tall)) return this.beginBridgeCrash();
+    if (this.solids.clipped(p.x, p.y, p.z, S.tall)) return this.goDown('bridge');
     const blow = this.solids.collide(this.heliSim);
     if (blow > 2) this.chase.kick(CAMERA.kickLanding * Math.min(1, blow / 20));
     this.heliSim.landingImpact = Math.max(this.heliSim.landingImpact, blow);
@@ -3349,7 +3438,7 @@ export class Game {
     // box test per bridge; harmless when there are none.) Threading cleanly UNDER returns false.
     for (const bridge of this.bridges) {
       if (bridge.collider.strike(x, belly, z)) {
-        this.beginBridgeCrash();
+        this.goDown('bridge');
         return null;
       }
     }
@@ -3357,7 +3446,7 @@ export class Game {
     // Tree strike / canopy proximity (one O(1) grid query for the worst treetop near the airframe).
     const strike = this.obstacles.heliStrike(x, z, belly, CRASH.heliRadius, CRASH.canopyCore);
     if (strike && strike.pen >= CRASH.strikeBite) {
-      this.beginTreeCrash();
+      this.goDown('tree');
       return null;
     }
     const terrainClose = !!strike && strike.pen >= CRASH.warnBite;
@@ -3381,7 +3470,7 @@ export class Game {
    * Hard-landing feedback: the airframe number quietly dropping went unnoticed, so a dent now FIRES a
    * red impact flash + a severity-scaled Dispatch warning + a squelch. `lost` is the health fraction
    * shed this touchdown; once the airframe crosses the warn line it escalates to a critical alert. The
-   * HEALTH bar in the strip visibly drops alongside (animated). detonate() owns the mayday + explosion
+   * HEALTH bar in the strip visibly drops alongside (animated). hitGround() owns the mayday + explosion
    * when a slam is fatal (or grinds the airframe to zero); this is only the SURVIVABLE-dent feedback.
    */
   private reportAirframeHit(lost: number): void {

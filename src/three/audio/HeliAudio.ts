@@ -65,6 +65,21 @@ function loadMuted(): boolean {
   }
 }
 
+interface Sweep {
+  from: number; // Hz
+  to: number;
+  volume: number;
+  length: number; // s
+}
+
+const CRASH_SOUNDS = {
+  strike: { thud: { from: 190, to: 60, volume: 0.35, length: 0.3 }, noise: { from: 5200, to: 700, volume: 0.6, length: 0.45 }, rings: 4 },
+  hit: { thud: { from: 120, to: 38, volume: 0.7, length: 0.5 }, noise: { from: 3200, to: 260, volume: 0.7, length: 0.8 }, rings: 5 },
+  scrape: { thud: { from: 150, to: 60, volume: 0.25, length: 0.2 }, noise: { from: 2600, to: 500, volume: 0.35, length: 0.4 }, rings: 2 },
+  splash: { thud: { from: 90, to: 34, volume: 0.5, length: 0.5 }, noise: { from: 1900, to: 420, volume: 0.7, length: 1.5 }, rings: 0 },
+  blast: { thud: { from: 95, to: 27, volume: 1, length: 1.3 }, noise: { from: 1500, to: 90, volume: 0.85, length: 1.9 }, rings: 0 },
+} satisfies Record<string, { thud: Sweep; noise: Sweep; rings: number }>;
+
 export class HeliAudio {
   private readonly ctx!: AudioContext;
   private readonly master!: GainNode;
@@ -578,39 +593,44 @@ export class HeliAudio {
   }
 
   /**
-   * Crash — the impact boom when the airframe hits the ground or explodes. A deep low sine swept DOWN
-   * (the gut-punch) under a burst of broadband debris noise lowpassed to a closing rumble (the crunch).
-   * The loudest one-shot in the game (`AUDIO.crashVolume`) — it's a crash. Fired once by Game.detonate.
+   * The sounds of a crash, in order: blades shattering, the airframe hitting (or the water), metal scraping as it tumbles, and the
+   * fuel going up. Each is a falling thud plus a burst of noise that closes down, with a few metal rings for the hits.
    */
-  playCrash(): void {
+  playCrash(kind: keyof typeof CRASH_SOUNDS, force = 1): void {
     if (!this.started) return;
     const t = this.ctx.currentTime;
-    // Low boom: a sine swept down from a thud to sub-bass.
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(140, t);
-    osc.frequency.exponentialRampToValueAtTime(36, t + 0.5);
-    const og = this.ctx.createGain();
-    og.gain.setValueAtTime(0, t);
-    og.gain.linearRampToValueAtTime(AUDIO.crashVolume, t + 0.01);
-    og.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
-    osc.connect(og).connect(this.master);
-    osc.start(t);
-    osc.stop(t + 0.95);
-    // Debris burst: broadband noise through a lowpass that closes down — the crunch + rolling rumble.
+    const { thud, noise, rings } = CRASH_SOUNDS[kind];
+    const level = AUDIO.crashVolume * force * 0.6; // thud and noise peak together: keep the sum under 1
+    const fade = (volume: number, length: number, out: AudioNode): void => {
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(level * volume, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
+      out.connect(gain).connect(this.master);
+    };
+    const tone = (type: OscillatorType, sound: Sweep): void => {
+      const osc = this.ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(sound.from, t);
+      osc.frequency.exponentialRampToValueAtTime(sound.to, t + sound.length * 0.6);
+      fade(sound.volume, sound.length, osc);
+      osc.start(t);
+      osc.stop(t + sound.length + 0.05);
+    };
+    tone('sine', thud);
+    for (let i = 0; i < rings; i++) {
+      const from = 380 + Math.random() * 1500;
+      tone('triangle', { from, to: from * 0.94, volume: 0.09, length: 0.15 + Math.random() * 0.4 });
+    }
     const src = this.ctx.createBufferSource();
-    src.buffer = this.makeNoiseBuffer(0.9);
+    src.buffer = this.makeNoiseBuffer(noise.length);
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(2600, t);
-    lp.frequency.exponentialRampToValueAtTime(220, t + 0.7);
-    const ng = this.ctx.createGain();
-    ng.gain.setValueAtTime(0, t);
-    ng.gain.linearRampToValueAtTime(AUDIO.crashVolume * 0.8, t + 0.015);
-    ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.85);
-    src.connect(lp).connect(ng).connect(this.master);
+    lp.frequency.setValueAtTime(noise.from, t);
+    lp.frequency.exponentialRampToValueAtTime(noise.to, t + noise.length * 0.8);
+    src.connect(lp);
+    fade(noise.volume, noise.length, lp);
     src.start(t);
-    src.stop(t + 0.9);
   }
 
   // === Helpers ============================================================

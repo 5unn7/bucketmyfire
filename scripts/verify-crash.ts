@@ -16,6 +16,8 @@
  * crashing, crashLanded, landingImpact for the airframe; health/dead/fatalImpact for the hull. All
  * inputs are derived from the CRASH/HEALTH/FLIGHT config so a re-tune can't silently invalidate them.
  */
+import * as THREE from 'three';
+import { WreckSim, type WreckPiece } from '../src/three/sim/WreckSim';
 import { HelicopterSim } from '../src/three/sim/HelicopterSim';
 import { HealthSim } from '../src/three/sim/HealthSim';
 import { CRASH, HEALTH, FLIGHT } from '../src/three/config';
@@ -181,6 +183,42 @@ const safeImpact = HEALTH.hardLandingSink - 2; // below the safe-settle line →
   const gentle = into(0.12, true);
   ok('slope: rolling ground still just carries the craft up', gentle.hits === 0 && gentle.hull.health === 1);
   ok('slope: other maps are untouched', into(1.4, false).hull.health === 1);
+}
+
+// === The break-up: pieces tumble, never gain energy or sink through the ground, and come to rest ===
+{
+  const slope = (x: number): number => x * 0.15;
+  const fall = (height: (x: number) => number, water: number | null, v: THREE.Vector3) => {
+    const sim = new WreckSim({ height: (x) => height(x), water: () => water });
+    const half = [new THREE.Vector3(3, 1.4, 1.3), new THREE.Vector3(3, 0.6, 0.5), new THREE.Vector3(3.5, 0.08, 0.2), new THREE.Vector3(0.3, 0.05, 0.2)];
+    const start = new THREE.Vector3(0, Math.max(height(0), water ?? -Infinity) + 3, 0);
+    const pieces = half.map((h, i) => sim.add(start, new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, i, -0.5)), v, new THREE.Vector3(i, 3, -4), h));
+    const energy = (p: WreckPiece): number => p.vel.lengthSq() / 2 + CRASH.wreckGravity * p.pos.y;
+    const top = Math.max(...pieces.map((p) => energy(p))) * 1.12 + 8;
+    let deepest = 0;
+    let gained = false;
+    let finite = true;
+    for (let t = 0; t < 12; t += 1 / 60) {
+      sim.update(1 / 60);
+      for (const p of pieces) {
+        deepest = Math.max(deepest, height(p.pos.x) - p.pos.y);
+        gained ||= height === flat && energy(p) > top;
+        finite &&= Number.isFinite(p.pos.lengthSq() + p.spin.lengthSq());
+      }
+    }
+    return { pieces, deepest, gained, finite };
+  };
+  const flat = (): number => 0;
+  const drop = fall(flat, null, new THREE.Vector3(8, -40, 0));
+  ok('wreck: every piece comes to rest after a fall', drop.pieces.every((p) => p.resting), drop.pieces.map((p) => p.vel.length().toFixed(2)).join(' '));
+  ok('wreck: no piece ends up under the ground', drop.deepest < 0.3, `deepest=${drop.deepest.toFixed(2)}`);
+  ok('wreck: bouncing never adds energy', !drop.gained && drop.finite);
+  const run = fall(flat, null, new THREE.Vector3(45, -12, 0)).pieces[0].pos.x;
+  ok('wreck: at speed the cabin slides on, but not far', run > 8 && run < 90, `slid=${run.toFixed(1)}`);
+  const hill = fall(slope, null, new THREE.Vector3(30, -10, 6));
+  ok('wreck: a hillside holds it', hill.finite && hill.deepest < 0.6 && hill.pieces.every((p) => p.vel.length() < 1.5), `deepest=${hill.deepest.toFixed(2)}`);
+  const lake = fall(() => -12, 0, new THREE.Vector3(20, -30, 0));
+  ok('wreck: in the water it goes under slowly', lake.pieces[0].wet && lake.pieces[0].pos.y < -2 && lake.pieces[0].pos.x < 20, `y=${lake.pieces[0].pos.y.toFixed(1)}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -294,6 +294,10 @@ Settings and the in-flight "?" panel) changes how much the craft helps, live. `v
 enough that the lean fills the frame; `CAMERA.distance/height/lookUp` are [clean, bucket on] pairs. With nothing on the longline
 (`rope.visible` false) `HelicopterSim.bare` makes it quicker, not faster.
 
+**Crashing** is a sequence, never a freeze: `Game.goDown` (blades off, load drops, spinning fall) → `hitGround` (the airframe breaks up) → the fuel goes up →
+the wreck burns, or it splashes and sinks. `sim/WreckSim.ts` moves the pieces, `vfx/CrashScene.ts` cuts them from the real model once, `vfx/Blast.ts` draws the
+puffs; values in `CRASH`. The camera backs off and holds its own heading. `verify:crash` proves pieces settle and stay above ground.
+
 **Smooth first.** A pass that added speed shake, a wide speed zoom, streaking dust, 57° banks and springy (underdamped) lean was rejected as
 "too rough" (2026-12-27). Then Sunny asked for a wider view and "more acrobatic": steep banks and dives are welcome, roughness is not. Nothing shakes the view for speed alone; the camera follows the nose on a damped spring and never copies it; lean and
 tail are critically damped; Easy is the default handling. `render/framePacer.ts` evens out the frame times everything moves by,

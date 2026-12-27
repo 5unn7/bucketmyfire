@@ -670,8 +670,8 @@ export const HEALTH = {
 
 // Crash from a TREE STRIKE + the descent warnings that precede a slam. Flying the airframe INTO the
 // forest canopy (the rotor disc / fuselage catching a treetop) is fatal: the heli CRUMBLES and FALLS —
-// engine cut, it tumbles ballistically to the ground and detonates on contact (sim/HelicopterSim
-// beginCrash/updateCrash drive the fall; Game.detonate ends the run). The flight floor keeps you a
+// engine cut, it spins to the ground and breaks up on contact (sim/HelicopterSim
+// beginCrash/updateCrash drive the fall; Game.hitGround takes over there). The flight floor keeps you a
 // canopy-clearance above flat forest, so strikes happen when you fly LOW into rising/forested terrain
 // or descend among tall trees — fairly warned by the GPWS-style "SINK RATE" / "TERRAIN — PULL UP"
 // callouts below. All values are world units / units-per-second; tune these to make crashing easier
@@ -688,16 +688,34 @@ export const CRASH = {
   maxFall: 60, // terminal sink (units/s) of the dead airframe
   fallDrag: 0.5, // per-sec horizontal velocity bleed while tumbling (carries some momentum INTO the trees, then bleeds)
   initialDrop: 6, // immediate downward kick (units/s) at the strike instant so a climbing heli still falls, not floats
-  tumbleYaw: 3.4, // spin (rad/s) of the dead airframe as it crumbles
-  tumbleRoll: 2.8, // roll tumble (rad/s)
-  tumblePitch: 1.9, // pitch tumble (rad/s)
+  tumbleYaw: 4.6, // with no tail rotor to hold it, the airframe winds up to this spin (rad/s)...
+  tumbleBuild: 1.3, // ...at this rate (per s)
+  tumbleRoll: 0.7, // how far it rolls each way as it goes round (rad)
+  tumblePitch: 0.62, // nose-down it settles at (rad)
   rotorCutSeconds: 1.1, // rotor RPM bleeds 1 → 0 over this once the engine is dead (the disc winds down as it falls)
   // --- Detonation burst (cosmetic — reuses the ember + smoke pools, no new scene objects) ---
   explodeEmbers: 30, // sparks thrown when the wreck blows up
-  explodeSmoke: 9, // dense smoke puffs off the impact point
-  deathHold: 2, // seconds to LINGER on the explosion/wreck (sim frozen, VFX still playing) before the
-  // MISSION FAILED modal slides in — so the player actually SEES the crash instead of it being hidden
-  // instantly behind the card. The mayday radio call + flash + boom fire at the impact; the modal waits.
+  fallAbove: 5, // killed higher up than this (a wall, a mid-air) it falls first, then hits
+  // --- Hitting the ground: it breaks up and the pieces go their own way (sim/WreckSim, vfx/CrashScene) ---
+  wreckGravity: 17, // units/s² on the pieces: lighter than the fall, so a bounce can be read
+  bounce: 0.28, // share of a knock a piece comes back with
+  friction: 0.7,
+  plough: 0.9, // per s: speed lost to soil and brush while touching, on top of friction
+  maxSpin: 9, // rad/s
+  waterDrag: 2.2, // per s, in the water
+  sinkSpeed: 1.1, // units/s it goes under at
+  slowFor: 0.7, // s of slow motion at the moment of impact...
+  slowTo: 0.35, // ...starting at this share of normal speed
+  tailShare: 0.44, // the tail boom breaks off this far along from the tail
+  scraps: 16, // bits of skin thrown off
+  blastAfter: [0.55, 1.3], // s from the impact to the fuel going up: once it has nearly stopped, within these
+  blastSpeed: 9, // "nearly stopped"
+  burnFor: 40, // s the wreck burns
+  charFor: 1.2, // s the paint takes to blacken once it burns
+  orbit: 0.16, // rad/s the camera drifts round it
+  follow: 7, // per s: how closely the camera keeps up with the falling airframe
+  standBack: [8, 4.5], // extra distance and height of the camera through a crash
+  holdAfter: 2.6, // s to watch it burn before the game moves on (respawn, or the end card)
   // --- GPWS-style descent warnings (the "proper warning" before you break the airframe) ---
   // Surfaced as a flashing centre caption (HUD.setAlert) so a player gets honest notice before a slam:
   // a SINK RATE caution while descending fast and low, escalating to PULL UP when the arrival would be
@@ -1967,8 +1985,8 @@ export const AUDIO = {
 // the Forza/GTA follow-cam. Lerped so it eases rather than snapping.
 export const CAMERA = {
   fov: 72, // the same at every speed bar speedFovMax. Wider means a smaller helicopter: `distance` is set to match
-  distance: [11.6, 14], // how far behind the heli: nothing underneath, bucket on
-  height: [4.6, 6], // how far above, likewise
+  distance: [16, 19], // how far behind the heli: nothing underneath, bucket on
+  height: [6.2, 7.6], // how far above, likewise
   lookAhead: 12, // aim point ahead of the nose
   lookUp: [0.5, -2.5], // ...and this far above it. Below, with a bucket on: that lifts the helicopter in the frame to fit it in
   swing: 4.5, // per s: the camera comes round behind a turning nose on a damped spring, so a view swing never starts or stops sharply
@@ -2035,7 +2053,7 @@ export const CAMERA = {
   kickDouse: 0.3, // impulse when the drop lands REAL water on fire (with the lens flash — the thump)
   kickLanding: 0.55, // impulse on a survivable hard landing (× severity)
   kickStrike: 0.7, // impulse at the instant of a tree/bridge strike (the airframe is going down)
-  kickCrash: 1.0, // impulse when the wreck detonates
+  kickCrash: 1.0, // scale of the camera knock when the helicopter hits and when its fuel goes up
 };
 
 // Free-for-all "Open Skies" — the endless, shared-map score race the planned co-op became. Everyone
@@ -2070,7 +2088,6 @@ export const FFA = {
   // against the ghost it renders → no host needed), then they respawn in flight.
   collideRadius: 9, // world units — centre-to-centre distance that counts as a collision (~an airframe length)
   collideMinAgl: 6, // both ships must be at least this high → helis parked at a base don't "collide"
-  respawnSec: 1.6, // how long the wreck burns before respawning airborne (the free-for-all death hold)
   respawnInvulnSec: 2.5, // collision immunity right after a respawn → can't be re-killed instantly by a ship camping the pad
 } as const;
 

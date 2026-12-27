@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAMERA, MOUNTAIN } from './config';
+import { CAMERA, CRASH, MOUNTAIN } from './config';
 import { World } from './World';
 
 /** Free-look orbit input fed in from a drag ANYWHERE on the flight view (the eye button was retired).
@@ -27,6 +27,9 @@ export class ChaseCamera {
   readonly camera: THREE.PerspectiveCamera;
   /** Is anything hanging under the helicopter? With a bucket on, the camera sits back far enough to frame it. Set by Game. */
   slung = false;
+  /** Something is going down: back off and watch it. Set by Game. */
+  standBack = false;
+  private back = 0; // ...eased
   private readonly lookTarget = new THREE.Vector3();
   private trailYaw = 0; // the heading the camera is behind: follows the nose a beat late
   private trailSpin = 0; // rad/s it is coming round at
@@ -186,8 +189,9 @@ export class ChaseCamera {
     this.surge += (gain * (gain < 0 ? CAMERA.surgeBrake : 1) * CAMERA.surge * this.motionScale - this.surge) * ease60(CAMERA.surgeEase);
     this.heave += (-climb * CAMERA.heave * this.motionScale - this.heave) * ease60(CAMERA.surgeEase);
 
-    const trail = lerpN(CAMERA.distance[0], CAMERA.distance[1], this.rig) + CAMERA.speedDistance * s01 * s01 + this.surge;
-    const above = lerpN(CAMERA.height[0], CAMERA.height[1], this.rig) + this.heave;
+    this.back += ((this.standBack ? 1 : 0) - this.back) * ease60(0.035);
+    const trail = this.back * CRASH.standBack[0] + lerpN(CAMERA.distance[0], CAMERA.distance[1], this.rig) + CAMERA.speedDistance * s01 * s01 + this.surge;
+    const above = this.back * CRASH.standBack[1] + lerpN(CAMERA.height[0], CAMERA.height[1], this.rig) + this.heave;
     const distance = lerpN(CAMERA.introDistance, trail, this.introT);
     const height = lerpN(CAMERA.introHeight, above, this.introT);
     const lookAheadBase = lerpN(CAMERA.introLookAhead, CAMERA.lookAhead, this.introT);
@@ -218,6 +222,7 @@ export class ChaseCamera {
     // the lead to 0 so the camera keeps looking right at the heli instead of past it.
     const ahead =
       (lookAheadBase + CAMERA.bombingExtraLookAhead * this.engage) *
+      (1 - this.back) *
       Math.max(0, 1 - Math.abs(this.curYaw) / (Math.PI * 0.5));
     // Look into the turn: the aim slides toward the inside, so you see where you are going, not where you point.
     const turned = clampN(wrapPi(this.lastYaw - yaw) * rate, -2, 2); // rad/s, + = nose going right

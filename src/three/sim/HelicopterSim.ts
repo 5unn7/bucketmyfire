@@ -59,15 +59,21 @@ export class HelicopterSim {
   /** Crash state — set once the airframe flies into the canopy (a tree strike). While `crashing` the
    *  pilot has no control: Game stops calling update() and calls updateCrash() instead, which lets the
    *  dead airframe CRUMBLE and FALL to the ground. `crashLanded` latches for the single frame it hits
-   *  the deck, where Game detonates the wreck. */
+   *  the deck, where Game breaks up the wreck. */
   crashing = false;
   crashLanded = false;
   /** Per-heli class — its capacity/feel/durability multipliers (defaults to the 205A-1 baseline). */
   private cls: HeliClass;
   // Tumble rates (rad/s) of the dead airframe while it falls — seeded at the strike from the live state.
-  private tumbleYaw = 0;
-  private tumbleBank = 0;
-  private tumblePitch = 0;
+  private tumbleWay = 1; // which way it spins and rolls
+  private tumbleTime = 0;
+  /** Turn rate, rad/s, + = nose going right. */
+  get turning(): number {
+    return this.yawSpeed;
+  }
+
+  /** Speed (u/s) the falling airframe met the ground at. */
+  crashSink = 0;
   private altitude = FLIGHT.startAltitude;
   private altVel = 0; // vertical speed (units/s), eased toward the collective target
   // The rotor disc's own tilt (rad): what actually pushes the aircraft. The fuselage (`pitch`/`bank`) swings after it.
@@ -370,17 +376,24 @@ export class HelicopterSim {
     this.crashing = true;
     this.crashLanded = false;
     this.altVel = Math.min(this.altVel, -CRASH.initialDrop); // ensure it starts falling, never floats up
-    const s = Math.sign(this.bank + this.turnInput) || 1; // roll the way it was already leaning
-    this.tumbleYaw = CRASH.tumbleYaw * s;
-    this.tumbleBank = CRASH.tumbleRoll * s;
-    this.tumblePitch = -CRASH.tumblePitch; // nose drops as it falls
+    this.tumbleWay = Math.sign(this.bank + this.turnInput) || 1; // spin the way it was already leaning
+    this.tumbleTime = 0;
+  }
+
+  /** The airframe is wreckage now: go where the wreck goes, so the camera, shadow and land streaming do too. */
+  followWreck(p: THREE.Vector3, v: THREE.Vector3, floorY: number): void {
+    this.position.copy(p);
+    this.altitude = p.y;
+    this.vel.set(v.x, 0, v.z);
+    this.altVel = this.yawSpeed = 0;
+    this.agl = Math.max(0, p.y - floorY);
   }
 
   /**
    * Step the airframe while it's CRASHING: no pilot input, no thrust. Gravity pulls it down (capped at
    * a terminal sink), its horizontal momentum bleeds via drag, and the body tumbles — the visible
    * crumble. When it bottoms out on the flight floor it settles and latches `crashLanded` for one frame
-   * (Game detonates the wreck there). `floorY` is the World floor under the heli's XZ, same as update().
+   * (Game breaks up the wreck there). `floorY` is the World floor under the heli's XZ, same as update().
    */
   updateCrash(dt: number, floorY: number): void {
     this.crashLanded = false; // one-shot — true only on the touchdown frame
@@ -398,15 +411,20 @@ export class HelicopterSim {
     this.position.x += this.vel.x * dt;
     this.position.z += this.vel.z * dt;
 
-    // Tumble the airframe as it drops — the crumble.
-    this.yaw += this.tumbleYaw * dt;
-    this.bank += this.tumbleBank * dt;
-    this.pitch += this.tumblePitch * dt;
+    // Nothing holds the tail any more: the spin winds up from whatever turn it was in, the nose drops, and it rolls as it goes round.
+    this.tumbleTime += dt;
+    const way = this.tumbleWay;
+    const build = 1 - Math.exp(-CRASH.tumbleBuild * dt);
+    this.yawSpeed += (CRASH.tumbleYaw * way - this.yawSpeed) * build;
+    this.yaw -= this.yawSpeed * dt;
+    this.pitch += (-CRASH.tumblePitch + 0.22 * Math.sin(this.tumbleTime * 3.1) - this.pitch) * build;
+    this.bank += (way * CRASH.tumbleRoll * Math.sin(this.tumbleTime * 2.2 + 0.6) - this.bank) * Math.min(1, build * 2);
 
     // Ground contact: settle on the floor and signal the detonation (once).
     const minAlt = floorY + FLIGHT.minClearance;
     if (this.altitude <= minAlt) {
       this.altitude = minAlt;
+      this.crashSink = -this.altVel;
       this.altVel = 0;
       this.crashLanded = true;
     }
