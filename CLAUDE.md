@@ -261,6 +261,12 @@ squeezes it 1:45 across and about 1:1.8 up, and erodes the mountains between rea
 a far-ridge ring, height haze (`render/mountainAir.ts`), a fixed ceiling, and slopes you can hit (`HelicopterSim.terrainRise`).
 A fire field above `FIRE3D.surveyAtLoad` cells reads its ground as fire arrives; never loop over all of `heat`, walk `liveLo`/`liveHi`.
 
+**Vancouver is the city map** (`region.geo.city`, `World.isCity`, ~10694×12702 u at true size, no squeeze). It is separate because BC is shrunk 1:45, which would
+leave the real city under 2 km wide; the two open onto each other from the base panel (`Game.startRoam` `travel`). `scripts/geo/vancouver_data.py` downloads Overture/OpenStreetMap
+data (developer only), `npm run bake:vancouver` writes `vancouver.bin` (ground) and `vancouver-city.bin` (`maps/cityData.ts`: 94k outlines + bridge decks). The data is ODbL: keep the
+credits in `ATTRIBUTION.txt` and the Credits card. Drawn by `meshes/city.ts` (tiles, windows in the shader), `cityLandmarks.ts`, `cityTraffic.ts`; hit through `sim/CitySolids.ts`
+(walls, roofs, decks, sight line for the camera). Anything new that stands up must also be given to `CitySolids`. The sky clock runs day to night (`TOD_ARC.citySec`, `NIGHTFALL`).
+
 ### The sim boundary (architecture invariant — hold it)
 
 `sim/*.ts` are **engine-agnostic**: they import only Three's math + `config.ts` — no
@@ -417,7 +423,8 @@ adds a `@supabase/realtime-js` shared lobby for ghost pilots.
 bridges, summits; a pot that banks when you stop and is lost if you hit something) and `JobBoard` (radio calls that become stops to fly:
 fire, medevac, supply, time trial), plus `wallet.ts` (`bmf.roam.v1`: cash and fitted parts, applied through `fitted(HeliClass)`). It returns cues;
 `Game.stepRoam`/`runRoam` act on them. HUD in `hud/RoamPanel.ts`, markers in `meshes/jobMarker.ts`, all values in `ROAM`. Play stays lawful and in
-the aircraft. Maps in `ROAM_MAPS` open this mode from the pickers. Gate: `npm run verify:roam`.
+the aircraft. Maps in `ROAM_MAPS` open this mode from the pickers. What hangs on the aircraft follows the job (`RoamMode.rig` → `Game.setRig`): bucket for a fire, crates
+for supply, stretcher for medevac, nothing otherwise. Gate: `npm run verify:roam`.
 
 ### Input
 

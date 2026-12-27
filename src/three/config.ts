@@ -1440,7 +1440,7 @@ export const CITY = {
   flatRoofs: [0x7c7c7a, 0x8e8c87, 0x6a6b6c, 0xa09d96],
   houseRoofs: [0x4c4b4a, 0x5a524b, 0x64605a, 0x4a4f55, 0x6b5648],
   traffic: {
-    cars: 620,
+    cars: { low: 260, med: 440, high: 620 },
     reach: 430, // kept within this of the helicopter
     minWidth: 3, // half-width of the narrowest street that gets cars
     speed: [8, 13],

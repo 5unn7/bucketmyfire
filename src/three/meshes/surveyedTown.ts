@@ -52,7 +52,7 @@ export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLe
       group.name = 'town';
       const strips = roads.get(k);
       if (strips) {
-        const mesh = yield* roadMesh(world, strips, roadMat);
+        const mesh = yield* roadMesh(world, world.isCity && lod > 0 ? strips.map(thin) : strips, roadMat);
         if (mesh) group.add(mesh);
       }
       const list = byTile.get(k) ?? [];
@@ -113,6 +113,9 @@ function roadTiles(world: World, cellOf: (x: number, z: number) => number): Map<
   }
   return out;
 }
+
+/** A distant city street follows the ground less closely: half the points, both ends kept so ribbons still join. */
+const thin = (s: Strip): Strip => ({ ...s, pts: s.pts.filter((_, i) => i % 2 === 0 || i === s.pts.length - 1) });
 
 function* roadMesh(world: World, strips: readonly Strip[], material: THREE.Material): Generator<void, THREE.Mesh | null, void> {
   const pos: number[] = [];

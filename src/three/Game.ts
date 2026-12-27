@@ -703,7 +703,7 @@ export class Game {
       if (city) {
         this.solids = new CitySolids(city, (x, z) => Math.max(this.world.groundHeightAt(x, z), (this.world.waterLevelAt(x, z) ?? -Infinity) + CITY.pier));
         const blocks = createCity(this.world, city, this.solids, this.scene, this.frame);
-        this.traffic = createCityTraffic(this.world, city, this.scene, this.frame);
+        this.traffic = createCityTraffic(this.world, city, this.scene, this.frame, CITY.traffic.cars[tier.current.name]);
         this.streamers.push((ms) => blocks.update(eye().x, eye().z, ms));
         this.deferredBuild.push(this.streamers[this.streamers.length - 1]);
       }
@@ -2648,7 +2648,20 @@ export class Game {
     this.scene.add(this.cargo.group, this.stretcher);
     this.setRig(null);
     this.jobMarker = new JobMarker(this.scene, (x, z) => w.groundHeightAt(x, z) + this.drawOffset(x, z));
+    // The province is too shrunken to hold the real city, so its base there is the way in, and the city's harbour the way out.
+    const gate = { 'british-columbia': { at: 'Vancouver', to: 'vancouver', label: 'To city' }, vancouver: { at: 'Vancouver Harbour', to: 'british-columbia', label: 'To B.C.' } }[w.regionId];
+    const door = gate && w.communities.find((c) => c.name === gate.at);
     this.roamPanel = this.hud.startRoam({
+      travel: gate && door && {
+        label: gate.label,
+        here: () => Math.hypot(door.x - this.heliSim.position.x, door.z - this.heliSim.position.z) < 200,
+        go: () => {
+          saveSavings(savings);
+          const url = new URL(location.href);
+          url.searchParams.set('region', gate.to);
+          location.assign(url.toString());
+        },
+      },
       savings,
       accept: () => this.runRoam(this.roam!.accept()),
       drop: () => this.runRoam(this.roam!.drop()),

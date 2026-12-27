@@ -10,6 +10,7 @@ const card: MapCard = {
   available: true,
   accent: '#5aa0b8',
   glyph: '🌉',
+  imageUrl: 'images/maps/Vancouver.webp',
   stats: { area: '15 × 13 km', lakes: 'Burrard Inlet' },
 };
 

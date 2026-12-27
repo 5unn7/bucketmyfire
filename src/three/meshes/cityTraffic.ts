@@ -23,7 +23,7 @@ interface Car {
  * Cars on the real streets: a fixed number of them, always near the player, turning at random where streets meet.
  * One instanced mesh; a car left behind is simply put back on a street ahead of you.
  */
-export function createCityTraffic(world: World, city: CityData, scene: THREE.Scene, frame: FrameContext): { update(dt: number, x: number, z: number): void } {
+export function createCityTraffic(world: World, city: CityData, scene: THREE.Scene, frame: FrameContext, count: number): { update(dt: number, x: number, z: number): void } {
   const T = CITY.traffic;
   const lanes: Lane[] = [];
   const ends = new Map<string, number[]>();
@@ -56,12 +56,12 @@ export function createCityTraffic(world: World, city: CityData, scene: THREE.Sce
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += (vLamp > 0.5 ? vec3(1.0, 0.9, 0.7) * 0.95 : vLamp < -0.5 ? vec3(0.9, 0.05, 0.03) : vec3(0.0)) * (0.03 + 0.97 * (1.0 - smoothstep(0.0, 0.3, uSunDir.y)));');
   };
   mat.customProgramCacheKey = () => 'city-car';
-  const mesh = new THREE.InstancedMesh(geo, mat, T.cars);
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
   mesh.name = 'city-traffic';
   mesh.frustumCulled = false;
   const rnd = mkRng(0x7ca2);
   const tint = new THREE.Color();
-  const cars: Car[] = Array.from({ length: T.cars }, (_, i) => {
+  const cars: Car[] = Array.from({ length: count }, (_, i) => {
     mesh.setColorAt(i, tint.set(T.paint[Math.floor(rnd() * T.paint.length)]));
     return { lane: -1, dir: 1, s: 0, v: 0 };
   });
