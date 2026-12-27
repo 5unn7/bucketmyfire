@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import type { World } from '../World';
 import { MOUNTAIN, STREAMED } from '../config';
 import { TileStream } from '../render/TileStream';
+import { createRoadLayer } from './streamedRoads';
 import { groundColour, reliefShadeGrid } from './terrain';
 
 /**
- * Ground and water for maps too big for one mesh, loaded around the player in tiles. Every vertex reads
+ * Ground, water and roads for maps too big for one mesh, loaded around the player in tiles. Every vertex reads
  * `World.groundHeightAt`, so what you see is what the bucket and skids touch; tiles of different detail meet
  * behind a short downward skirt. The ground material and its shader are the same ones the one-piece terrain uses.
  */
@@ -33,6 +34,7 @@ export function createStreamedGround(world: World, scene: THREE.Scene, ground: T
   const edge = raster.half - raster.cell * 2;
   const fold = (v: number): number => (Math.abs(v) <= edge ? v : Math.sign(v) * (2 * edge - Math.abs(v)));
   const heightAt = shape.far ? (x: number, z: number): number => raster.height(fold(x), fold(z)) - MOUNTAIN.farSink : (x: number, z: number): number => world.groundHeightAt(x, z);
+  const roads = shape.far ? null : createRoadLayer(world, cfg.tile, half);
   return new TileStream<GroundTile>({
     size: cfg.tile,
     half,
@@ -113,7 +115,17 @@ export function createStreamedGround(world: World, scene: THREE.Scene, ground: T
       land.receiveShadow = !shape.far;
       yield;
       const lake = yield* waterTile(world, cx, cz, size, shape.far ? 0 : 1, fold, lod === 0 && !shape.far ? cfg.waterSegments * 2 : cfg.waterSegments, water);
-      return { meshes: lake ? [land, lake] : [land] };
+      /** The height of the triangle drawn at a point. */
+      const drawn = (x: number, z: number): number => {
+        const fx = (x - x0) / step + 1;
+        const fz = (z - z0) / step + 1;
+        const k = Math.max(0, Math.min(R - 2, Math.floor(fx)));
+        const j = Math.max(0, Math.min(R - 2, Math.floor(fz)));
+        const [u, v, i] = [fx - k, fz - j, j * R + k];
+        return u + v <= 1 ? h[i] + (h[i + 1] - h[i]) * u + (h[i + R] - h[i]) * v : h[i + R + 1] + (h[i + R] - h[i + R + 1]) * (1 - u) + (h[i + 1] - h[i + R + 1]) * (1 - v);
+      };
+      const road = roads ? yield* roads.make(cx, cz, step, drawn) : null;
+      return { meshes: [land, lake, road].filter((m) => m !== null) };
     },
     show: (t) => t.meshes.forEach((m) => scene.add(m)),
     drop: (t) => t.meshes.forEach((m) => {

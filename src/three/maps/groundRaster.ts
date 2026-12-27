@@ -192,10 +192,11 @@ export class GroundRaster {
     return k ? this.lakes[k - 1] : null;
   }
 
-  /** The lake covering this point, or null on land. Water is exactly where the ground dips below its lake. */
+  /** The lake covering this point, or null on land. Water is where the ground dips below its lake, inside or right at the
+   * lake's shore: a valley floor lower than a lake on the hill beside it is dry. */
   lakeOver(x: number, z: number): RasterLake | null {
     const lake = this.nearLake(x, z);
-    return lake && this.height(x, z) < lake.level ? lake : null;
+    return lake && this.shore(x, z) < this.cell * 0.4 && this.height(x, z) < lake.level ? lake : null;
   }
 
   /** Units to the nearest shore: negative on water. Saturates about 300 units out. */

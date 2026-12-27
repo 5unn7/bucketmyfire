@@ -2100,7 +2100,9 @@ export class World {
    *  nothing to download; zero on gentle ground. */
   private crags(raster: GroundRaster, x: number, z: number): number {
     const [lo, hi] = MOUNTAIN.cragSlope;
-    const w = smoothstep((raster.steepness(x, z) - lo) / (hi - lo));
+    let w = smoothstep((raster.steepness(x, z) - lo) / (hi - lo));
+    if (w > 0) w *= 1 - Math.min(1, raster.built(x, z) * 5); // blasted away where a highway or a town goes through
+    if (w > 0) w *= 1 - this.cityAt(x, z); // a city's ground is surveyed finely enough already
     if (w <= 0) return 0;
     let h = 0;
     for (let k = 0; k < MOUNTAIN.crag.length; k++) {

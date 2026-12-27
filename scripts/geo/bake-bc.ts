@@ -350,25 +350,42 @@ for (const w of falls) for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 
 const clear = reaches.filter((b) => falls.every((w) => dist(b, w) > 160) && towns.every((t) => dist(b, t) > 170));
 reaches.splice(0, reaches.length, ...clear);
 // Towns stand on dry ground just above the water nearest them; one with none in reach gets a small lake.
-const townLevel = towns.map((t) => {
+const townWater: number[] = []; // …and which water that is (0 = the city's own)
+const townLevel = towns.map((t, k) => {
+  townWater[k] = 0;
   if (isGate(t)) return CITY.height(nearest(t).x, nearest(t).z);
   let best = Infinity;
   let level = FLOOR[cellOf(t)];
   for (let dz = -20; dz <= 20; dz++) for (let dx = -20; dx <= 20; dx++) {
     const c = cellOf({ x: t.x + dx * CELL, z: t.z + dz * CELL });
     const d = Math.hypot(dx, dz) * CELL;
-    if (ID[c] && F[c] < 0 && d < best) [best, level] = [d, waters[ID[c] - 1].level + 6];
+    if (ID[c] && F[c] < 0 && d < best) [best, level, townWater[k]] = [d, waters[ID[c] - 1].level + 6, ID[c]];
   }
   if (best > 240) {
     const turn = rnd() * 6.283;
     const c = { x: t.x + Math.cos(turn) * 165, z: t.z + Math.sin(turn) * 165 };
     flood({ name: '', level: Math.round(level - 6) }, (i) => dist(at(i), c) - 74 + shoreNoise(i), around([c]));
+    townWater[k] = waters.length;
   }
   for (let dz = -5; dz <= 5; dz++) for (let dx = -5; dx <= 5; dx++) {
     const c = cellOf({ x: t.x + dx * CELL, z: t.z + dz * CELL });
     F[c] = Math.max(F[c], Math.min(80 - dist(at(c), t), 40));
   }
   return level;
+});
+// Where a river steps down on its way through a town, bring the whole reach down to the town's own water: no pool stands over the streets.
+towns.forEach((t, k) => {
+  if (!townWater[k]) return;
+  const R = t.r * 1.1;
+  const n = Math.ceil(R / CELL) + 1;
+  const cells: number[] = [];
+  for (let dz = -n; dz <= n; dz++) for (let dx = -n; dx <= n; dx++) cells.push(cellOf({ x: t.x + dx * CELL, z: t.z + dz * CELL }));
+  const lowered = new Set(cells.filter((c) => dist(at(c), t) < R && ID[c] && F[c] < 90 && waters[ID[c] - 1].level > townLevel[k] && !inCity(c)));
+  if (!lowered.size) return;
+  for (const c of lowered) ID[c] = townWater[k];
+  // A sill of rock at the edge of town, where the water comes down.
+  for (const c of cells) if (!lowered.has(c) && ID[c] && F[c] < 20 && waters[ID[c] - 1].level > townLevel[k] && [-N - 1, -N, -N + 1, -1, 1, N - 1, N, N + 1].some((o) => lowered.has(c + o))) F[c] = 20;
+  for (let q = reaches.length - 1; q >= 0; q--) if (dist(reaches[q], t) < R + 120 && reaches[q].surfaceY > townLevel[k]) reaches.splice(q, 1);
 });
 console.log(`${waters.length} waters, ${falls.length} falls`);
 
@@ -380,10 +397,12 @@ for (let i = 0; i < HELD.length; i++) if (wet(i)) HELD[i] = waters[ID[i] - 1].le
 for (let i = 0; i < HELD.length; i++) if (inCity(i)) HELD[i] = Math.max(0, CITY.height(at(i).x, at(i).z));
 const TOWN = new Uint8Array(N * N); // ground levelled for a town
 towns.forEach((t, k) => {
-  const n = Math.ceil((t.r * 1.1) / CELL);
+  const n = Math.ceil((t.r * 1.4) / CELL);
   for (let dz = -n; dz <= n; dz++) for (let dx = -n; dx <= n; dx++) {
     const c = cellOf({ x: t.x + dx * CELL, z: t.z + dz * CELL });
-    if (!wet(c) && dist(at(c), t) < t.r * 1.1) [HELD[c], TOWN[c]] = [townLevel[k], 1];
+    const p = at(c);
+    const street = !isGate(t) && dist(p, t) / t.r + 0.35 * fbm(p.x, p.z, 170) < 1.12; // as far out as settle() lays streets
+    if (!wet(c) && !inCity(c) && (street || dist(p, t) < t.r * 1.1)) [HELD[c], TOWN[c]] = [townLevel[k], 1];
   }
 });
 const edge = (i: number): boolean => i < N || i >= N * (N - 1) || i % N === 0 || i % N === N - 1;
@@ -391,7 +410,7 @@ const NEAR = [-N - 1, -N, -N + 1, -1, 1, N - 1, N, N + 1];
 const WIDE = NEAR.map((o) => (Math.abs(o) === 1 || Math.abs(o) === N ? CELL : CELL * Math.SQRT2));
 const relief = CREST.map((c, i) => Math.max(18, c - FLOOR[i]));
 const steep = relief.map((r) => 0.12 + r / 420); // how hard the land resists its rivers: raised or lowered until the summits fit
-let T = new Float32Array(N * N);
+const T = new Float32Array(N * N);
 for (let i = 0; i < T.length; i++) T[i] = held(i) ? HELD[i] : FLOOR[i] + 0.25 * (DEM[i] * RISE - FLOOR[i]) + 6 * fbm(at(i).x, at(i).z, 200);
 const order = new Int32Array(N * N);
 const down = new Int32Array(N * N);
@@ -557,6 +576,13 @@ for (let i = 0; i < H.length; i++) {
   else if (f < 0) H[i] = level - Math.min(river ? 7 : 16, 0.26 * -f);
   else H[i] = lerp(level + 0.2 * f, Math.max(T[i], level + 1), smooth(4, BANK, f));
 }
+// The city's own hills run on past the edge of its square instead of ending in a bluff.
+for (let i = 0; i < H.length; i++) {
+  const w = 1 - smooth(0, 480, outside(at(i)));
+  if (w <= 0 || inCity(i) || TOWN[i]) continue;
+  const q = nearest(at(i));
+  H[i] = lerp(H[i], Math.max(H[i] * 0.2, CITY.height(q.x, q.z)), w * (ID[i] ? smooth(4, BANK, F[i]) : 1));
+}
 
 // --- Highways, streets, buildings ---------------------------------------------------------------------------------------
 const inProvince = (p: P): number => Math.min(-toRing(p, border), 66 + outside(p)); // new roads and houses keep out of the city
@@ -566,6 +592,47 @@ const { roads, buildings, bridges, BUILT } = settle({
 });
 
 for (const { town, street } of gates) roads.push({ n: '', w: street.w, p: 1, pts: [street.x, street.z, town.x, town.z].map((v) => Math.round(v * 10) / 10) });
+
+// The roadbed: smooth each country road's climbs, then cut and fill the land around it to that line.
+const groundAt = (p: P): number => {
+  const [fx, fz] = [(p.x + HALF) / CELL - 0.5, (p.z + HALF) / CELL - 0.5].map((v) => clamp(v, 0, N - 1.001));
+  const [k, j] = [Math.floor(fx), Math.floor(fz)];
+  const c = j * N + k;
+  return lerp(lerp(H[c], H[c + 1], fx - k), lerp(H[c + N], H[c + N + 1], fx - k), fz - j);
+};
+for (let round = 0; round < 2; round++) {
+  const near = new Float32Array(N * N).fill(Infinity);
+  const bed = new Float32Array(N * N);
+  for (const r of roads) {
+    const line: P[] = [];
+    for (let i = 2; i < r.pts.length; i += 2) {
+      const [a, b] = [{ x: r.pts[i - 2], z: r.pts[i - 1] }, { x: r.pts[i], z: r.pts[i + 1] }];
+      const n = Math.max(1, Math.round(dist(a, b) / 8));
+      for (let k = i === 2 ? 0 : 1; k <= n; k++) line.push({ x: lerp(a.x, b.x, k / n), z: lerp(a.z, b.z, k / n) });
+    }
+    let y = line.map(groundAt);
+    const fixed = line.map((p) => TOWN[cellOf(p)] > 0 || inCity(cellOf(p)) || bridges.some((b) => dist(b, p) < 110));
+    if (fixed.every(Boolean)) continue;
+    // Beside a lake it keeps low along the shore: there is no room for a high road between the water and the cliff.
+    const most = line.map((p, i) => {
+      const c = cellOf(p);
+      return !fixed[i] && ID[c] && F[c] < 110 ? waters[ID[c] - 1].level + 4 + 0.6 * Math.max(0, F[c] - 16) : Infinity;
+    });
+    for (let k = 0; k < 110; k++) y = y.map((v, i) => (!i || i === y.length - 1 || fixed[i] ? v : Math.min(k < 100 ? most[i] : Infinity, (y[i - 1] + 2 * v + y[i + 1]) / 4)));
+    line.forEach((p, i) => {
+      for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
+        const c = cellOf({ x: p.x + dx * CELL, z: p.z + dz * CELL });
+        const d = dist(at(c), p);
+        if (d < near[c]) [near[c], bed[c]] = [d, y[i]];
+      }
+    });
+  }
+  for (let i = 0; i < H.length; i++) {
+    if (near[i] > 95 || TOWN[i] || inCity(i) || (ID[i] && F[i] < 10)) continue;
+    const dry = ID[i] && F[i] < 26 ? waters[ID[i] - 1].level + 2 : -Infinity;
+    H[i] = lerp(H[i], Math.max(bed[i], dry), 1 - smooth(34, 95, near[i]));
+  }
+}
 
 // In a canyon the walls would stand over the bridge deck: open them out around each crossing, and lay the road level to it.
 for (const b of bridges) for (let dz = -9; dz <= 9; dz++) for (let dx = -9; dx <= 9; dx++) {
