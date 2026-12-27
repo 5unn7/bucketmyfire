@@ -3051,7 +3051,8 @@ export class Game {
     const flying = Math.min(1, sim.agl / 12); // nothing shakes it on the ground
     sim.rough = flying * Math.min(1, this.wind.strength * FLIGHT.roughWind * (0.5 + 0.5 * Math.min(1, sim.agl / 80)) + over * FLIGHT.roughFire);
     sim.updraft = flying * over * FLIGHT.fireLift;
-    const hung = load > 0 && this.payloadMode === 'water' && this.bucketAttached;
+    // A bucket set down beside the landed aircraft hangs on a slack line and pulls on nothing.
+    const hung = load > 0 && this.payloadMode === 'water' && this.bucketAttached && sim.agl >= BUCKET3D.parkAgl;
     sim.slingX = hung ? this.bucketSim.position.x - this.cargoHook.position.x : -sim.velX * BUCKET3D.swayFromVel;
     sim.slingZ = hung ? this.bucketSim.position.z - this.cargoHook.position.z : -sim.velZ * BUCKET3D.swayFromVel;
   }
