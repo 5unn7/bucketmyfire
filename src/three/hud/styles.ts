@@ -166,6 +166,13 @@ const CSS = `
   }
 }
 
+/* HOLD TO START (hud/engineStart.ts): above the collective, under the thumb that will fly. A short landscape phone has no
+   room there below the radar and its buttons, so it goes to the bottom centre, between the stick and DROP. */
+.bmf-hud .hud-start{ right:calc(var(--bmf-safe-r) + var(--bmf-edge)); bottom:calc(var(--bmf-safe-b) + var(--bmf-edge) + 142px); }
+@media (max-height:480px) and (orientation:landscape){
+  .bmf-hud .hud-start{ left:0; right:0; bottom:calc(var(--bmf-safe-b) + var(--bmf-edge)); width:max-content; margin:0 auto; }
+}
+
 /* ===== Touch controls (Input.ts) — sized by vars; LOOK stays inline in Input (this is layout only). ===== */
 .bmf-hud .stick{ width:var(--stick); height:var(--stick); }
 .bmf-hud .stick-thumb{ width:calc(var(--stick) * 0.46); height:calc(var(--stick) * 0.46);

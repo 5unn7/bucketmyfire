@@ -47,8 +47,6 @@ export class EngineStart {
     // button; raised clear of the collective/DROP cluster. Only the dial itself is interactive.
     const wrap = el('div', {
       position: 'fixed',
-      right: 'calc(var(--bmf-safe-r) + var(--bmf-edge))',
-      bottom: 'calc(var(--bmf-safe-b) + var(--bmf-edge) + 124px)',
       display: 'flex',
       flexDirection: 'column',
       alignItems: 'center',
@@ -76,6 +74,7 @@ export class EngineStart {
       userSelect: 'none',
     });
     setBlur(dial);
+    wrap.className = 'hud-start'; // placed in hud/styles.ts
 
     // Progress ring: a conic-gradient sweep masked down to a thin annulus around the dial.
     const ringPx = 5;
