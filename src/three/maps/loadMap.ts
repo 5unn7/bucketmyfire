@@ -8,9 +8,11 @@ export async function loadMapData(id?: string): Promise<void> {
   const file = region.geo?.raster;
   if (!file || hasRaster(region.id)) return;
   const city = region.geo?.city;
-  const [ground, buildings] = await Promise.all([unzipped(file), city ? unzipped(city) : null]);
-  registerRaster(region.id, new GroundRaster(ground));
+  const [ground, streets, buildings] = await Promise.all([unzipped(file), city && unzipped(city.ground), city && unzipped(city.buildings)]);
+  const raster = new GroundRaster(ground);
+  if (streets) raster.attach(new GroundRaster(streets));
   if (buildings) registerCity(region.id, new CityData(buildings));
+  registerRaster(region.id, raster);
 }
 
 async function unzipped(file: string): Promise<ArrayBuffer> {

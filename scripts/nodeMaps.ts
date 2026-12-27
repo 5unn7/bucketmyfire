@@ -15,7 +15,10 @@ const unpack = (file: string | undefined): ArrayBuffer | null => {
 for (const id of regionIds()) {
   const geo = getRegion(id).geo;
   const ground = unpack(geo?.raster);
-  if (ground) registerRaster(id, new GroundRaster(ground));
-  const city = unpack(geo?.city);
-  if (city) registerCity(id, new CityData(city));
+  if (!ground) continue;
+  const raster = new GroundRaster(ground);
+  const [streets, buildings] = [unpack(geo?.city?.ground), unpack(geo?.city?.buildings)];
+  if (streets) raster.attach(new GroundRaster(streets));
+  if (buildings) registerCity(id, new CityData(buildings));
+  registerRaster(id, raster);
 }

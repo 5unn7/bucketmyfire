@@ -28,6 +28,7 @@ export class FireFieldTexture {
   readonly min: THREE.Vector2;
 
   private readonly data: Uint8Array;
+  private blank = false; // the window held no fire or scar last time, and the graphics card knows it
 
   constructor(private readonly nx: number, private readonly nz: number, minX: number, minZ: number, sizeX: number, sizeZ: number) {
     // `min`/`size` describe the GRID's exact world extent (nx·cellSize, origin −halfX), so cell cx
@@ -53,23 +54,24 @@ export class FireFieldTexture {
    */
   packAround(view: FireFieldView, x: number, z: number): void {
     const { nx, nz } = this;
-    const cx = Math.round((x + view.halfX) / view.cellSize) - (nx >> 1);
-    const cz = Math.round((z + view.halfZ) / view.cellSize) - (nz >> 1);
-    this.min.set(cx * view.cellSize - view.halfX, cz * view.cellSize - view.halfZ);
+    const row0 = Math.round((z + view.halfZ) / view.cellSize) - (nz >> 1);
+    const col0 = Math.round((x + view.halfX) / view.cellSize) - (nx >> 1);
+    let empty = true;
+    for (let row = Math.max(0, row0); empty && row < Math.min(view.nz, row0 + nz); row++) {
+      empty = view.liveHi[row] < Math.max(col0, view.liveLo[row]) || view.liveLo[row] >= col0 + nx;
+    }
+    if (empty && this.blank) return;
+    this.blank = empty;
+    this.min.set(col0 * view.cellSize - view.halfX, row0 * view.cellSize - view.halfZ);
     const d = new Uint32Array(this.data.buffer);
-    for (let j = 0, o = 0; j < nz; j++) {
-      const row = cz + j;
-      if (row < 0 || row >= view.nz) {
-        d.fill(0, o, o + nx);
-        o += nx;
-        continue;
-      }
-      for (let k = 0; k < nx; k++, o++) {
-        const col = cx + k;
+    d.fill(0);
+    for (let row = Math.max(0, row0); row < Math.min(view.nz, row0 + nz); row++) {
+      const from = Math.max(col0, view.liveLo[row]);
+      const to = Math.min(col0 + nx - 1, view.liveHi[row]);
+      for (let col = from, o = (row - row0) * nx + from - col0; col <= to; col++, o++) {
         const i = row * view.nx + col;
-        const h = col < 0 || col >= view.nx ? 0 : view.heat[i];
-        const burnt = col >= 0 && col < view.nx && view.scorch[i] !== 0;
-        d[o] = (h <= 0 ? 0 : h >= 1 ? 255 : (h * 255) | 0) | (burnt ? 0xff00 : 0);
+        const h = view.heat[i];
+        d[o] = (h <= 0 ? 0 : h >= 1 ? 255 : (h * 255) | 0) | (view.scorch[i] !== 0 ? 0xff00 : 0);
       }
     }
     this.texture.needsUpdate = true;

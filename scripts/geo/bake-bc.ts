@@ -6,11 +6,16 @@
  * are, and the mountains are carved again at this size by the standard landscape-evolution model (the stream power law,
  * Braun & Willett 2013): slopes steepen toward the ridges until rock would fail, valleys join the way real ones do.
  *
+ * Vancouver stands in it at real size (scripts/geo/bake-vancouver.ts, which must be run first): the province is pushed back
+ * beside it (`placer` in World.ts), and its shore and ground are led into the city's own along the edge.
+ *
  * Run: npm run bake:british-columbia
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { computeWorldFrame } from '../../src/three/World';
-import type { RasterLake } from '../../src/three/maps/groundRaster';
+import { createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
+import { borderOf, computeWorldFrame, placer } from '../../src/three/World';
+import { GroundRaster, type RasterLake } from '../../src/three/maps/groundRaster';
 import { BRITISH_COLUMBIA as REGION } from '../../src/three/maps/british-columbia/region';
 import { Noise2D } from '../../src/three/world/noise';
 import { elevation, naturalEarth, type LonLat } from './publicData';
@@ -29,15 +34,9 @@ const fbm = rolling(new Noise2D(4471));
 
 // --- Frame ----------------------------------------------------------------------------------------------------------
 const frame = computeWorldFrame(REGION.geo!);
-const KM = 111.32;
-const project = (lat: number, lon: number): P => ({
-  x: ((lon - frame.lonCenter) * KM * Math.cos((lat * Math.PI) / 180) - frame.offsetXKm) * frame.uPerKm,
-  z: (-(lat - frame.latCenter) * KM - frame.offsetZKm) * frame.uPerKm,
-});
-const unproject = (p: P): { lat: number; lon: number } => {
-  const lat = frame.latCenter - (p.z / frame.uPerKm + frame.offsetZKm) / KM;
-  return { lat, lon: frame.lonCenter + (p.x / frame.uPerKm + frame.offsetXKm) / (KM * Math.cos((lat * Math.PI) / 180)) };
-};
+const place = placer(REGION.geo!, frame);
+const project = (lat: number, lon: number): P => place.toWorld(lat, lon);
+const unproject = (p: P): { lat: number; lon: number } => place.toLatLon(p.x, p.z);
 const N = 2 * Math.ceil((Math.max(frame.sizeX, frame.sizeZ) / 2 + MARGIN) / CELL);
 const HALF = (N * CELL) / 2;
 const at = (i: number): P => ({ x: ((i % N) + 0.5) * CELL - HALF, z: (Math.floor(i / N) + 0.5) * CELL - HALF });
@@ -45,11 +44,25 @@ const col = (v: number): number => clamp(Math.floor((v + HALF) / CELL), 0, N - 1
 const cellOf = (p: P): number => col(p.z) * N + col(p.x);
 console.log(`${frame.sizeX.toFixed(0)} x ${frame.sizeZ.toFixed(0)} units, ${N} x ${N} cells, 1:${(1000 / frame.uPerKm / 1.2094).toFixed(0)}`);
 
+// --- The real-size city ---------------------------------------------------------------------------------------------------
+const zipped = gunzipSync(readFileSync(`public/${REGION.geo!.city!.ground}`));
+const CITY = new GroundRaster(zipped.buffer.slice(zipped.byteOffset, zipped.byteOffset + zipped.byteLength) as ArrayBuffer);
+const LIMIT = CITY.half - 30; // its own data stops at half
+const outside = (p: P): number => Math.max(Math.abs(p.x - CITY.x), Math.abs(p.z - CITY.z)) - LIMIT; // units past its edge, negative in it
+const nearest = (p: P): P => ({ x: CITY.x + clamp(p.x - CITY.x, -LIMIT, LIMIT), z: CITY.z + clamp(p.z - CITY.z, -LIMIT, LIMIT) });
+const inCity = (i: number): boolean => outside(at(i)) < 0;
+/** Distance to the city's tidal shore, carried straight on past its edge. */
+const tide = (p: P): number => {
+  const q = nearest(p);
+  const l = CITY.nearLake(q.x, q.z);
+  return l && l.level === 0 ? CITY.shore(q.x, q.z) : REACH;
+};
+
 // --- Real elevation: every cell, and the valley floors and summits around it ----------------------------------------------
 const DEM = await sampled();
 /** The real elevation at each cell. Reading the tiles takes most of a minute, so the result is kept for the next run. */
 async function sampled(): Promise<Float32Array> {
-  const file = `scripts/geo/.cache/bc-${N}-${CELL}-${frame.uPerKm.toFixed(3)}.f32`;
+  const file = `scripts/geo/.cache/bc-${N}-${CELL}-${frame.uPerKm.toFixed(3)}-${createHash('sha1').update(JSON.stringify(REGION.geo!.city)).digest('hex').slice(0, 8)}.f32`;
   if (existsSync(file)) return new Float32Array(new Uint8Array(readFileSync(file)).buffer);
   const metres = await elevation(BOX, 8);
   const out = new Float32Array(N * N);
@@ -94,16 +107,43 @@ function blur(src: Float32Array, r: number): Float32Array {
   return a;
 }
 const FLOOR = envelope(DEM, 7, Math.min).map((m) => m * RISE);
-const CREST = envelope(DEM, 9, Math.max).map((m) => m * RISE);
+/** 1 just north of the city, 0 well away: the North Shore, which has to fill the whole skyline at the city's own scale. */
+const northShore = (q: P): number => {
+  const p = { x: q.x + 700 * fbm(q.x, q.z, 900), z: q.z + 900 * fbm(q.x + 4000, q.z, 1000) * smooth(300, 1200, CITY.z - LIMIT - q.z) };
+  const z = CITY.z - LIMIT - p.z;
+  return smooth(-300, 0, z) * (1 - smooth(1500, 2700, z)) * (1 - smooth(LIMIT * 0.95, LIMIT * 1.45, Math.abs(p.x - CITY.x)));
+};
+const CREST = envelope(DEM, 9, Math.max).map((m, i) => Math.max(m * RISE, 980 * northShore(at(i)))) // Grouse, Seymour and the Lions at true height
+  .map((m, i) => lerp(FLOOR[i] + 25, m, smooth(0, at(i).z < CITY.z - LIMIT ? 420 : 1300, outside(at(i))))); // flat land first, then the hills
 
 // --- Towns ----------------------------------------------------------------------------------------------------------
-const border = REGION.geo!.outline.map((c) => project(c.lat, c.lon));
+const border = borderOf(REGION.geo!, place, frame.city);
 const CITIES = new Set(['kamloops', 'prince-george']);
-const towns: Town[] = REGION.anchors!.map((a) => {
+const towns: Town[] = REGION.anchors!.filter((a) => outside(project(a.lat, a.lon)) > 0).map((a) => {
   const p = project(a.lat, a.lon);
-  const size: Size = a.id === 'vancouver' ? 'metro' : a.kind === 'city' || CITIES.has(a.id) ? 'city' : a.kind === 'community' ? 'hamlet' : 'town';
+  const size: Size = a.kind === 'city' || CITIES.has(a.id) ? 'city' : a.kind === 'community' ? 'hamlet' : 'town';
   return { id: a.id, ...p, size, r: RADIUS[size], core: a.kind === 'city' ? 0 : 46, hub: p };
 });
+
+/** Where the highways leave the city: the widest street reaching its edge near `toward`, and a point just past it. */
+const gates = [['east-gate', { x: LIMIT, z: -1500 }], ['north-gate', { x: 600, z: -LIMIT }]].map(([id, toward]) => {
+  const t = { x: CITY.x + (toward as P).x, z: CITY.z + (toward as P).z };
+  let best = { score: -Infinity, x: 0, z: 0, w: 0 };
+  for (const r of CITY.roads) for (const e of [0, r.pts.length - 2]) {
+    const p = { x: r.pts[e], z: r.pts[e + 1] };
+    if (Math.abs(outside(p)) > 40 || dist(p, t) > 2200 || tide(p) < 60) continue;
+    const score = r.w * 400 - dist(p, t);
+    if (score > best.score) best = { score, ...p, w: r.w };
+  }
+  if (!best.w) throw new Error(`no street leaves the city at the ${id}`);
+  const out = outside(best) + 110;
+  const across = Math.abs(best.x - CITY.x) > Math.abs(best.z - CITY.z);
+  const g = across ? { x: best.x + Math.sign(best.x - CITY.x) * out, z: best.z } : { x: best.x, z: best.z + Math.sign(best.z - CITY.z) * out };
+  return { town: { id: id as string, ...g, size: 'hamlet' as Size, r: 1, core: 0, hub: g }, street: best };
+});
+towns.push(...gates.map((g) => g.town));
+const routes = REGION.highwayRoutes!.map((h) => ({ ...h, through: h.through.map((id) => (id !== 'vancouver' ? id : h.name === 'Hwy 99' ? 'north-gate' : 'east-gate')) }));
+const isGate = (t: Town): boolean => gates.some((g) => g.town === t);
 
 // --- Water -------------------------------------------------------------------------------------------------------------
 interface Water {
@@ -178,6 +218,7 @@ function flood(w: Water, field: (i: number) => number, [j0, j1, k0, k1]: Box = [
   for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) {
     const i = j * N + k;
     const f = field(i);
+    if (w.name !== 'Pacific Ocean' && outside(at(i)) < 170) continue; // the city brings its own
     if (f < F[i]) [F[i], ID[i]] = [f, id];
   }
 }
@@ -189,7 +230,14 @@ const shoreNoise = (i: number): number => {
 // Everything on a map this size is drawn wider than life, or fjords would be ditches and the great lakes threads.
 const land = (await naturalEarth('ne_10m_land', BOX)).flatMap((f) => f.rings).map(pts).filter((r) => r.length > 3);
 const coast = ringField(land, 420);
-flood({ name: 'Pacific Ocean', level: 0 }, (i) => -coast[i] - 48 + shoreNoise(i));
+flood({ name: 'Pacific Ocean', level: 0 }, (i) => {
+  // Near the city the two shores run into each other: a blend of distances moves the coast across smoothly.
+  const p = at(i);
+  const w = smooth(0, 1100, outside(p) * (1 + 1.3 * fbm(p.x, p.z, 900)));
+  const parted = place.parted(p.x, p.z);
+  const sea = Math.max(Math.min(-coast[i] - 48 + shoreNoise(i), parted > 40 ? 420 * fbm(p.x, p.z, 1100) + 90 - parted : REACH), lerp(-REACH, 200, northShore(p) * 1.4));
+  return w >= 1 ? sea : lerp(tide(p), clamp(sea, -REACH, REACH), w);
+});
 
 const lakes = [...(await naturalEarth('ne_10m_lakes', BOX)), ...(await naturalEarth('ne_10m_lakes_north_america', BOX))];
 for (const l of lakes) {
@@ -303,6 +351,7 @@ const clear = reaches.filter((b) => falls.every((w) => dist(b, w) > 160) && town
 reaches.splice(0, reaches.length, ...clear);
 // Towns stand on dry ground just above the water nearest them; one with none in reach gets a small lake.
 const townLevel = towns.map((t) => {
+  if (isGate(t)) return CITY.height(nearest(t).x, nearest(t).z);
   let best = Infinity;
   let level = FLOOR[cellOf(t)];
   for (let dz = -20; dz <= 20; dz++) for (let dx = -20; dx <= 20; dx++) {
@@ -328,11 +377,13 @@ const wet = (i: number): boolean => ID[i] > 0 && F[i] < 10;
 const HELD = new Float32Array(N * N).fill(NaN); // ground whose height is already decided: water, towns, highway passes
 const held = (i: number): boolean => HELD[i] === HELD[i];
 for (let i = 0; i < HELD.length; i++) if (wet(i)) HELD[i] = waters[ID[i] - 1].level;
+for (let i = 0; i < HELD.length; i++) if (inCity(i)) HELD[i] = Math.max(0, CITY.height(at(i).x, at(i).z));
+const TOWN = new Uint8Array(N * N); // ground levelled for a town
 towns.forEach((t, k) => {
   const n = Math.ceil((t.r * 1.1) / CELL);
   for (let dz = -n; dz <= n; dz++) for (let dx = -n; dx <= n; dx++) {
     const c = cellOf({ x: t.x + dx * CELL, z: t.z + dz * CELL });
-    if (!wet(c) && dist(at(c), t) < t.r * 1.1) HELD[c] = townLevel[k];
+    if (!wet(c) && dist(at(c), t) < t.r * 1.1) [HELD[c], TOWN[c]] = [townLevel[k], 1];
   }
 });
 const edge = (i: number): boolean => i < N || i >= N * (N - 1) || i % N === 0 || i % N === N - 1;
@@ -407,7 +458,7 @@ function drain(h: Float32Array): void {
 function passes(): void {
   const g = new Float32Array(N * N);
   const from = new Int32Array(N * N);
-  for (const h of REGION.highwayRoutes!) for (let k = 1; k < h.through.length; k++) {
+  for (const h of routes) for (let k = 1; k < h.through.length; k++) {
     const [a, b] = [h.through[k - 1], h.through[k]].map((id) => towns.find((t) => t.id === id)!);
     const [s, e] = [cellOf(a), cellOf(b)];
     g.fill(Infinity);
@@ -491,22 +542,30 @@ for (let k = 0; k < 2; k++) {
 const BANK = 90;
 const H = new Float32Array(N * N);
 for (let i = 0; i < H.length; i++) {
+  if (inCity(i)) {
+    const p = at(i);
+    H[i] = CITY.height(p.x, p.z);
+    continue;
+  }
   const f = F[i];
   if (!ID[i] || f >= BANK) {
     H[i] = T[i];
     continue;
   }
   const { level, river } = waters[ID[i] - 1];
-  if (f < 0) H[i] = level - Math.min(river ? 7 : 16, 0.26 * -f);
+  if (TOWN[i] && level > T[i]) H[i] = T[i]; // a higher pool upstream doesn't lift the street it falls past
+  else if (f < 0) H[i] = level - Math.min(river ? 7 : 16, 0.26 * -f);
   else H[i] = lerp(level + 0.2 * f, Math.max(T[i], level + 1), smooth(4, BANK, f));
 }
 
 // --- Highways, streets, buildings ---------------------------------------------------------------------------------------
-const inProvince = (p: P): number => -toRing(p, border);
+const inProvince = (p: P): number => Math.min(-toRing(p, border), 66 + outside(p)); // new roads and houses keep out of the city
 const { roads, buildings, bridges, BUILT } = settle({
-  region: REGION, sizeX: frame.sizeX, sizeZ: frame.sizeZ, N, cell: CELL, F, H, at, cellOf, latAt: (z) => unproject({ x: 0, z }).lat, inProvince, towns, reaches, rivers, fbm, rnd,
+  region: { ...REGION, highwayRoutes: routes }, sizeX: frame.sizeX, sizeZ: frame.sizeZ, N, cell: CELL, F, H, at, cellOf, latAt: (z) => unproject({ x: 0, z }).lat, inProvince, towns, reaches, rivers, fbm, rnd,
   grid: 32, hill: 24, farmland: () => false,
 });
+
+for (const { town, street } of gates) roads.push({ n: '', w: street.w, p: 1, pts: [street.x, street.z, town.x, town.z].map((v) => Math.round(v * 10) / 10) });
 
 // In a canyon the walls would stand over the bridge deck: open them out around each crossing, and lay the road level to it.
 for (const b of bridges) for (let dz = -9; dz <= 9; dz++) for (let dx = -9; dx <= 9; dx++) {
@@ -529,8 +588,12 @@ for (let i = 0; i < TREES.length; i++) {
   const stand = smooth(-0.6, 0.05, fbm(p.x, p.z + 2500, 520, 4));
   // The dry belt: sagebrush and scattered pine on the low ground from Lillooet through Kamloops to the Okanagan.
   const dry = smooth(-122.6, -121.6, g.lon) * (1 - smooth(-119, -118.4, g.lon)) * (1 - smooth(50.9, 51.4, g.lat)) * (1 - smooth(260, 480, T[i]));
+  if (inCity(i)) {
+    [TREES[i], BARE[i]] = [Math.round(255 * CITY.trees(p.x, p.z)), Math.round(255 * CITY.built(p.x, p.z))];
+    continue;
+  }
   TREES[i] = Math.round(255 * lerp(0.5, 1, stand) * (1 - 0.75 * dry));
-  const home = Math.max(...towns.map((t) => (Math.abs(p.x - t.x) < t.r * 1.5 && Math.abs(p.z - t.z) < t.r * 1.5 ? 0.86 * (1 - smooth(0.9, 1.15, dist(p, t) / t.r + 0.35 * fbm(p.x, p.z, 170))) : 0)));
+  const home = Math.max(...towns.filter((t) => !isGate(t)).map((t) => (Math.abs(p.x - t.x) < t.r * 1.5 && Math.abs(p.z - t.z) < t.r * 1.5 ? 0.86 * (1 - smooth(0.9, 1.15, dist(p, t) / t.r + 0.35 * fbm(p.x, p.z, 170))) : 0)));
   BARE[i] = Math.round(255 * Math.min(1, Math.max(home, BUILT[i] * 0.9, ROADSIDE[i] * 0.3)));
 }
 

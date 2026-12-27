@@ -42,9 +42,9 @@ export function createCity(world: World, city: Pick<CityData, 'buildings' | 'dec
       for (const b of byTile.get(cellOf(cx, cz)) ?? []) {
         if (b.height < CITY.lods[lod].tallest) continue;
         out.add(b, Math.max(world.groundHeightAt(b.x, b.z), (world.waterLevelAt(b.x, b.z) ?? -Infinity) + CITY.pier), lod); // piers stand clear of the tide
-        if (++since % 6 === 0) yield;
+        if (++since % 2 === 0) yield;
       }
-      const mesh = out.build(material);
+      const mesh = yield* out.build(material);
       if (mesh) {
         mesh.position.set(cx, 0, cz);
         mesh.castShadow = lod === 0;
@@ -180,15 +180,20 @@ class Walls {
     this.facade.push(kind, seed, roof, 0);
   }
 
-  build(material: THREE.Material): THREE.Mesh | null {
+  /** A pause between the steps: turning a downtown tile into one mesh at once would cost a phone a whole frame. */
+  *build(material: THREE.Material): Generator<void, THREE.Mesh | null, void> {
     if (!this.index.length) return null;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    yield;
     geo.setAttribute('normal', new THREE.BufferAttribute(Int8Array.from(this.nrm, (v) => Math.round(v * 127)), 3, true));
+    yield;
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     geo.setAttribute('color', new THREE.BufferAttribute(Uint8Array.from(this.col, (v) => Math.min(255, Math.round(v * 255))), 3, true));
+    yield;
     geo.setAttribute('facade', new THREE.BufferAttribute(Uint8Array.from(this.facade), 4));
     geo.setIndex(this.index);
+    yield;
     geo.computeBoundingSphere();
     return new THREE.Mesh(geo, material);
   }

@@ -38,6 +38,8 @@ export interface RasterBridge {
 }
 
 interface Header {
+  x?: number; // centre of the square on the map, for a city's own ground
+  z?: number;
   n: number;
   cell: number;
   step: number;
@@ -48,12 +50,18 @@ interface Header {
   bridges?: RasterBridge[];
 }
 
+const BLEND = 72; // units over which a city's ground takes over from the map's
+
 export class GroundRaster {
   readonly n: number;
   readonly cell: number;
   readonly half: number; // the data spans [-half, half] on both axes, further than the playfield
-  readonly lakes: readonly RasterLake[];
-  readonly roads: readonly RasterRoad[];
+  readonly x: number; // …around this centre (0 except for a city's ground)
+  readonly z: number;
+  /** A finer square of real-size city laid into this ground. Every query below answers for the two as one. */
+  city: GroundRaster | null = null;
+  lakes: readonly RasterLake[];
+  roads: readonly RasterRoad[];
   readonly buildings: readonly RasterBuilding[];
   readonly bridges: readonly RasterBridge[];
   private readonly h: Float32Array;
@@ -70,6 +78,8 @@ export class GroundRaster {
     this.n = head.n;
     this.cell = head.cell;
     this.half = (head.n * head.cell) / 2;
+    this.x = head.x ?? 0;
+    this.z = head.z ?? 0;
     this.lakes = head.lakes;
     this.roads = head.roads;
     this.buildings = head.buildings;
@@ -101,8 +111,30 @@ export class GroundRaster {
     this.bare = plane();
   }
 
+  /** Lay a city's ground into this one. Its sea is this map's sea. */
+  attach(city: GroundRaster): void {
+    const sea = this.lakes.find((l) => l.level === 0);
+    city.lakes = city.lakes.map((l) => (l.level === 0 && sea) || l);
+    this.lakes = [...this.lakes, ...city.lakes.filter((l) => l !== sea)];
+    this.roads = [...this.roads, ...city.roads];
+    this.city = city;
+  }
+
+  /** How much a point belongs to this square: 0 outside, 1 a short way in. */
+  weight(x: number, z: number): number {
+    const t = clamp((this.half - Math.max(Math.abs(x - this.x), Math.abs(z - this.z)) - 2 * this.cell) / BLEND, 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
   /** Ground height: a cubic B-spline over the cells, so slopes have no facets at any distance. */
   height(x: number, z: number): number {
+    const w = this.city ? this.city.weight(x, z) : 0;
+    if (w >= 1) return this.city!.height(x, z);
+    const own = this.spline(x - this.x, z - this.z);
+    return w > 0 ? own + (this.city!.height(x, z) - own) * w : own;
+  }
+
+  private spline(x: number, z: number): number {
     const n = this.n;
     const fx = clamp((x + this.half) / this.cell - 0.5, 1, n - 2.001);
     const fz = clamp((z + this.half) / this.cell - 0.5, 1, n - 2.001);
@@ -132,20 +164,14 @@ export class GroundRaster {
 
   /** Ground height straight between the cells: coarser than `height`, and several times cheaper. */
   rough(x: number, z: number): number {
-    const n = this.n;
-    const fx = clamp((x + this.half) / this.cell - 0.5, 0, n - 1.001);
-    const fz = clamp((z + this.half) / this.cell - 0.5, 0, n - 1.001);
-    const ix = fx | 0;
-    const iz = fz | 0;
-    const t = fx - ix;
-    const s = fz - iz;
-    const i = iz * n + ix;
-    const h = this.h;
-    return (h[i] * (1 - t) + h[i + 1] * t) * (1 - s) + (h[i + n] * (1 - t) + h[i + n + 1] * t) * s;
+    return this.blend('h', x, z);
   }
 
   /** The largest height change per unit near this point, blended between cells (cheap; for texture, not physics). */
   steepness(x: number, z: number): number {
+    if (this.city && this.city.weight(x, z) > 0.5) return this.city.steepness(x, z);
+    x -= this.x;
+    z -= this.z;
     const n = this.n;
     const fx = clamp((x + this.half) / this.cell - 0.5, 1, n - 3.001);
     const fz = clamp((z + this.half) / this.cell - 0.5, 1, n - 3.001);
@@ -161,7 +187,8 @@ export class GroundRaster {
 
   /** The lake whose shore this point is near or inside, or null well away from water. */
   nearLake(x: number, z: number): RasterLake | null {
-    const k = this.id[this.index(x, z)];
+    if (this.city && this.city.weight(x, z) > 0.5) return this.city.nearLake(x, z);
+    const k = this.id[this.index(x - this.x, z - this.z)];
     return k ? this.lakes[k - 1] : null;
   }
 
@@ -173,17 +200,17 @@ export class GroundRaster {
 
   /** Units to the nearest shore: negative on water. Saturates about 300 units out. */
   shore(x: number, z: number): number {
-    return (this.blend(this.sd, x, z) - 128) * this.sdStep;
+    return (this.blend('sd', x, z) - 128) * this.sdStep;
   }
 
   trees(x: number, z: number): number {
-    return this.blend(this.tree, x, z) / 255;
+    return this.blend('tree', x, z) / 255;
   }
   wetland(x: number, z: number): number {
-    return this.blend(this.wet, x, z) / 255;
+    return this.blend('wet', x, z) / 255;
   }
   built(x: number, z: number): number {
-    return this.blend(this.bare, x, z) / 255;
+    return this.blend('bare', x, z) / 255;
   }
 
   private index(x: number, z: number): number {
@@ -193,7 +220,15 @@ export class GroundRaster {
     return iz * n + ix;
   }
 
-  private blend(p: Uint8Array, x: number, z: number): number {
+  /** One plane, straight between the cells. */
+  private blend(plane: 'h' | 'sd' | 'tree' | 'wet' | 'bare', x: number, z: number): number {
+    const w = this.city ? this.city.weight(x, z) : 0;
+    if (w >= 1) return this.city!.blend(plane, x, z);
+    const own = this.linear(this[plane], x - this.x, z - this.z);
+    return w > 0 ? own + (this.city!.blend(plane, x, z) - own) * w : own;
+  }
+
+  private linear(p: ArrayLike<number>, x: number, z: number): number {
     const n = this.n;
     const fx = clamp((x + this.half) / this.cell - 0.5, 0, n - 1.001);
     const fz = clamp((z + this.half) / this.cell - 0.5, 0, n - 1.001);

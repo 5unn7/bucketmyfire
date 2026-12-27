@@ -10,6 +10,7 @@ import type { CitySolids } from '../sim/CitySolids';
 export function createVancouverLandmarks(world: World, city: Pick<CityData, 'buildings' | 'decks'>, solids: CitySolids): THREE.Group {
   const group = new THREE.Group();
   group.name = 'city-landmarks';
+  const { x: ox, z: oz } = world.city!; // places below are measured from the middle of the city
   const steel = new THREE.MeshStandardMaterial({ color: 0x6f9a7c, roughness: 0.6, metalness: 0.2 });
   const boxes: THREE.Matrix4[] = [];
   const box = (x: number, y: number, z: number, sx: number, sy: number, sz: number, yaw: number, roll = 0): void => {
@@ -79,16 +80,16 @@ export function createVancouverLandmarks(world: World, city: Pick<CityData, 'bui
     group.add(hang);
   }
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.4, 32, 12), new THREE.MeshStandardMaterial({ color: 0xb4b0a6, roughness: 0.9 }));
-  mast.position.set(917, 16 + 103 + world.groundHeightAt(924, 3565), 3573); // holds up the Harbour Centre lookout, which the data leaves floating
+  mast.position.set(ox + 167, 16 + 103 + world.groundHeightAt(ox + 174, oz + 1034), oz + 1042); // holds up the Harbour Centre lookout, which the data leaves floating
   group.add(mast);
-  solids.box(917, 3573, 4, 4, 0, 0, mast.position.y + 16);
+  solids.box(ox + 167, oz + 1042, 4, 4, 0, 0, mast.position.y + 16);
   const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), steel, boxes.length);
   boxes.forEach((m, i) => inst.setMatrixAt(i, m));
   inst.castShadow = true;
   inst.computeBoundingSphere();
   group.add(inst);
 
-  const [from, to] = [new THREE.Vector3(915, 11.6, 3246), new THREE.Vector3(1112, 11.6, 3136)];
+  const [from, to] = [new THREE.Vector3(ox + 165, 11.6, oz + 715), new THREE.Vector3(ox + 362, 11.6, oz + 605)];
   group.add(sails(from, to));
   const line = Math.atan2(from.z - to.z, to.x - from.x);
   for (let s = 0; s < 5; s++) {
@@ -97,11 +98,11 @@ export function createVancouverLandmarks(world: World, city: Pick<CityData, 'bui
     solids.box(p.x, p.z, 4, 11, line, 0, 27);
   }
   const dome = new THREE.Mesh(new THREE.IcosahedronGeometry(19.5, 3), new THREE.MeshStandardMaterial({ color: 0xc9d2d8, roughness: 0.22, metalness: 0.75, flatShading: true }));
-  dome.position.set(1415, 24, 4616);
+  dome.position.set(ox + 665, 24, oz + 2085);
   dome.name = 'science-world';
-  solids.box(1415, 4616, 16, 9, 0, 0, 34);
-  solids.box(1415, 4616, 9, 16, 0, 0, 34);
-  solids.box(1415, 4616, 9, 9, Math.PI / 4, 0, 42);
+  solids.box(ox + 665, oz + 2085, 16, 9, 0, 0, 34);
+  solids.box(ox + 665, oz + 2085, 9, 16, 0, 0, 34);
+  solids.box(ox + 665, oz + 2085, 9, 9, Math.PI / 4, 0, 42);
   group.add(dome);
   return group;
 }

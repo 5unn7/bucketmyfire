@@ -3,7 +3,7 @@
  * so the Node checks can load it too.
  *
  * File, after gunzip: u32 header length, JSON header, then i16s. One building: kind, corner count, height and base
- * (tenths of a unit above its ground), first corner x, z (quarter units), then the steps to each next corner.
+ * (tenths of a unit above its ground), first corner x, z (quarter units from the city's centre), then the steps to each next corner.
  */
 export const KIND = { glass: 0, concrete: 1, brick: 2, house: 3, hall: 4 } as const;
 
@@ -69,7 +69,7 @@ export class CityData {
 
   constructor(raw: ArrayBuffer) {
     const len = new DataView(raw).getUint32(0, true);
-    const head = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, len))) as { buildings: number; decks: CityDeck[] };
+    const head = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, len))) as { x: number; z: number; buildings: number; decks: CityDeck[] };
     this.decks = head.decks;
     const v = new Int16Array(raw, 4 + len);
     let at = 0;
@@ -77,8 +77,8 @@ export class CityData {
       const [kind, n, height, base] = [v[at], v[at + 1], v[at + 2] / 10, v[at + 3] / 10];
       at += 4;
       const pts = new Float32Array(n * 2);
-      let x = 0;
-      let z = 0;
+      let x = head.x;
+      let z = head.z;
       let cx = 0;
       let cz = 0;
       for (let i = 0; i < n; i++) {

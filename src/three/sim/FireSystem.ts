@@ -176,6 +176,7 @@ export class FireSystem {
   private readonly bZ: Float32Array;
   private readonly bFuel: Float32Array;
   private readonly bCnt: Int32Array;
+  private readonly bUsed: number[] = []; // blobs holding fire right now
   private readonly reps: FireState[]; // reused pool (no per-frame object alloc)
   private repCount = 0;
 
@@ -702,12 +703,9 @@ export class FireSystem {
   private rebuildReps(): void {
     const gnx = this.nx;
     const bn = this.bn;
-    const B = bn * bn;
-    this.bHeat.fill(0);
-    this.bX.fill(0);
-    this.bZ.fill(0);
-    this.bFuel.fill(0);
-    this.bCnt.fill(0);
+    // Only blobs that held fire last time need clearing: on a big map almost none of them do.
+    for (const b of this.bUsed) this.bHeat[b] = this.bX[b] = this.bZ[b] = this.bFuel[b] = this.bCnt[b] = 0;
+    this.bUsed.length = 0;
     // Per-axis blob cell size so the coarse cluster grid spans a rectangular world (square → WORLD3D.size/bn).
     const bcellX = (this.halfX * 2) / bn;
     const bcellZ = (this.halfZ * 2) / bn;
@@ -722,6 +720,7 @@ export class FireSystem {
       const bx = clampInt(Math.floor((wx + this.halfX) / bcellX), 0, bn - 1);
       const bz = clampInt(Math.floor((wz + this.halfZ) / bcellZ), 0, bn - 1);
       const b = bz * bn + bx;
+      if (this.bCnt[b] === 0) this.bUsed.push(b);
       this.bHeat[b] += h;
       this.bX[b] += wx * h;
       this.bZ[b] += wz * h;
@@ -733,9 +732,8 @@ export class FireSystem {
     // (The cap only limits how many qualifying blobs get a FireState — the zero-fires WIN condition is
     // unaffected: when no blob clears `repMinHeat`, repCount is 0 regardless of the cap.)
     const picked: number[] = [];
-    for (let b = 0; b < B; b++) {
-      if (this.bHeat[b] >= FIRE3D.repMinHeat) picked.push(b);
-    }
+    this.bUsed.sort((a, c) => a - c);
+    for (const b of this.bUsed) if (this.bHeat[b] >= FIRE3D.repMinHeat) picked.push(b);
     picked.sort((a, c) => this.bHeat[c] - this.bHeat[a]);
     if (picked.length > this.activeCap) picked.length = this.activeCap;
     picked.sort((a, c) => a - c);

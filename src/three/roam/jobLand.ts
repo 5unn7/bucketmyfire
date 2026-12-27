@@ -6,7 +6,7 @@ import type { JobLand } from './JobBoard';
 
 /** The land as the job board sees it: open places to set down, fuel to burn, and in a city the roofs worth landing on. */
 export function jobLand(w: World, city: CityData | null, solids: CitySolids | null): JobLand {
-  const homes = city ? [] : (w.raster?.buildings ?? []);
+  const homes = w.raster?.buildings ?? [];
   const open = (x: number, z: number, r: number): boolean => !solids || solids.top(x, z, r) === -Infinity;
   // Set down beside the houses, not on them: the nearest open, level, dry ground to each town's centre.
   const pad = (c: { x: number; z: number }): { x: number; z: number } => {

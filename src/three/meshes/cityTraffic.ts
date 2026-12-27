@@ -13,6 +13,9 @@ interface Lane {
   prev: number[]; // and from its start
 }
 interface Car {
+  y: number; // height now, the ground it is settling onto, and the lane that height belongs to
+  ground: number;
+  on: number;
   lane: number; // -1 = parked out of sight
   dir: 1 | -1;
   s: number;
@@ -63,16 +66,12 @@ export function createCityTraffic(world: World, city: Pick<CityData, 'buildings'
   const tint = new THREE.Color();
   const cars: Car[] = Array.from({ length: count }, (_, i) => {
     mesh.setColorAt(i, tint.set(T.paint[Math.floor(rnd() * T.paint.length)]));
-    return { lane: -1, dir: 1, s: 0, v: 0 };
+    return { lane: -1, dir: 1, s: 0, v: 0, y: 0, ground: 0, on: -1 };
   });
   scene.add(mesh);
 
-  const m = new THREE.Matrix4();
+  let turn = 0;
   const hidden = new THREE.Matrix4().makeTranslation(0, -5000, 0); // not scale 0: that divides the normals by nothing
-  const pos = new THREE.Vector3();
-  const q = new THREE.Quaternion();
-  const one = new THREE.Vector3(1, 1, 1);
-  const euler = new THREE.Euler(0, 0, 0, 'YXZ');
   const place = (c: Car, first: boolean, x: number, z: number): void => {
     if (!near.length) return;
     for (let tries = 0; tries < 6; tries++) {
@@ -87,6 +86,7 @@ export function createCityTraffic(world: World, city: Pick<CityData, 'buildings'
   };
   return {
     update(dt, x, z) {
+      turn++;
       const fresh = !(Math.hypot(x - nearAt.x, z - nearAt.z) < T.reach); // just arrived: fill the streets at once
       if (Math.hypot(x - nearAt.x, z - nearAt.z) > 120) {
         nearAt = { x, z };
@@ -134,10 +134,23 @@ export function createCityTraffic(world: World, city: Pick<CityData, 'buildings'
           return;
         }
         const raised = l.pts[a + 1] === l.pts[a + 1];
-        const y = raised ? l.pts[a + 1] + (l.pts[b + 1] - l.pts[a + 1]) * t : world.groundHeightAt(px, pz) + 0.35;
+        // City streets are close to flat, so a car looks up the ground under it one frame in eight and settles onto it.
+        const newLane = c.on !== c.lane;
+        if (!raised && (newLane || (i + turn) % 8 === 0)) c.ground = world.groundHeightAt(px, pz) + 0.35;
+        c.on = c.lane;
+        c.y = raised ? l.pts[a + 1] + (l.pts[b + 1] - l.pts[a + 1]) * t : newLane && !(Math.abs(c.ground - c.y) < 2) ? c.ground : c.y + (c.ground - c.y) * 0.15;
+        const y = c.y;
         const climb = raised ? (l.pts[b + 1] - l.pts[a + 1]) / len : 0;
-        q.setFromEuler(euler.set(0, Math.atan2(-dz * c.dir, dx * c.dir), Math.atan(climb * c.dir)));
-        mesh.setMatrixAt(i, m.compose(pos.set(px, y, pz), q, one));
+        // Written out rather than composed from angles: this runs for hundreds of cars every frame.
+        const [fx, fz] = [(dx / len) * c.dir, (dz / len) * c.dir];
+        const up = climb * c.dir;
+        const g = 1 / Math.sqrt(1 + up * up);
+        const o = i * 16;
+        const e = mesh.instanceMatrix.array;
+        e[o] = fx * g; e[o + 1] = up * g; e[o + 2] = fz * g; e[o + 3] = 0;
+        e[o + 4] = -fx * up * g; e[o + 5] = g; e[o + 6] = -fz * up * g; e[o + 7] = 0;
+        e[o + 8] = -fz; e[o + 9] = 0; e[o + 10] = fx; e[o + 11] = 0;
+        e[o + 12] = px; e[o + 13] = y; e[o + 14] = pz; e[o + 15] = 1;
       });
       mesh.instanceMatrix.needsUpdate = true;
     },

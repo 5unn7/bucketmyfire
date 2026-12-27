@@ -12,8 +12,6 @@ export interface RoamHooks {
   /** Called with the panel's own close so the workshop can redraw after a sale. */
   buy(part: Part): boolean;
   savings: Savings;
-  /** The other map this one opens onto, offered while set down at the right base. */
-  travel?: { label: string; here(): boolean; go(): void };
 }
 
 /** Free roam's corner of the cockpit: money, the call on the radio or the job being flown, the stunt pot, and the workshop at a base. */
@@ -28,7 +26,6 @@ export class RoamPanel {
   private readonly take;
   private readonly drop;
   private readonly shop;
-  private readonly go;
   private readonly pop = el('div', { position: 'absolute', top: '27%', left: '0', right: '0', textAlign: 'center', pointerEvents: 'none', opacity: '0', transition: 'opacity 0.25s ease', textShadow: UI.textLift });
   private readonly popText = el('div', { fontSize: FS.title, fontWeight: FW.heavy });
   private readonly popSub = el('div', { fontSize: FS.display, fontWeight: FW.bold, color: UI.emberHi });
@@ -43,10 +40,8 @@ export class RoamPanel {
     this.take = makeButton({ label: 'Take it', size: 'sm', title: 'Take the job (J)', onClick: () => hooks.accept() });
     this.drop = makeButton({ label: 'Drop job', size: 'sm', variant: 'secondary', onClick: () => hooks.drop() });
     this.shop = makeButton({ label: 'Workshop', size: 'sm', onClick: () => this.workshop() });
-    this.go = makeButton({ label: hooks.travel?.label ?? '', size: 'sm', variant: 'secondary', onClick: () => hooks.travel?.go() });
     this.bar.appendChild(this.fill);
-    for (const b of [this.shop.el, this.go.el]) Object.assign(b.style, { padding: '0 9px', whiteSpace: 'nowrap' }); // side by side in a narrow column
-    this.row.append(this.take.el, this.drop.el, this.shop.el, this.go.el);
+    this.row.append(this.take.el, this.drop.el, this.shop.el);
     host.classList.add('show');
     host.replaceChildren(this.cash, this.pot, this.title, this.step, this.bar, this.row);
     this.pop.append(this.popText, this.popSub);
@@ -68,7 +63,6 @@ export class RoamPanel {
     show(this.take.el, !!offer);
     show(this.drop.el, !!job);
     show(this.shop.el, atBase && !offer);
-    show(this.go.el, atBase && !offer && !job && !!this.hooks.travel?.here());
     show(this.row, !!offer || !!job || atBase);
     if (!atBase) this.open?.close();
   }

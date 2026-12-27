@@ -439,7 +439,9 @@ export class HUD {
     else this.renderObjectives(s.objectives);
 
     // Jet scrolling tapes: airspeed in knots (left), altitude in feet (right) + VSI.
-    this.drawTape(this.spdCtx, {
+    // One tape a frame, turn about: canvas text is slow on a phone, and 30 redraws a second look the same.
+    this.tapeTurn = !this.tapeTurn;
+    if (this.tapeTurn) this.drawTape(this.spdCtx, {
       side: 'right', // value box on the RIGHT (inner) edge, toward the heli
       name: 'KT',
       value: s.speed,
@@ -447,7 +449,7 @@ export class HUD {
       labelEvery: 20,
       pxPerTick: 22,
     });
-    this.drawTape(this.altCtx, {
+    else this.drawTape(this.altCtx, {
       side: 'left', // value box on the LEFT (inner) edge, toward the heli
       name: 'FT',
       value: s.altFt, // MSL on the tape — rises whenever you climb (no dip over hills)
@@ -788,6 +790,7 @@ export class HUD {
   /** A fighter-jet scrolling tape. A vertical ladder of ticks/labels scrolls so the
    *  live value stays centered (the "rolling number" feel), with a boxed readout +
    *  pointer on the inner edge aimed at the heli. `side` is the inner (box) edge. */
+  private tapeTurn = false;
   private drawTape(
     ctx: CanvasRenderingContext2D,
     o: {

@@ -6,7 +6,7 @@ import type { GeoFrame, HighwayRoute, MapAnchor, Region } from '../types';
 // `npm run bake:british-columbia`.
 
 const BASES: readonly MapAnchor[] = [
-  { id: 'vancouver', name: 'Vancouver', kind: 'base', urban: true, home: true, lat: 49.22, lon: -122.98, blurb: 'City base at the foot of the Coast Mountains.' },
+  { id: 'vancouver', name: 'Vancouver Harbour', kind: 'base', urban: true, home: true, lat: 49.2866, lon: -123.1062, blurb: 'The heliport on the downtown waterfront.' },
   { id: 'kamloops', name: 'Kamloops', kind: 'base', urban: true, lat: 50.68, lon: -120.34, blurb: 'Dry hills and the main interior fire centre.' },
   { id: 'prince-george', name: 'Prince George', kind: 'base', urban: true, lat: 53.91, lon: -122.76, blurb: 'Plateau forest at the crossroads of the north.' },
   { id: 'revelstoke', name: 'Revelstoke', kind: 'both', lat: 50.99, lon: -118.2, blurb: 'Deep valley between the Monashees and the Selkirks.' },
@@ -17,6 +17,11 @@ const BASES: readonly MapAnchor[] = [
 ];
 
 const TOWNS: readonly MapAnchor[] = [
+  // In the real-size city: these are at their true places on its streets.
+  { id: 'north-vancouver', name: 'North Vancouver', kind: 'community', lat: 49.3165, lon: -123.0725 },
+  { id: 'west-vancouver', name: 'West Vancouver', kind: 'community', lat: 49.3240, lon: -123.1440 },
+  { id: 'kitsilano', name: 'Kitsilano', kind: 'community', lat: 49.2735, lon: -123.154 },
+  { id: 'mount-pleasant', name: 'Mount Pleasant', kind: 'community', lat: 49.2675, lon: -123.1000 },
   { id: 'squamish', name: 'Squamish', kind: 'community', lat: 49.75, lon: -123.12 },
   { id: 'whistler', name: 'Whistler', kind: 'community', lat: 50.12, lon: -122.95 },
   { id: 'hope', name: 'Hope', kind: 'community', lat: 49.38, lon: -121.44 },
@@ -64,6 +69,22 @@ const GEO: GeoFrame = {
   fit: 'bounds',
   mapKm: 36, // twelve minutes across at the helicopter's top speed
   raster: 'maps/british-columbia.bin',
+  // Downtown, Stanley Park, the inlet and the North Shore waterfront at real size: 6.8 km across. Vancouver Island stands
+  // further out to sea to make room. After changing this run `npm run bake:vancouver` and then the province's bake.
+  city: {
+    ground: 'maps/vancouver.bin',
+    buildings: 'maps/vancouver-city.bin',
+    lat: 49.296,
+    lon: -123.115,
+    half: 2796,
+    shift: [-900, 2500],
+    rift: {
+      line: [[46.5, -123.1], [48.3, -123.12], [48.8, -123.2], [49.2, -123.6], [49.5, -124.2], [49.8, -124.75], [50.1, -125.1], [50.5, -126.1], [50.8, -127.2], [51.2, -128.2], [53, -130.6]],
+      push: [-4700, 900],
+      width: 150,
+      fade: [49.7, 52.6],
+    },
+  },
   latMin: 48.2,
   latMax: 60,
   lonMin: -139.06,

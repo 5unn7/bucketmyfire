@@ -69,7 +69,7 @@ export interface Planes {
 }
 
 /** Write a map file (format: src/three/maps/groundRaster.ts). Returns its size in KB. */
-export function writeMap(out: string, N: number, cell: number, list: { lakes: RasterLake[]; roads: RasterRoad[]; buildings: RasterBuilding[]; bridges: RasterBridge[] }, { H, ID, F, TREES, WET, BARE }: Planes): number {
+export function writeMap(out: string, N: number, cell: number, list: { x?: number; z?: number; lakes: RasterLake[]; roads: RasterRoad[]; buildings: RasterBuilding[]; bridges: RasterBridge[] }, { H, ID, F, TREES, WET, BARE }: Planes): number {
   const head = JSON.stringify({ n: N, cell, step: STEP, sd: SD, ...list });
   const json = Buffer.from(head + ' '.repeat((4 - (Buffer.byteLength(head) % 4)) % 4));
   const len = Buffer.alloc(4);

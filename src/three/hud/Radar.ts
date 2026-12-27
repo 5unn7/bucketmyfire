@@ -318,6 +318,9 @@ export class Radar {
     const step = this.burnStep;
     const wide = this.burnImg.width;
     const d = this.burnImg.data;
+    let live = false;
+    for (let row = row0 * step; !live && row < Math.min(nz, row1 * step); row++) live = view.liveHi[row] >= 0;
+    if (!live) return; // fire has never been here, so these rows are still clear
     for (let p = row0 * wide; p < row1 * wide; p++) {
       const o = p * 4;
       const i = Math.min(nz - 1, ((p / wide) | 0) * step + (step >> 1)) * nx + Math.min(nx - 1, (p % wide) * step + (step >> 1));

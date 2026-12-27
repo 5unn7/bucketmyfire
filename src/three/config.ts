@@ -1656,7 +1656,7 @@ export const SKY = {
   cloudScale: 0.11, // bigger = smaller clouds
   cloudDrift: [0.0011, 0.0005], // tile widths per second
   cloudShadeReach: 0.02, // how far toward the sun a cloud looks for its own shadow
-  rowsPerFrame: 3, // table rows recomputed each frame (48 = the whole sky)
+  rowsPerFrame: 1, // table rows recomputed each frame (48 = the whole sky)
   // Lakes mirror this sky, so their own colour can be the dark, clear water of the shield.
   waterShallow: 0x37696a,
   waterDeep: 0x15353f,

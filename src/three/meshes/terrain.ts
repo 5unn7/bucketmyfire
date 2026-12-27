@@ -177,7 +177,7 @@ export function groundColour(
   let [r, g, b] = richerColor(s.color, vx, vz);
   const prairie = world.prairieAt(vx, vz) * (1 - world.builtAt(vx, vz)) ** 2; // no crops between the houses
   cover?.setXYZW(i, s.cover[0] * (1 - 0.65 * prairie), s.cover[1], s.cover[2] * (1 - prairie), prairie);
-  if (world.isCity) cover?.setW(i, world.builtAt(vx, vz)); // a city has no fields: the same channel says where it is paved
+  if (world.city) cover?.setW(i, world.builtAt(vx, vz) * world.cityAt(vx, vz)); // a map with a city has no fields: the same channel says where it is paved
   if (prairie > 0) {
     const w = prairie * 0.75 * (1 - s.cover[1]) * (1 - s.cover[0]);
     r += (DRY_GRASS.r - r) * w;

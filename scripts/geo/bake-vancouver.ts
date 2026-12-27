@@ -6,12 +6,14 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { computeWorldFrame } from '../../src/three/World';
+import { computeWorldFrame, placer } from '../../src/three/World';
 import { KIND, type CityDeck } from '../../src/three/maps/cityData';
 import type { RasterLake, RasterRoad } from '../../src/three/maps/groundRaster';
-import { VANCOUVER } from '../../src/three/maps/vancouver/region';
+import { BRITISH_COLUMBIA } from '../../src/three/maps/british-columbia/region';
+import { MAPGEO } from '../../src/three/config';
+import { Noise2D } from '../../src/three/world/noise';
 import { elevation } from './publicData';
-import { clamp, dist, lerp, smooth, writeMap, type P } from './tools';
+import { clamp, dist, lerp, rolling, smooth, writeMap, type P } from './tools';
 
 type Ring = number[];
 interface City {
@@ -24,16 +26,19 @@ interface City {
   roads: [name: string, cls: string, width: number, bridges: [number, number][], pts: Ring][];
 }
 const city = JSON.parse(readFileSync('scripts/geo/.cache/vancouver/city.json', 'utf8')) as City;
-const frame = computeWorldFrame(VANCOUVER.geo!);
-const U = frame.uPerKm / 1000; // units per metre
-const pts = (r: Ring): P[] => Array.from({ length: r.length / 2 }, (_, i) => ({ x: r[i * 2] * U, z: r[i * 2 + 1] * U }));
+const inset = BRITISH_COLUMBIA.geo!.city!;
+const frame = computeWorldFrame(BRITISH_COLUMBIA.geo!);
+const origin = frame.city!; // the middle of the city on the province's map; everything below is measured from it
+const U = MAPGEO.realUnitsPerKm / 1000; // units per metre
+const [east, south] = [(inset.lon - city.lon) * city.kx * U, -(inset.lat - city.lat) * city.ky * U]; // the download is centred a little elsewhere
+const pts = (r: Ring): P[] => Array.from({ length: r.length / 2 }, (_, i) => ({ x: r[i * 2] * U - east, z: r[i * 2 + 1] * U - south }));
 
 const CELL = 12;
-const N = 2 * Math.ceil((city.depth * U) / 2 / CELL);
+const N = 2 * Math.round(inset.half / CELL);
 const HALF = (N * CELL) / 2;
 const at = (i: number): P => ({ x: ((i % N) + 0.5) * CELL - HALF, z: (Math.floor(i / N) + 0.5) * CELL - HALF });
 const col = (v: number): number => clamp(Math.floor((v + HALF) / CELL), 0, N - 1);
-console.log(`${frame.sizeX.toFixed(0)} x ${frame.sizeZ.toFixed(0)} units, ${N} x ${N} cells, ${U.toFixed(4)} units a metre`);
+console.log(`${2 * HALF} units, ${N} x ${N} cells, ${U.toFixed(4)} units a metre`);
 
 /** Distance to the outline of some areas, negative inside them, up to `reach`. */
 function field(areas: readonly Ring[][], reach: number): Float32Array {
@@ -67,13 +72,18 @@ function field(areas: readonly Ring[][], reach: number): Float32Array {
   return d;
 }
 
+/** The suburbs go on for miles in life; here they thin out into the forest before the square's edge. 1 in the city proper. */
+const fbm = rolling(new Noise2D(611));
+const keep = (p: P): number => smooth(-0.1, 0.42, (HALF - Math.max(Math.abs(p.x), Math.abs(p.z))) / 1100 + 0.34 * fbm(p.x, p.z, 520));
+
 // --- Ground and water ------------------------------------------------------------------------------------------------
-const box = VANCOUVER.geo!;
-const metres = await elevation([box.lonMin - 0.12, box.latMin - 0.05, box.lonMax + 0.12, box.latMax + 0.05], 13);
+const place = placer(BRITISH_COLUMBIA.geo!, frame);
+const metres = await elevation([inset.lon - 0.12, inset.lat - 0.08, inset.lon + 0.12, inset.lat + 0.08], 13);
 const H = new Float32Array(N * N);
 for (let i = 0; i < H.length; i++) {
   const p = at(i);
-  H[i] = Math.max(0, metres(city.lon + p.x / U / city.kx, city.lat - p.z / U / city.ky)) * U;
+  const g = place.toLatLon(origin.x + clamp(p.x, -HALF + 1, HALF - 1), origin.z + clamp(p.z, -HALF + 1, HALF - 1));
+  H[i] = Math.max(0, metres(g.lon, g.lat)) * U;
 }
 const F = field(city.sea, 300);
 const ID = new Uint8Array(N * N).fill(1);
@@ -108,6 +118,9 @@ interface Span { name: string; w: number; line: P[]; cap: number }
 const spans: Span[] = [];
 for (const [name, , width, bridges, raw] of city.roads) {
   const line = pts(raw);
+  if (line.every((p) => Math.max(Math.abs(p.x), Math.abs(p.z)) > HALF - CELL)) continue;
+  // Side streets go where their houses went; the roads that carry the traffic stay.
+  if (width < 9 && !bridges.length && keep(line[line.length >> 1]) < 0.5) continue;
   const run = [0];
   for (let i = 1; i < line.length; i++) run.push(run[i - 1] + dist(line[i], line[i - 1]));
   const total = run[run.length - 1];
@@ -122,11 +135,12 @@ for (const [name, , width, bridges, raw] of city.roads) {
   };
   let done = 0;
   const lay = (a: number, b: number): void => {
-    if (b - a > 4) roads.push({ n: '', w: Math.round(width * U * 5) / 10, p: 1, pts: cut(a, b).flatMap((p) => [Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10]) });
+    const laid = b - a > 4 ? cut(a, b).filter((p) => Math.max(Math.abs(p.x), Math.abs(p.z)) < HALF - 4).flatMap((p) => [Math.round((p.x + origin.x) * 10) / 10, Math.round((p.z + origin.z) * 10) / 10]) : [];
+    if (laid.length > 3) roads.push({ n: '', w: Math.round(width * U * 5) / 10, p: 1, pts: laid });
   };
   for (const [a, b] of [...bridges].sort((p, q) => p[0] - q[0])) {
     lay(done, a * total);
-    if ((b - a) * total > 3) spans.push({ name, w: (width * U) / 2, line: cut(a * total, b * total), cap: (DECK.find(([k]) => k.test(name))?.[1] ?? 0) * U });
+    if ((b - a) * total > 3 && cut(a * total, b * total).every((p) => Math.max(Math.abs(p.x), Math.abs(p.z)) < HALF - 20)) spans.push({ name, w: (width * U) / 2, line: cut(a * total, b * total), cap: (DECK.find(([k]) => k.test(name))?.[1] ?? 0) * U });
     done = b * total;
   }
   lay(done, total);
@@ -167,7 +181,7 @@ const decks: CityDeck[] = spans.map((s) => {
     // Rounded over at the top: a kink in a road deck shows from the air.
     const y = free < top - 6 ? free : top - 6 + 6 * (1 - Math.exp(-(free - top + 6) / 6));
     const floor = lerp(a.y, b.y, run / (total || 1));
-    out.push(+p.x.toFixed(1), +Math.max(Math.min(y, Math.max(top, floor)), ground(p) + 0.3).toFixed(1), +p.z.toFixed(1));
+    out.push(+(p.x + origin.x).toFixed(1), +Math.max(Math.min(y, Math.max(top, floor)), ground(p) + 0.3).toFixed(1), +(p.z + origin.z).toFixed(1));
   });
   return { w: +s.w.toFixed(1), name: s.name, pts: out };
 });
@@ -182,6 +196,7 @@ const street = new Float32Array(N * N);
 let dense = new Float32Array(N * N);
 for (const [h, base, , , raw] of city.buildings) {
   const p = pts(raw);
+  if (Math.max(Math.abs(p[0].x), Math.abs(p[0].z)) > HALF) continue;
   const a = Math.abs(p.reduce((s, q, i) => s + q.x * p[(i + 1) % p.length].z - p[(i + 1) % p.length].x * q.z, 0)) / 2;
   if (base < 3 && (h > 13 || a > 300)) dense[col(p[0].z) * N + col(p[0].x)] += Math.min(a, 2600) / (CELL * CELL);
 }
@@ -195,11 +210,11 @@ for (const [step, across] of [[1, N], [N, 1], [1, N], [N, 1]]) {
   }
   dense = b;
 }
-for (let i = 0; i < city.trees.length; i += 2) street[col(city.trees[i + 1] * U) * N + col(city.trees[i] * U)] += 0.16;
+for (let i = 0; i < city.trees.length; i += 2) street[col(city.trees[i + 1] * U - south) * N + col(city.trees[i] * U - east)] += 0.16;
 for (let i = 0; i < TREES.length; i++) {
   const p = at(i);
-  const slopeside = p.z < -900 && H[i] > 160 && town[i] > 8; // above the last streets of the North Shore it is all forest
-  const wood = Math.max(1 - smooth(-6, 10, woods[i]), slopeside ? 1 : 0);
+  const slopeside = p.z < -900 - south && H[i] > 160 && town[i] > 8; // above the last streets of the North Shore it is all forest
+  const wood = Math.max(1 - smooth(-6, 10, woods[i]), slopeside ? 1 : 0, 1 - keep(p));
   const park = 1 - smooth(-4, 6, parks[i]);
   TREES[i] = Math.round(255 * clamp(Math.max(wood, street[i], park * 0.1, town[i] < 0 ? 0.24 : 0.05), 0, 1));
   BARE[i] = Math.round(255 * clamp((1 - wood) * (1 - park) * lerp(0.3, 1, smooth(0.08, 0.26, dense[i])), 0, 1));
@@ -211,7 +226,7 @@ let count = 0;
 for (const [height, base, use, , raw] of city.buildings) {
   const p = pts(raw);
   const c = p.reduce((s, q) => ({ x: s.x + q.x / p.length, z: s.z + q.z / p.length }), { x: 0, z: 0 });
-  if (Math.abs(c.x) > HALF - 60 || Math.abs(c.z) > HALF - 60 || p.length > 200) continue;
+  if (Math.abs(c.x) > HALF - 60 || Math.abs(c.z) > HALF - 60 || p.length > 200 || keep(c) < 0.35 + 0.3 * (Math.abs(Math.sin(c.x * 3.1 + c.z * 7.7) * 9999) % 1)) continue;
   const area = Math.abs(p.reduce((s, q, i) => s + q.x * p[(i + 1) % p.length].z - p[(i + 1) % p.length].x * q.z, 0)) / 2;
   const luck = Math.abs(Math.sin(c.x * 12.99 + c.z * 78.23) * 43758.5) % 1;
   const kind =
@@ -230,9 +245,9 @@ for (const [height, base, use, , raw] of city.buildings) {
 }
 
 // --- Write --------------------------------------------------------------------------------------------------------------------
-for (const l of lakes) l.r = Math.max(6, Math.round(l.r));
-const kb = writeMap('public/maps/vancouver.bin', N, CELL, { lakes, roads, buildings: [], bridges: [] }, { H, ID, F, TREES, WET, BARE });
-const head = JSON.stringify({ buildings: count, decks });
+for (const l of lakes) Object.assign(l, { x: l.x + origin.x, z: l.z + origin.z, r: Math.max(6, Math.round(l.r)) });
+const kb = writeMap('public/maps/vancouver.bin', N, CELL, { ...origin, lakes, roads, buildings: [], bridges: [] }, { H, ID, F, TREES, WET, BARE });
+const head = JSON.stringify({ ...origin, buildings: count, decks });
 const json = Buffer.from(head + ' '.repeat((4 - (Buffer.byteLength(head) % 4)) % 4));
 const len = Buffer.alloc(4);
 len.writeUInt32LE(json.length);

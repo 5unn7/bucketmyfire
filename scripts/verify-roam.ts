@@ -87,13 +87,14 @@ for (const id of ROAM_MAPS) {
 
 // --- A real city is solid ---
 {
-  const w = new World(4242, { regionId: 'vancouver' });
-  const city = getCity('vancouver')!;
+  const w = new World(4242, { regionId: 'british-columbia' });
+  const city = getCity('british-columbia')!;
   const t0 = performance.now();
   const solids = new CitySolids(city, (x, z) => Math.max(w.groundHeightAt(x, z), (w.waterLevelAt(x, z) ?? -Infinity) + CITY.pier));
   console.log(`       ${city.buildings.length} buildings laid out in ${(performance.now() - t0).toFixed(0)} ms`);
   const S = CITY.solid;
-  const towers = city.buildings.filter((b) => b.height > 60 && b.base === 0 && b.r > 10 && Math.hypot(b.x - 400, b.z - 3300) < 900);
+  const core = w.project(49.284, -123.119);
+  const towers = city.buildings.filter((b) => b.height > 60 && b.base === 0 && b.r > 10 && Math.hypot(b.x - core.x, b.z - core.z) < 900);
   let [through, soft, steps, ms, runs] = [0, 0, 0, 0, 0];
   for (const b of towers) {
     for (let k = 0; k < 6; k++) {

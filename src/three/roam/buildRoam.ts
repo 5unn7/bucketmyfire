@@ -7,7 +7,7 @@ import { getMap } from '../maps/registry';
 import { dailySeed } from '../missions/daily';
 
 /** The maps built for roaming: their picker cards open this mode instead of a solo shift. */
-export const ROAM_MAPS: readonly string[] = ['british-columbia', 'vancouver'];
+export const ROAM_MAPS: readonly string[] = ['british-columbia'];
 
 export function isRoamId(id: string): boolean {
   return id.startsWith('roam-');

@@ -37,7 +37,7 @@ export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLe
   });
   const roads = roadTiles(world, cellOf);
   const roadMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
-  if (world.isCity) paintLanes(roadMat);
+  if (world.city) paintLanes(roadMat);
   const mats = level === 'off' ? null : buildingMaterials();
   const plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
   const scale = sceneScale();
@@ -52,7 +52,7 @@ export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLe
       group.name = 'town';
       const strips = roads.get(k);
       if (strips) {
-        const mesh = yield* roadMesh(world, world.isCity && lod > 0 ? strips.map(thin) : strips, roadMat);
+        const mesh = yield* roadMesh(world, lod > 0 && world.cityAt(cx, cz) ? strips.map(thin) : strips, roadMat);
         if (mesh) group.add(mesh);
       }
       const list = byTile.get(k) ?? [];
@@ -149,7 +149,7 @@ function* roadMesh(world: World, strips: readonly Strip[], material: THREE.Mater
         pos.push(x, e ? Math.max(deck(x, z), mid - 0.25) : mid, z);
         const v = 0.88 + 0.2 * Math.abs((Math.sin(x * 12.9 + z * 78.2) * 43758.5) % 1);
         col.push(base.r * v, base.g * v, base.b * v);
-        if (world.isCity) lane.push(e, along, s.width);
+        if (world.city) lane.push(e, along, world.cityAt(p.x, p.z) ? s.width : 0); // no sidewalks out in the country
       }
       if (i) {
         const q = first + i * 3;

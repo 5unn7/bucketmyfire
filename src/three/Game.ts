@@ -610,7 +610,7 @@ export class Game {
     applyAtmosphere(this.scene, this.sun, hemi, sky);
     this.farFog();
     const skyLevel = fxLevel('sky', tier.current.name);
-    this.realSky = skyLevel === 'off' ? null : new PhysicalSky(this.frame, sky.sunDir, skyLevel, this.world.isCity ? CITY.smoke : undefined);
+    this.realSky = skyLevel === 'off' ? null : new PhysicalSky(this.frame, sky.sunDir, skyLevel, this.world.city ? CITY.smoke : undefined);
     this.skyDome = this.realSky?.mesh ?? createSkyDome(this.frame, sky);
     this.scene.add(this.skyDome); // follows the camera each frame (see update)
     // The dome's colour uniforms, kept LIVE so the time-of-day arc can write them per frame
@@ -677,7 +677,7 @@ export class Game {
     // (it reads World.waterLevelAt, not the lake MESH), so a not-yet-built lake disc is purely cosmetic.
     if (raster) {
       ground?.shade.canopy((x, z) => raster.trees(x, z) * this.world.clearingFactor(x, z) * (1 - this.world.prairieAt(x, z)));
-      const extent = { sizeX: raster.half * 2, sizeZ: raster.half * 2, hasSnow: this.world.hasSnow, mountains: this.mountains, paved: this.world.isCity };
+      const extent = { sizeX: raster.half * 2, sizeZ: raster.half * 2, hasSnow: this.world.hasSnow, mountains: this.mountains, paved: !!this.world.city };
       const groundMat = createTerrainMaterial(extent, this.frame, burn, grain, undefined, ground);
       const land = createStreamedGround(this.world, this.scene, groundMat, waterMat, nearShape(this.mountains));
       const town = createSurveyedTown(this.world, this.scene, buildings, this.landingPads.map((p) => ({ x: p.x, z: p.z, r: SETTLEMENT3D.padClear })));
@@ -1284,7 +1284,7 @@ export class Game {
       const base = { heightAt: (x: number, z: number) => w.groundHeightAt(x, z), stature: this.stature, viewDist: this.treeViewDist };
       const cover = (x: number, z: number): number => (this.fireSystem.scorchedAt(x, z) ? 0 : w.biomes.sample(x, z).treeDensity * w.clearingFactor(x, z) * prairieTrees(w, x, z, 'leafy'));
       this.groves = this.streamTrees(
-        { ...base, burnable: true, sample: (x, z) => ({ treeDensity: cover(x, z) * 0.38 * (w.isCity ? CITY.streetTrees + (MOUNTAIN.leafy - CITY.streetTrees) * this.wild(x, z) : this.mountains ? MOUNTAIN.leafy : 1), treeTint: this.shadeTree(x, z, w.isCity ? [0.36, 0.5, 0.24] : [0.62, 0.66, 0.33]) }) },
+        { ...base, burnable: true, sample: (x, z) => ({ treeDensity: cover(x, z) * 0.38 * (this.mountains ? CITY.streetTrees + (MOUNTAIN.leafy - CITY.streetTrees) * this.wild(x, z) : 1), treeTint: this.shadeTree(x, z, w.cityAt(x, z) > 0.5 ? [0.36, 0.5, 0.24] : [0.62, 0.66, 0.33]) }) },
         treeLevel === 'off' ? deciduousSpecies() : leafyBirch(deciduousSpecies(), treeLevel),
         real(2800 * forestDensityMul), 0x2bd1e995, leafDetail, false,
       );
@@ -1328,9 +1328,10 @@ export class Game {
     if (this.mountains) [(this.scene.fog as THREE.Fog).near, (this.scene.fog as THREE.Fog).far] = MOUNTAIN.fog;
   }
 
-  /** 1 in real forest, 0 among city streets, where the trees are planted broadleaves instead. Always 1 off the city maps. */
+  /** 1 in real forest, 0 among city streets, where the trees are planted broadleaves instead. Always 1 outside a city. */
   private wild(x: number, z: number): number {
-    return this.world.isCity ? Math.min(1, Math.max(0, (this.world.raster!.trees(x, z) - 0.35) / 0.25)) : 1;
+    const city = this.world.cityAt(x, z);
+    return city ? 1 - city * (1 - Math.min(1, Math.max(0, (this.world.raster!.trees(x, z) - 0.35) / 0.25))) : 1;
   }
 
   /** Load what's coming into range. Land, town and trees take turns, so none can starve the others. */
@@ -2045,7 +2046,7 @@ export class Game {
     // uniforms; the moving sunOffset feeds the SAME per-frame sun-follow + shadow pass below) —
     // zero added GPU, ~a dozen lerps of CPU. Authored missions keep their fixed preset.
     if (TOD_ARC.enabled && (this.endless || this.living)) {
-      const city = this.world.isCity;
+      const city = !!this.world.city;
       const raw = Math.min(1, this.missionElapsed / Math.max(1, city ? TOD_ARC.citySec : TOD_ARC.fullSec)) * TOD_ARC.max;
       const t = city ? Math.min(1, Math.max(0, raw * 2.5 - 1)) : raw * raw * (3 - 2 * raw); // smoothstep: eases out of golden, settles into dusk
       // A city's clock runs longer: clear daylight, golden hour at two fifths, dusk at four fifths, then night.
@@ -2651,20 +2652,7 @@ export class Game {
     this.scene.add(this.cargo.group, this.stretcher);
     this.setRig(null);
     this.jobMarker = new JobMarker(this.scene, (x, z) => w.groundHeightAt(x, z) + this.drawOffset(x, z));
-    // The province is too shrunken to hold the real city, so its base there is the way in, and the city's harbour the way out.
-    const gate = { 'british-columbia': { at: 'Vancouver', to: 'vancouver', label: 'To city' }, vancouver: { at: 'Vancouver Harbour', to: 'british-columbia', label: 'To B.C.' } }[w.regionId];
-    const door = gate && w.communities.find((c) => c.name === gate.at);
     this.roamPanel = this.hud.startRoam({
-      travel: gate && door && {
-        label: gate.label,
-        here: () => Math.hypot(door.x - this.heliSim.position.x, door.z - this.heliSim.position.z) < 200,
-        go: () => {
-          saveSavings(savings);
-          const url = new URL(location.href);
-          url.searchParams.set('region', gate.to);
-          location.assign(url.toString());
-        },
-      },
       savings,
       accept: () => this.runRoam(this.roam!.accept()),
       drop: () => this.runRoam(this.roam!.drop()),
@@ -2707,7 +2695,7 @@ export class Game {
         landed: agl <= MISSIONS.landAgl && speed <= MISSIONS.landSpeed && !water,
         roof: roof === null ? 0 : roof - w.groundHeightAt(p.x, p.z),
         // Vancouver is one big town: city flying there is what the job is, so the streets are open to you.
-        town: !w.isCity && w.communities.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < c.radius + 60),
+        town: !w.cityAt(p.x, p.z) && w.communities.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < c.radius + 60),
         bridges: this.bridgePasses,
         burning: (x, z, r) => this.fireSystem.burningNear(x, z, r),
       }),
