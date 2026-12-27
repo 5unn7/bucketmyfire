@@ -448,6 +448,7 @@ function buildAndRunMission(mission: MissionDef): Game {
   const tBoot = performance.now();
   let game = buildGame(mission);
   let firstFrameLogged = false;
+  let aroundLoaded = false; // the world waits, clock and all, behind the loading screen
   let buildComplete = false; // deferred (lakes/rivers/roads) scene build — pumped a few ms/frame after first frame
   if (params.has('qa')) console.log('[boot] Game constructed in', Math.round(performance.now() - tBoot), 'ms');
 
@@ -533,6 +534,10 @@ function buildAndRunMission(mission: MissionDef): Game {
     // at 60fps on a black canvas, which is no better than the old freeze — so after ~1s of solid
     // throwing, stop the loop and show a tap-to-reload screen (mirrors the context-loss recovery).
     try {
+      if (!aroundLoaded) {
+        aroundLoaded = game.loadAround(40) || performance.now() - tBoot > 12000; // never hold a slow phone for good
+        if (!aroundLoaded) return;
+      }
       tier.sample(raw); // adaptive frame-time watchdog (scales DPR down under load, up under headroom)
       const t0 = performance.now();
       game.update(dt);

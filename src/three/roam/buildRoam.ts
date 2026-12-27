@@ -32,6 +32,7 @@ export function buildRoam(date: Date, region = ROAM_MAPS[0]): MissionDef {
     fire: { spreadScale: 0.7 },
     fires: [],
     structures: { depot: true },
+    script: [{ id: 'hello', trigger: { at: 'start' }, actions: [{ do: 'comms', speaker: 'dispatch', urgency: 'info', text: 'Dispatch. The sky is yours. Calls will come in on the radio.' }] }],
     objectives: [{ kind: 'survive', seconds: 1e9, label: 'Fly.' }],
     fails: [],
   };

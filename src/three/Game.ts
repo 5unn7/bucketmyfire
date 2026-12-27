@@ -179,6 +179,7 @@ export class Game {
   private borderWarned = -Infinity; // mission time of the last "leaving the fire zone" call
   private traffic: { update(dt: number, x: number, z: number): void } | null = null; // cars, on real-city maps
   private mountains = false; // a baked map with snow: long views, height haze, distant ridges
+  private readonly nearby: { stream: { update(x: number, z: number, ms: number): boolean; readonly filled: number }; first: number }[] = []; // what must stand before the first look: land, city
   private readonly streamers: ((budgetMs: number) => boolean)[] = []; // real-distance maps: ground + town loading around the player
   private obstacles: Obstacles; // bucket collision height field — rebuilt when the deferred forest finishes
   private readonly frame = new FrameContext(); // shared time/wind/sun uniform bus (B0)
@@ -687,12 +688,14 @@ export class Game {
       const eye = (): { x: number; z: number } => this.chase?.camera.position ?? this.heliSim.position;
       this.streamers.push((ms) => land.update(eye().x, eye().z, ms), (ms) => town.update(eye().x, eye().z, ms));
       land.update(this.heliSim.position.x, this.heliSim.position.z, 120); // the ground under the first frame
+      this.nearby.push({ stream: land, first: STREAMED.firstLook });
       if (this.mountains) {
         // Beyond the near ground: every ridge out to the horizon, in tiles four times the size.
         const hole = { value: 0 };
         const farGround = beyond(createTerrainMaterial(extent, this.frame, undefined, grain, undefined, ground), hole);
         const farWater = beyond(createWaterMaterial(this.frame, this.ripples, this.realSky ?? undefined), hole);
         const ridges = createStreamedGround(this.world, this.scene, farGround, farWater, farShape);
+        this.nearby.push({ stream: ridges, first: STREAMED.firstRidges });
         const nearEnd = STREAMED.groundLods[STREAMED.groundLods.length - 1].within;
         this.streamers.push((ms) => {
           const done = ridges.update(eye().x, eye().z, ms);
@@ -710,6 +713,7 @@ export class Game {
         this.solids = new CitySolids(city, (x, z) => Math.max(this.world.groundHeightAt(x, z), (this.world.waterLevelAt(x, z) ?? -Infinity) + CITY.pier));
         const blocks = createCity(this.world, city, this.solids, this.scene, this.frame);
         this.traffic = createCityTraffic(this.world, city, this.scene, this.frame, CITY.traffic.cars[tier.current.name]);
+        this.nearby.push({ stream: blocks, first: STREAMED.firstLook });
         this.streamers.push((ms) => blocks.update(eye().x, eye().z, ms));
         this.deferredBuild.push(this.streamers[this.streamers.length - 1]);
       }
@@ -1235,6 +1239,14 @@ export class Game {
       this.hud.showEngineStart();
       this.chase.beginIntro();
     }
+  }
+
+  /** Behind the loading screen: build the land and city around the player. True once all of it stands as far out as the first look needs. */
+  loadAround(budgetMs: number): boolean {
+    const { x, z } = this.heliSim.position;
+    const next = this.nearby.find((s) => s.stream.filled < s.first);
+    if (next && !next.stream.update(x, z, budgetMs)) return false;
+    return this.nearby.every((s) => s.stream.filled >= s.first);
   }
 
   /**

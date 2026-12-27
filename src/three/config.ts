@@ -1373,6 +1373,8 @@ export const STREAMED = {
   roadStep: 6, // spacing of a road's cross-sections
   roadLift: 0.3,
   asphalt: 0x4c4c4e,
+  firstLook: 900, // land and city stand at least this far out before the loading screen lifts
+  firstRidges: 4500, // and the mountains behind them at least this far
   budgetMs: 2.5, // building time per frame while flying, shared by land, town and trees
   fireWindow: 256, // cells of the fire field drawn around the helicopter (3.4k units)
   edgeSoft: 260, // past the border the air pushes back harder and harder over this distance

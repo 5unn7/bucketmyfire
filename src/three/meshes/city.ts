@@ -13,7 +13,7 @@ import { mkRng } from './buildingKit';
  * Close by, everything stands; further out only what still shows at that distance, so the skyline reaches the horizon
  * for a few thousand triangles. One material draws it all: windows are worked out per pixel, not modelled.
  */
-export function createCity(world: World, city: Pick<CityData, 'buildings' | 'decks'>, solids: CitySolids, scene: THREE.Scene, frame: FrameContext): { update(x: number, z: number, budgetMs: number): boolean } {
+export function createCity(world: World, city: Pick<CityData, 'buildings' | 'decks'>, solids: CitySolids, scene: THREE.Scene, frame: FrameContext): { update(x: number, z: number, budgetMs: number): boolean; readonly filled: number } {
   const size = CITY.tile;
   const half = Math.ceil(world.raster!.half / size) * size;
   const n = Math.round((half * 2) / size);
@@ -59,7 +59,12 @@ export function createCity(world: World, city: Pick<CityData, 'buildings' | 'dec
       g.traverse((m) => m instanceof THREE.Mesh && m.geometry.dispose());
     },
   });
-  return { update: (x, z, ms) => stream.update(x, z, ms) };
+  return {
+    update: (x, z, ms) => stream.update(x, z, ms),
+    get filled() {
+      return stream.filled;
+    },
+  };
 }
 
 /** Collects walls and roofs into one mesh. `facade` holds what the shader needs: kind, seed, and whether this is a roof. */
