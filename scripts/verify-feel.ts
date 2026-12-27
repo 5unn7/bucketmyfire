@@ -69,6 +69,7 @@ const MANEUVER: Leg[] = [
   L('climb', 30, { lift: 1 }),
   L('accel', 90, { throttle: 1 }),
   L('hard-right', 60, { throttle: 1, turn: 1 }),
+  L('banked-right', 60, { throttle: 1, lateral: 1 }),
   L('dive', 45, { throttle: 1, lift: -1 }),
   L('flare-stop', 45, { throttle: -1, lift: 1 }),
   L('heavy-cruise', 75, { throttle: 1, fill: 1 }),
@@ -206,15 +207,15 @@ function fly(h: HelicopterSim, sec: number, stick: Stick | (() => Stick), load =
 for (const id of Object.keys(HELI_CLASSES)) {
   const cls = HELI_CLASSES[id];
   const h = airborne(id);
-  fly(h, 0.2, { throttle: 1 });
-  ok(`${id}: leans before it moves`, h.pitch < -0.04 && h.speed < 3, `pitch=${h.pitch.toFixed(2)} speed=${h.speed.toFixed(1)}`);
+  fly(h, 0.15, { throttle: 1 });
+  ok(`${id}: leans before it moves`, h.pitch < -0.04 && h.speed < 3.5, `pitch=${h.pitch.toFixed(2)} speed=${h.speed.toFixed(1)}`);
   const top = FLIGHT.maxSpeed * cls.speedMul;
   const build = fly(h, 20, { throttle: 1 }, 0, () => h.speed > top * 0.9);
-  ok(`${id}: takes seconds, not an instant, to reach speed`, build > 2.5 && build < 7, `${build.toFixed(1)} s`);
+  ok(`${id}: takes seconds, not an instant, to reach speed`, build > 1.8 && build < 5, `${build.toFixed(1)} s`);
   fly(h, 20, { throttle: 1 });
   ok(`${id}: full stick settles at its top speed`, Math.abs(h.speed - top) < 1, `${h.speed.toFixed(1)} vs ${top.toFixed(1)}`);
   fly(h, 1, {});
-  ok(`${id}: carries on when the stick is let go`, h.speed > top * 0.6);
+  ok(`${id}: carries on when the stick is let go`, h.speed > top * 0.5);
   const half = airborne(id);
   fly(half, 30, { throttle: 0.5 });
   ok(`${id}: half stick is a middling speed`, half.speed > top * 0.5 && half.speed < top * 0.8, half.speed.toFixed(1));
@@ -223,7 +224,7 @@ for (const id of Object.keys(HELI_CLASSES)) {
   const h = airborne();
   fly(h, 20, { throttle: 1 });
   const yaw0 = h.yaw;
-  fly(h, 0.25, { throttle: 1, turn: 1 });
+  fly(h, 0.25, { throttle: 1, lateral: 1 });
   ok('turn: the bank leads the nose', h.bank > yaw0 - h.yaw && h.bank > 0.03, `bank=${h.bank.toFixed(2)} turned=${(yaw0 - h.yaw).toFixed(2)}`);
   const coast = (easy: boolean): number => {
     const c = airborne('bell-205a1', easy);
@@ -253,7 +254,8 @@ for (const load of [0, 1])
       const err = Math.atan2(Math.sin(off), Math.cos(off));
       const gap = Math.hypot(dx, dz);
       const stopping = (h.speed * h.speed) / 26 + h.speed * 0.45;
-      return { turn: Math.max(-1, Math.min(1, -err * 2.5)), throttle: Math.abs(err) > 0.7 ? 0 : gap > stopping ? 1 : -1 };
+      const steer = Math.max(-1, Math.min(1, -err * 2.5));
+      return { turn: steer, lateral: h.speed > 15 ? steer : 0, throttle: Math.abs(err) > 0.7 ? 0 : gap > stopping ? 1 : -1 };
     }, load, () => Math.hypot(dist - h.position.x, h.position.z) < 15 && h.speed < 8);
     const allowed = dist / PACED.speed + PACED.settleSec;
     ok(`pace: ${dist} u with ${load ? 'a full' : 'an empty'} bucket`, time <= allowed, `${time.toFixed(1)} s, missions allow ${allowed.toFixed(1)}`);

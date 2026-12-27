@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { BUCKET3D, FLIGHT, HANDLING, WASH, CRASH, resolveHeliClass, type HeliClass } from '../config';
 
 export interface FlightInput {
-  /** Yaw: -1 turn the nose left … +1 turn right. The pilot steers directly (right-stick X / pedals). */
+  /** Pedals: -1 swing the nose left … +1 right (right stick X). Quick in a hover; at speed the airflow holds the tail. */
   turn: number;
   /** Throttle along the nose: -1 full reverse … +1 full forward (variable). */
   throttle: number;
-  /** Lateral cyclic: -1 strafe left … +1 strafe right — a sideways slide perpendicular to the nose
-   *  (like a real helicopter rolling the disc). Optional + defaults to 0, so a zero/absent lateral
+  /** Lateral cyclic: -1 bank left … +1 bank right (left stick X). In a hover that slides the craft sideways; at speed
+   *  it is how you turn: the nose follows the bank round. Optional + defaults to 0, so a zero/absent lateral
    *  leaves the model BIT-IDENTICAL (the verifiers drive turn/throttle/lift only). */
   lateral?: number;
   /** Collective: -1 descend … +1 climb. */
@@ -201,7 +201,10 @@ export class HelicopterSim {
     // Pivots are quick in a hover and wide at speed, and the tail fin weathervanes the nose into the airflow. ---
     const yawTop = FLIGHT.yawRate * cls.yawMul * lerp(FLIGHT.yawHover, FLIGHT.yawCruise, pace);
     const vane = (side / (Math.abs(fwd) + 8)) * FLIGHT.weathervane * ahead;
-    const yawWant = turn * yawTop + vane + shoveC * FLIGHT.roughYaw * rough;
+    // At speed the side stick turns: the banked disc pulls the path round and the nose goes with it.
+    const carve = smoothstep(fwd, FLIGHT.carveSpeed[0], FLIGHT.carveSpeed[1]);
+    const follow = ((Math.tan(this.discRoll) * FLIGHT.bankPull) / Math.max(fwd, 12)) * carve * help.coordinate;
+    const yawWant = turn * yawTop * (1 - FLIGHT.pedalFade * carve) + follow + vane + shoveC * FLIGHT.roughYaw * rough;
     const yawW = FLIGHT.tailResponse * nimble;
     this.yawAccel += (yawW * yawW * (yawWant - this.yawSpeed) - 2 * FLIGHT.tailDamping * yawW * this.yawAccel) * dt;
     this.yawSpeed += this.yawAccel * dt;
@@ -215,10 +218,10 @@ export class HelicopterSim {
     const idle = Math.max(0, 1 - Math.abs(throttle) * 5);
     const wantPitch =
       -throttle * (throttle > 0 ? FLIGHT.leanForward : FLIGHT.leanBack) + idle * clamp(fwd * FLIGHT.holdGain, -help.holdLean, help.holdLean);
-    // Side to side: enough bank to carry the turn, plus the slide, plus a lean against any sideways drift.
-    const pull = turn * yawTop * fwd * help.coordinate - side * help.driftHold * (1 - Math.abs(lateral));
+    // Side to side: the stick's bank (a slide in a hover, a turn at speed), what comes with the pedals, plus a lean against any sideways drift.
+    const pull = -side * help.driftHold * (1 - Math.abs(lateral));
     const wantRoll = clamp(
-      Math.atan(pull / FLIGHT.bankPull) + turn * FLIGHT.hoverBank * (1 - pace) + lateral * FLIGHT.leanSide,
+      Math.atan(pull / FLIGHT.bankPull) + turn * lerp(FLIGHT.hoverBank, FLIGHT.pedalBank, carve) + lateral * lerp(FLIGHT.leanSide, FLIGHT.leanCarve, carve),
       -FLIGHT.maxBank,
       FLIGHT.maxBank,
     );

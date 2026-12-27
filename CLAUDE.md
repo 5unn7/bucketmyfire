@@ -265,9 +265,9 @@ Three-touching gameplay layer. Keep new physics here, not inlined into `Game`.
 ### Flight model (the core "feel")
 
 `sim/HelicopterSim.ts`: the stick tilts the **rotor disc**, the tilted disc pushes, drag pushes back. So the craft leans
-before it moves, takes about 4 s to reach speed, runs on when the stick is let go, and stick position sets speed. The
+before it moves, takes about 2.5 s to reach speed, runs on when the stick is let go, and stick position sets speed. The
 fuselage swings after the disc (`pitch`/`bank`). The tail is a spring on the turn rate; turns at speed are flown by
-banking, with some skid. Descents gain speed, climbs cost it; a slow descent settles on the ground cushion; `Game.feelAir`
+banking (`lateral`: the nose follows the bank round; in a hover the same stick slides sideways), pedals (`turn`) are for hovers and fine aim. Descents gain speed, climbs cost it; a slow descent settles on the ground cushion; `Game.feelAir`
 feeds it rough air, rising air over fires and the swinging bucket. **Easy / Real** (`handling.ts`, `HANDLING` in config;
 Settings and the in-flight "?" panel) changes how much the craft helps, live. `verify:feel` holds the character
 (leans first, takes seconds to build, stops, cushions) and proves the real aircraft keeps up with the pace the missions are proven at.
@@ -414,9 +414,9 @@ adds a `@supabase/realtime-js` shared lobby for ghost pilots.
 ### Input
 
 `Input.ts` merges keyboard and on-screen touch behind one `read(): ControlState`
-(`turn`, `throttle`, `lateral`, `lift`, `drop`). Touch = a left stick that centres itself under the thumb (turn +
-throttle) and a right pad (up/down = climb/descend, left/right = slide sideways), plus DROP. Keyboard = WASD/arrows,
-I/J (climb/descend), Q/E (slide), Space (drop). Touch overrides keyboard when engaged.
+(`turn`, `throttle`, `lateral`, `lift`, `drop`). Laid out as in a real helicopter (Sunny's choice, 2026-12-27): the left
+stick is the cyclic (bank + nose down/up, centres itself under the thumb), the right pad is collective (up/down) and pedals
+(left/right), plus DROP. Keyboard = WASD cyclic, arrows collective + pedals (also I/J, Q/E), Space (drop). Touch overrides keyboard when engaged.
 
 ### Tuning
 

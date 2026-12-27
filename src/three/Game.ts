@@ -1584,11 +1584,10 @@ export class Game {
       // sinking collective, so the player makes a forced landing wherever they are.
       const turn = c.turn;
       let throttle = c.throttle;
-      let lateral = c.lateral;
+      const lateral = c.lateral;
       let lift = c.lift;
       if (this.fuelSim?.starved) {
         throttle = 0;
-        lateral = 0;
         lift = Math.min(lift, MISSIONS.starveSinkLift);
       }
       this.feelAir(payloadRatio);
@@ -2190,7 +2189,7 @@ export class Game {
         inBriefing: this.inBriefing,
         frozen,
         speed: this.heliSim.speed,
-        yawRate: Math.abs(c.turn),
+        yawRate: Math.max(Math.abs(c.turn), Math.abs(c.lateral)),
         overWater,
         scooping,
         water: this.water,

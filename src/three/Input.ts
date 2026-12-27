@@ -3,13 +3,12 @@
  * `read()`. This is a mobile-browser game, so the touch UI is always present
  * (it also works with a mouse) and the keyboard is a desktop convenience.
  *
- * Controls (helicopter-style — you steer the nose, not a world direction):
- *   - Turn: push the LEFT stick LEFT/RIGHT, or A/D / ←/→. A pedal turn in a hover, a banked turn at speed.
- *   - Forward / back (variable speed): push the stick UP/DOWN, or W/S / ↑/↓.
- *     Push the stick further for more speed; ease off to creep in precisely.
+ * Controls (laid out as in a real helicopter: cyclic in the left hand's stick, collective and pedals on the right):
+ *   - Bank: push the LEFT stick LEFT/RIGHT, or A/D. Slides sideways in a hover, turns at speed.
+ *   - Nose down to go, nose up to flare and stop: push the LEFT stick UP/DOWN, or W/S.
  *   - Altitude (collective): the RIGHT pad — drag up to climb / down to descend, the further the faster;
- *     release and it springs to centre (altitude HOLD). Or I (climb) / J (descend).
- *   - Slide sideways: drag the RIGHT pad LEFT/RIGHT, or Q / E. For lining up a drop or a landing.
+ *     release and it springs to centre (altitude HOLD). Or ↑ / ↓ (also I / J).
+ *   - Swing the nose (yaw): drag the RIGHT pad LEFT/RIGHT, or ←/→ (also Q / E).
  *   - Drop water: the DROP button, or Space. A 'bambi' bucket dumps fully on a
  *     single tap; a 'valve' bucket pours while held and pauses on release. The DROP
  *     button doubles as the BUCKET gauge — water rises inside it as you scoop.
@@ -35,9 +34,9 @@ import { HelpModal, hasSeenHelp, markHelpSeen } from './ui/HelpModal';
 import type { HighlightId } from './ui/coach/CoachDirector';
 
 export interface ControlState {
-  turn: number; // -1 turn left .. +1 turn right (yaw — LEFT stick X)
+  turn: number; // -1 turn left .. +1 turn right (yaw — right pad X)
   throttle: number; // -1 reverse .. +1 forward (variable along the nose — LEFT stick Y)
-  lateral: number; // -1 slide left .. +1 slide right, nose held where it points (right pad X)
+  lateral: number; // -1 bank left .. +1 bank right (LEFT stick X)
   lift: number; // -1 descend .. +1 climb (collective — the vertical slider, analog)
   drop: boolean; // DROP held this frame (the 'valve' bucket pours while held)
   dropPressed: boolean; // DROP went down THIS frame (edge) — a one-tap 'bambi' dump trigger
@@ -45,21 +44,21 @@ export interface ControlState {
   detachPressed: boolean; // DETACH went down THIS frame (edge) — jettison the slung bucket (RTB to re-rig)
 }
 
-/** Stick travel that reads as zero. Turning gets the wider band, so pushing straight ahead doesn't wander off course. */
-const TURN_DEADZONE = 0.12;
+/** Stick travel that reads as zero. Banking gets the wider band, so pushing straight ahead doesn't wander off course. */
+const BANK_DEADZONE = 0.12;
 const THROTTLE_DEADZONE = 0.06;
 /** Curve after the deadzone. Lean sets speed roughly by its square root, so this makes speed follow the thumb evenly. */
 const STICK_EXPO = 1.6;
 /** Time constant (s) of the low-pass on the stick: takes finger jitter out. The weight is the flight model's job. */
 const STICK_SMOOTH_TC = 0.03;
-/** Right pad: a small rest zone up/down (hold height), a wide one sideways so a climb never turns into a slide. */
+/** Right pad: a small rest zone up/down (hold height), a wider one sideways so a climb doesn't swing the nose. */
 const COLL_DEADZONE = 0.1;
-const SLIDE_DEADZONE = 0.35;
+const YAW_DEADZONE = 0.22;
 /** How far around the left stick a thumb can land. The stick centres itself under it, so the first touch never lurches. */
 const STICK_CATCH = { top: 80, right: 44, bottom: 40, left: 40 };
 
-/** A held key is a full push; the turn is eased a touch, as a thumb would. */
-const KEY_TURN = 0.9;
+/** A held key is a full push; the bank is eased a touch, as a thumb would. */
+const KEY_BANK = 0.8;
 
 /** Drop shadow under the bucket % readout — keeps the digits legible over the cyan water fill. */
 const PCT_SHADOW = '0 1px 2px rgba(0,0,0,0.55)';
@@ -68,17 +67,17 @@ export class Input {
   private readonly held = new Set<string>();
 
   // Touch state. ONE 2-axis stick (bottom-left) + a right-hand PAD (bottom-right):
-  //   LEFT stick: X = turn (yaw), Y = throttle (fwd / back). Self-centres → release holds heading.
-  //   RIGHT: drag up/down for an ANALOG climb/descend rate, left/right to slide; release → hold.
-  private leftX = 0; // -1..1, right = turn right
+  //   LEFT stick: X = bank, Y = nose down / up (go / flare). Self-centres → release levels out.
+  //   RIGHT: drag up/down for an ANALOG climb/descend rate, left/right to yaw; release → hold.
+  private leftX = 0; // -1..1, right = bank right
   private leftY = 0; // -1..1, up = forward
   private leftActive = false;
   private collTouch = 0; // -1 descend .. +1 climb — analog collective from the slider
-  private slideTouch = 0; // -1 left .. +1 right — sideways slide from the same pad
+  private yawTouch = 0; // -1 left .. +1 right — pedals, from the same pad
   private collActive = false; // collective slider engaged this frame (overrides keyboard I/J)
   // One-pole low-pass on the stick command (see STICK_SMOOTH_TC) — the cinematic glide. `lastReadT`
   // is performance.now() at the previous read() so the filter is frame-rate-independent.
-  private smoothTurn = 0;
+  private smoothBank = 0;
   private smoothThrottle = 0;
   private lastReadT = 0;
   private btnDrop = false;
@@ -176,17 +175,17 @@ export class Input {
   read(): ControlState {
     const k = this.held;
 
-    // Keyboard steering: A/D (or ←/→) turn the nose; W/S (or ↑/↓) throttle; I/J collective.
-    let kTurn = 0;
+    // Keyboard steering: WASD is the cyclic, the arrows are collective and pedals (I/J and Q/E too).
+    let kBank = 0;
     let kThrottle = 0;
-    if (k.has('KeyW') || k.has('ArrowUp')) kThrottle += 1; // forward
-    if (k.has('KeyS') || k.has('ArrowDown')) kThrottle -= 1; // reverse
-    if (k.has('KeyA') || k.has('ArrowLeft')) kTurn -= KEY_TURN; // turn left
-    if (k.has('KeyD') || k.has('ArrowRight')) kTurn += KEY_TURN; // turn right
+    if (k.has('KeyW')) kThrottle += 1; // forward
+    if (k.has('KeyS')) kThrottle -= 1; // reverse
+    if (k.has('KeyA')) kBank -= KEY_BANK;
+    if (k.has('KeyD')) kBank += KEY_BANK;
 
     // The touch stick overrides the keyboard for its axes when engaged (deadzoned + rescaled). It
-    // self-centres, so releasing holds heading.
-    const rawTurn = this.leftActive ? deadzone(this.leftX, TURN_DEADZONE) : kTurn;
+    // self-centres, so releasing levels out.
+    const rawBank = this.leftActive ? deadzone(this.leftX, BANK_DEADZONE) : kBank;
     const rawThrottle = this.leftActive ? deadzone(this.leftY, THROTTLE_DEADZONE) : kThrottle;
     // Cinematic glide: a frame-rate-independent one-pole low-pass smooths the stick command so finger
     // jitter never reaches the airframe and the input eases on/off like a weighted control. dt is real
@@ -196,22 +195,22 @@ export class Input {
     const dt = this.lastReadT ? Math.min((now - this.lastReadT) / 1000, 0.1) : 1 / 60;
     this.lastReadT = now;
     const aSmooth = 1 - Math.exp(-dt / STICK_SMOOTH_TC);
-    this.smoothTurn += (rawTurn - this.smoothTurn) * aSmooth;
+    this.smoothBank += (rawBank - this.smoothBank) * aSmooth;
     this.smoothThrottle += (rawThrottle - this.smoothThrottle) * aSmooth;
-    const turn = this.smoothTurn;
+    const lateral = this.smoothBank;
     const throttle = this.smoothThrottle;
 
-    // Right pad (overrides the keyboard when engaged), or I (climb) / J (descend) and Q / E (slide).
+    // Right pad (overrides the keyboard when engaged), or the arrows / I, J (climb, descend) and Q, E (yaw).
     let lift: number;
-    let lateral: number;
+    let turn: number;
     if (this.collActive) {
       lift = deadzone(this.collTouch, COLL_DEADZONE, 1.4);
-      lateral = deadzone(this.slideTouch, SLIDE_DEADZONE, 1);
+      turn = deadzone(this.yawTouch, YAW_DEADZONE, 1.3);
     } else {
       lift = 0;
-      lateral = (k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0);
-      if (k.has('KeyI')) lift += 1;
-      if (k.has('KeyJ')) lift -= 1;
+      turn = (k.has('KeyE') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyQ') || k.has('ArrowLeft') ? 1 : 0);
+      if (k.has('KeyI') || k.has('ArrowUp')) lift += 1;
+      if (k.has('KeyJ') || k.has('ArrowDown')) lift -= 1;
     }
 
     // Drop: Space (or the on-screen DROP button). Gated off while disabled (a crew low-hover hold) so a
@@ -521,11 +520,11 @@ export class Input {
     return { base, zone };
   }
 
-  /** LEFT stick (bottom-left): X = turn (yaw), Y = throttle (forward / back). */
+  /** LEFT stick (bottom-left): the cyclic. X = bank, Y = nose down / up. */
   private buildLeftStick(root: HTMLElement): void {
     const { base, zone } = this.makeJoystick({
       apply: (nx, ny) => {
-        this.leftX = nx; // push right → turn right
+        this.leftX = nx; // push right → bank right
         this.leftY = ny; // push up → forward
         this.leftActive = true;
       },
@@ -562,8 +561,8 @@ export class Input {
     root.appendChild(a);
   }
 
-  /** The right pad. Up/down is the collective: the further from centre the faster the climb or descent. Left/right slides
-   *  the aircraft sideways without turning it, past a wide rest zone. Let go and both spring back: height holds. */
+  /** The right pad. Up/down is the collective: the further from centre the faster the climb or descent. Left/right are the
+   *  pedals: they swing the nose. Let go and both spring back: height holds. */
   private buildCollective(): HTMLDivElement {
     const base = div({
       position: 'relative',
@@ -618,7 +617,7 @@ export class Input {
       knob.style.transition = 'none'; // 1:1 with the finger while dragging
       knob.style.transform = `translate(calc(-50% + ${Math.max(-tx, Math.min(tx, x * ty))}px), calc(-50% + ${y * ty}px))`;
       this.collTouch = -y; // screen-up (−y) → climb (+1)
-      this.slideTouch = x;
+      this.yawTouch = x;
       this.collActive = true;
       setActive(true);
     };
@@ -627,7 +626,7 @@ export class Input {
       knob.style.transition = 'transform 0.2s ease'; // spring back to centre smoothly (cinematic)
       knob.style.transform = 'translate(-50%, -50%)';
       this.collTouch = 0;
-      this.slideTouch = 0;
+      this.yawTouch = 0;
       this.collActive = false;
       setActive(false);
     };
