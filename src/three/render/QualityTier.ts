@@ -34,7 +34,7 @@ export class QualityTier {
   /** Live render DPR — the one runtime-adaptive lever. Read by the renderer + composer. */
   dpr: number;
 
-  private readonly dprMax: number;
+  private dprMax: number;
   private readonly dprMin: number;
   private emaMs = 16.7; // smoothed frame time
   private overSec = 0; // accumulated time spent over budget
@@ -91,6 +91,9 @@ export class QualityTier {
   private step(delta: number): void {
     this.overSec = 0;
     this.underSec = 0;
+    // A sharpness that proved too much is not tried again: every change re-makes the screen buffers (a visible hitch), and a
+    // phone sitting between two levels would otherwise hop up and down every few seconds for the whole flight.
+    if (delta < 0) this.dprMax = Math.max(this.dprMin, this.dpr + delta);
     const next = Math.min(this.dprMax, Math.max(this.dprMin, this.dpr + delta));
     if (next === this.dpr) return; // already pinned at a bound
     this.dpr = next;

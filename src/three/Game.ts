@@ -12,6 +12,7 @@ import { getCity } from './maps/cityData';
 import { createSurveyedTown } from './meshes/surveyedTown';
 import { buildErosion, type ErosionField } from './world/erosion';
 import { fxLevel, type FxLevel } from './render/fxSettings';
+import { handling } from './handling';
 import { sceneScale, setRealScaleMap } from './render/realScale';
 import { createGroundSurface, yardWear } from './meshes/groundSurface';
 import { leafyBirch, spruceSpecies } from './meshes/foliageCards';
@@ -120,6 +121,7 @@ const _tipQuat = new THREE.Quaternion();
 const _bucketQuat = new THREE.Quaternion();
 const _swivel = new THREE.Vector3();
 const _clear = new THREE.Vector3();
+const _beyond = new THREE.Vector3();
 const _hook = new THREE.Vector3(); // cargo hook in the world: on the belly under the mast, moving with the airframe's tilt
 const _bellyAnchor = new THREE.Vector3(); // what the pendulum hangs from: over the hook, at the height the hang is measured from
 
@@ -183,6 +185,7 @@ export class Game {
   private readonly ripples = new Ripples(); // 8-slot water ripple pool (B1)
   private readonly spray = new WaterSpray(); // pooled water-drop spray (B4/C2)
   private readonly airLevel = fxLevel('air');
+  private eyeRoom = 1; // share of its normal distance the camera has, with a building behind it
   private vortices: RotorVortices | null = null; // vapour off the rotor tips in hard turns
   private rotorLoad = 0; // 0..1 eased: how hard the rotor is pulling (bank or flare, at speed)
   private rotorSize = { of: null as THREE.Object3D | null, radius: 6 }; // measured off whichever model is on
@@ -1066,7 +1069,9 @@ export class Game {
       this.heliId,
       this.realSky && sheenLevel !== 'off' ? createSheen(this.realSky, (this.scene.fog as THREE.Fog).color, this.sun.color, sheenLevel) : undefined,
     );
-    if (this.airLevel !== 'off') this.scene.add((this.vortices = new RotorVortices(this.airLevel)).mesh);
+    if (this.airLevel !== 'off') {
+      this.scene.add((this.vortices = new RotorVortices(this.airLevel)).mesh);
+    }
     this.scene.add(this.heli.group);
     const p = this.heliSim.position;
     this.bucketSim = new BucketSim(p.x, p.y, p.z);
@@ -1652,14 +1657,14 @@ export class Game {
       // sinking collective, so the player makes a forced landing wherever they are.
       const turn = c.turn;
       let throttle = c.throttle;
-      let lateral = c.lateral;
+      const lateral = c.lateral;
       let lift = c.lift;
       if (this.fuelSim?.starved) {
         throttle = 0;
-        lateral = 0;
         lift = Math.min(lift, MISSIONS.starveSinkLift);
       }
       if (this.mountains) this.heliSim.terrainRise = this.slopeAhead();
+      this.feelAir(payloadRatio);
       this.heliSim.update(dt, { turn, throttle, lateral, lift }, floorY, payloadRatio, windX, windZ, this.wash.groundEffect);
 
       // Drain / refuel after the flight step (so speed + AGL reflect this frame).
@@ -2072,7 +2077,7 @@ export class Game {
     this.sun.target.position.set(hp.x, hp.y, hp.z);
     // Bombing-run assist (portrait readability, concern 6): when lining up a drop — low, slow, carrying
     // water near a fire — arm the camera's gentle look-down so the impact zone shows. ChaseCamera eases
-    // it in/out and ignores it in landscape / while free-looking.
+    // it in/out and ignores it while free-looking.
     const armBombing =
       CAMERA.bombingRun &&
       this.payloadMode === 'water' &&
@@ -2096,14 +2101,19 @@ export class Game {
     const rumble = this.heliSim.crashing
       ? 0.8
       : this.wash.surface * CAMERA.rumbleWash + heatProx * CAMERA.rumbleHeat + this.rotorLoad * AIR.shudder;
+    this.chase.slung = !this.heliSim.bare;
     this.chase.update(dt, this.heliSim.position, this.heliSim.yaw, this.input.look, armBombing, spool, speed01, visualBank, rumble);
     if (this.solids) {
       // A tower behind you would hide everything: come in until the view is clear.
       const [eye, h] = [this.chase.camera.position, this.heliSim.position];
       _clear.set(h.x, h.y + 3, h.z);
       const far = eye.distanceTo(_clear);
-      const open = this.solids.sight(_clear, eye);
-      if (open < 1) eye.lerpVectors(_clear, eye, Math.max(open, Math.min(1, CITY.solid.eye / far)));
+      // Look a little past the camera, so it starts moving before a wall reaches it, and glide: a tower flicking past must not
+      // snap the view in and out.
+      _beyond.lerpVectors(_clear, eye, 1.25);
+      const want = Math.max(Math.min(1, this.solids.sight(_clear, _beyond) * 1.25), Math.min(1, CITY.solid.eye / far));
+      this.eyeRoom += (want - this.eyeRoom) * (1 - Math.exp(-(want < this.eyeRoom ? 9 : 1.4) * dt));
+      if (this.eyeRoom < 0.999) eye.lerpVectors(_clear, eye, this.eyeRoom);
     }
     this.updateAir(dt);
     this.realSky?.update(this.frame.uSunDir.value, this.chase.camera, this.scene);
@@ -2280,7 +2290,7 @@ export class Game {
         inBriefing: this.inBriefing,
         frozen,
         speed: this.heliSim.speed,
-        yawRate: Math.abs(c.turn),
+        yawRate: Math.max(Math.abs(c.turn), Math.abs(c.lateral)),
         overWater,
         scooping,
         water: this.water,
@@ -3254,6 +3264,23 @@ export class Game {
       }
       st.under = under;
     }
+  }
+
+  /** Tell the flight model about the air it is in and the load on its hook: gusts, fire below, a swinging bucket. */
+  private feelAir(load: number): void {
+    const sim = this.heliSim;
+    const p = sim.position;
+    sim.assist = handling() === 'easy';
+    sim.bare = !this.rope.visible; // the longline is drawn exactly when something hangs from the hook
+    const [out, up] = FLIGHT.fireAirReach;
+    const over = Math.max(0, 1 - this.nearestFireDist(p.x, p.z, this.fireSystem.active()) / out) * Math.max(0, 1 - sim.agl / up);
+    const flying = Math.min(1, sim.agl / 12); // nothing shakes it on the ground
+    sim.rough = flying * Math.min(1, this.wind.strength * FLIGHT.roughWind * (0.5 + 0.5 * Math.min(1, sim.agl / 80)) + over * FLIGHT.roughFire);
+    sim.updraft = flying * over * FLIGHT.fireLift;
+    // A bucket set down beside the landed aircraft hangs on a slack line and pulls on nothing.
+    const hung = load > 0 && this.payloadMode === 'water' && this.bucketAttached && sim.agl >= BUCKET3D.parkAgl;
+    sim.slingX = hung ? this.bucketSim.position.x - this.cargoHook.position.x : -sim.velX * BUCKET3D.swayFromVel;
+    sim.slingZ = hung ? this.bucketSim.position.z - this.cargoHook.position.z : -sim.velZ * BUCKET3D.swayFromVel;
   }
 
   /**

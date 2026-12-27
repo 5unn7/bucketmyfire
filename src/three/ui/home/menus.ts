@@ -46,6 +46,7 @@ import { BASEMAP_ORDER } from '../../livefire/view';
 import { rankThreats, type ThreatRow } from '../../livefire/triage';
 import { esc } from '../../../site/siteNav.mjs';
 import { makeTabs } from '../components/Tabs';
+import { handlingTabs } from '../../handling';
 import { FX, fxLevel, setFxLevel, type FxLevel } from '../../render/fxSettings';
 
 const MUTE_KEY = 'bmf.audio.muted.v1';
@@ -1690,6 +1691,8 @@ export function openSettings(): void {
       <div class="toggle ${muted ? '' : 'on'}" data-sound role="switch" tabindex="0"><span class="knob"></span></div></div>
     <div class="srow"><div class="ic">${ic('accessibility')}</div><div class="grow"><div class="t">Reduced motion</div><div class="s">Calm the menus</div></div>
       <div class="toggle" data-rm role="switch" tabindex="0"><span class="knob"></span></div></div>
+    <div class="srow"><div class="ic">${ic('heli')}</div><div class="grow"><div class="t">Handling</div><div class="s">Easy stops and steadies for you</div></div>
+      <div data-handling></div></div>
     <div class="srow"><div class="ic">${ic('spark')}</div><div class="grow"><div class="t">Visual effects</div><div class="s">Detail vs. speed, per effect</div></div>
       <button class="btn ghost sm" data-fx aria-label="Open visual effects">${ic('chevron-right')}</button></div>
   </div>
@@ -1741,6 +1744,7 @@ export function openSettings(): void {
   renderCloud();
   root.querySelector('[data-cloud]')?.addEventListener('click', () => openCloudSave(renderCloud));
   root.querySelector('[data-credits]')?.addEventListener('click', () => openCredits(root));
+  root.querySelector('[data-handling]')?.appendChild(handlingTabs());
   root.querySelector('[data-fx]')?.addEventListener('click', () => openVisualEffects(root));
 
   root.querySelector('[data-sound]')?.addEventListener('click', (e) => {
