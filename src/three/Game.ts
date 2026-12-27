@@ -3367,7 +3367,8 @@ export class Game {
       this.hud.pushComms('warning', 'Hard impact! Airframe critical. Set down at a base to repair.', 'alert');
       this.audio.playSquelch('alert');
     } else {
-      const text = lost > 0.15 ? 'Heavy landing. Airframe damage taken.' : 'Hard landing. Ease the descent on touchdown.';
+      const inAir = this.solids !== null && this.heliSim.agl > 2; // a tower wall, not the ground
+      const text = inAir ? 'You clipped a building. Give the towers more room.' : lost > 0.15 ? 'Heavy landing. Airframe damage taken.' : 'Hard landing. Ease the descent on touchdown.';
       this.hud.pushComms('warning', text, 'warn');
       this.audio.playSquelch('warn');
     }
