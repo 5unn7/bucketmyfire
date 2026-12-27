@@ -262,14 +262,14 @@ export const FLIGHT = {
   controlResponse: 7, // per s: takes the step out of a key press. NOT where the weight lives
   // --- Leaning ---
   leanForward: 0.4, // disc tilt at full forward stick
-  leanBack: 0.36, // ...at full back: the flare that stops you
-  leanSide: 0.26, // ...at full slide
+  leanBack: [0.36, 0.54], // ...at full back, hover → top speed: the flare that stops you, a hard pull-up when fast
+  leanSide: 0.33, // ...at full slide
   discResponse: 8, // per s: how quickly the disc follows the stick. Lower = heavier, slower to answer
   holdGain: 0.03, // lean against the drift with the stick let go, per u/s (capped by HANDLING.*.holdLean)
   reversePower: 0.3, // push left once actually flying tail-first
-  bankPull: 46, // sideways pull of a 45° bank: sets how steeply a given turn has to be banked
-  maxBank: 0.8, // steepest commanded bank (46°)
-  carveRate: 0.66, // turn rate at full side stick once moving; the bank is whatever carries that turn at that speed
+  bankPull: 35, // sideways pull of a 45° bank: sets how steeply a given turn has to be banked
+  maxBank: 1, // steepest commanded bank (57°)
+  carveRate: 0.8, // turn rate at full side stick once moving; the bank is whatever carries that turn at that speed
   carveSpeed: [6, 20], // forward speed where the side stick goes from sliding sideways to turning
   carvePower: 0.65, // least forward push held through a full-stick turn, so banking doesn't brake
   pedalFade: 0.65, // share of the pedals' turn rate lost to the airflow at speed
@@ -288,15 +288,16 @@ export const FLIGHT = {
   bodyResponse: 6.5,
   bodyDamping: 1, // below 1 it rocks past the lean and back: that reads as a wobble too
   cruiseLevel: 0.4, // share of the disc's nose-down tilt the cabin does NOT take at top speed
-  diveCommand: 0.4, // extra nose-down at speed with the collective right down
+  diveCommand: 0.62, // extra nose-down at speed with the collective right down
   flareCommand: 0.16, // extra nose-up at speed with it right up
   maxBankHard: 1.2,
   maxPitchHard: 0.95,
   // --- Trading height and speed ---
-  diveTrade: 0.35, // forward push per u/s of descent, at speed
+  diveTrade: 0.5, // forward push per u/s of descent, at speed
   climbTrade: 0.14, // speed cost per u/s of climb, at speed
-  diveSink: 12, // extra sink in a full dive at top speed
-  flareLift: 0.28, // climb per rad of nose-up per u/s forward: a hard stop balloons
+  diveSink: 18, // extra sink in a full dive at top speed
+  flareLift: 0.28, // climb per rad of nose-up per u/s forward: a hard stop balloons...
+  zoomLift: 0.5, // ...and this much more at top speed, where hauling back swaps speed for height
   bankSink: 4, // sink × (1 − cos bank): steep turns want a little collective
   // --- Collective ---
   climbSpeed: 18, // full UP, empty bucket
@@ -1965,9 +1966,9 @@ export const AUDIO = {
 // Chase camera: trails behind the heading, lifted up, looking slightly ahead —
 // the Forza/GTA follow-cam. Lerped so it eases rather than snapping.
 export const CAMERA = {
-  fov: 60,
-  distance: [13.5, 16], // how far behind the heli: nothing underneath, bucket on
-  height: [5.2, 6.6], // how far above, likewise
+  fov: 72, // the same at every speed bar speedFovMax. Wider means a smaller helicopter: `distance` is set to match
+  distance: [11.6, 14], // how far behind the heli: nothing underneath, bucket on
+  height: [4.6, 6], // how far above, likewise
   lookAhead: 12, // aim point ahead of the nose
   lookUp: [0.5, -2.5], // ...and this far above it. Below, with a bucket on: that lifts the helicopter in the frame to fit it in
   swing: 4.5, // per s: the camera comes round behind a turning nose on a damped spring, so a view swing never starts or stops sharply
@@ -2000,8 +2001,8 @@ export const CAMERA = {
   // horizontal world, so the ground under the bucket vanishes. Hor+ derives a wider vertical fov in
   // portrait so a portrait player sees the same horizontal span a landscape player does. ALL no-ops in
   // landscape (aspect ≥ portraitFovBlendStart) → desktop framing is byte-identical. ---
-  portraitHorizFovRef: 88, // deg HORIZONTAL fov to preserve in portrait (≈ what a 1.78 landscape player sees)
-  portraitVfovMax: 84, // deg clamp on the derived vertical fov so an extreme-narrow phone doesn't fisheye
+  portraitHorizFovRef: 100, // deg HORIZONTAL fov to preserve in portrait (≈ what a 1.78 landscape player sees)
+  portraitVfovMax: 96, // deg clamp on the derived vertical fov so an extreme-narrow phone doesn't fisheye
   portraitFovBlendStart: 1.05, // aspect at/above which fov = CAMERA.fov exactly (landscape untouched)
   portraitFovBlendEnd: 0.72, // aspect at/below which full Hor+ applies; smoothstep across the band (no pop at aspect≈1)
   // --- Gentle "bombing-run" look-down assist: when low + slow + carrying water near a fire, lift the cam
@@ -2020,7 +2021,7 @@ export const CAMERA = {
   // every signal is a plain number Game already owns (sim boundary intact). Shake is ROTATION-ONLY —
   // the sky dome / forest cull / ambient embers read camera.position right after chase.update, so a
   // positional shake would jitter the culling. All of it scales to 0 under prefers-reduced-motion. ---
-  speedFovMax: 9, // extra vertical FOV (deg) at the top-speed cap — full throttle WIDENS the lens
+  speedFovMax: 6, // extra vertical FOV (deg) at the top-speed cap — full throttle WIDENS the lens
   speedFovEase: 0.06, // per-60fps ease of the FOV change (slow zoom, never a pump)
   lookIntoTurn: 3, // units the aim slides toward the inside of a turn, per rad/s of turn
   rollFollow: 0.14, // fraction of the airframe's visual bank the camera leans into a turn (0 = old flat
