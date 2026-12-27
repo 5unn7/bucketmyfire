@@ -215,9 +215,11 @@ export class HelicopterSim {
     const rz = fx;
 
     // --- Where the pilot wants the disc. Fore/aft: the stick, or with the stick let go, a lean against the drift. ---
-    const idle = Math.max(0, 1 - Math.abs(throttle) * 5);
+    // A thumb pushed right over to bank has little forward stick left, so a turn at speed keeps its own power on.
+    const go = throttle < 0 ? throttle : Math.max(throttle, Math.abs(lateral) * carve * FLIGHT.carvePower);
+    const idle = Math.max(0, 1 - Math.abs(go) * 5);
     const wantPitch =
-      -throttle * (throttle > 0 ? FLIGHT.leanForward : FLIGHT.leanBack) + idle * clamp(fwd * FLIGHT.holdGain, -help.holdLean, help.holdLean);
+      -go * (go > 0 ? FLIGHT.leanForward : FLIGHT.leanBack) + idle * clamp(fwd * FLIGHT.holdGain, -help.holdLean, help.holdLean);
     // Side to side: the stick's bank (a slide in a hover, a turn at speed), what comes with the pedals, plus a lean against any sideways drift.
     const pull = -side * help.driftHold * (1 - Math.abs(lateral));
     const wantRoll = clamp(

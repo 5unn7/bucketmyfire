@@ -271,6 +271,7 @@ export const FLIGHT = {
   maxBank: 1.05, // steepest commanded bank (60°)
   leanCarve: 1, // ...at full side stick once moving: a bank that carries the turn on its own
   carveSpeed: [6, 20], // forward speed where the side stick goes from sliding sideways to turning
+  carvePower: 0.65, // least forward push held through a full-stick turn, so banking doesn't brake
   pedalFade: 0.65, // share of the pedals' turn rate lost to the airflow at speed
   pedalBank: 0.35, // ...and the bank that comes with them there
   hoverBank: 0.07, // the lean into a pedal turn at a standstill

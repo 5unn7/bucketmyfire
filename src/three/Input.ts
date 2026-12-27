@@ -524,6 +524,10 @@ export class Input {
   private buildLeftStick(root: HTMLElement): void {
     const { base, zone } = this.makeJoystick({
       apply: (nx, ny) => {
+        // The dish is round but the controls are square: a full diagonal is full bank AND full forward.
+        const square = Math.hypot(nx, ny) / (Math.max(Math.abs(nx), Math.abs(ny)) || 1);
+        nx *= square;
+        ny *= square;
         this.leftX = nx; // push right → bank right
         this.leftY = ny; // push up → forward
         this.leftActive = true;
