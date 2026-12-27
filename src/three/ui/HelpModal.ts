@@ -17,6 +17,7 @@
  */
 
 import { UI, HOME, FS, FW, R } from './theme';
+import { handlingTabs } from '../handling';
 import { openModal, type ModalHandle } from './components/Modal';
 
 const SEEN_KEY = 'bmf.help.seen.v1';
@@ -55,6 +56,8 @@ const LOOP: Beat[] = [
 
 /** A one-line "good to know" note — surfaced under the controls, amber like the in-game caution. */
 const NOTES: string[] = [
+  'Left stick banks her. On the move that turns you, in a hover it slides you sideways. Right stick swings the nose.',
+  'She keeps rolling when you let go. To stop, pull the stick back. Or pick Easy handling, and she stops for you.',
   'Lose your bucket? Set down at any base to rig a fresh one. You can release it yourself with B / RELEASE.',
 ];
 
@@ -65,9 +68,10 @@ interface Ctrl {
   touch: string; // on-screen control name
 }
 const CONTROLS: Ctrl[] = [
-  { action: 'Turn the nose', keys: ['A', 'D'], touch: 'Left stick' },
-  { action: 'Speed (fwd / back)', keys: ['W', 'S'], touch: 'Left stick' },
-  { action: 'Altitude', keys: ['I', 'J'], touch: '▲ / ▼' },
+  { action: 'Bank and turn', keys: ['A', 'D'], touch: 'Left stick' },
+  { action: 'Go / flare to stop', keys: ['W', 'S'], touch: 'Left stick' },
+  { action: 'Climb / descend', keys: ['↑', '↓'], touch: 'Right pad' },
+  { action: 'Swing the nose', keys: ['←', '→'], touch: 'Right pad' },
   { action: 'Drop water', keys: ['Space'], touch: 'DROP' },
   { action: 'Release bucket', keys: ['B'], touch: 'RELEASE' },
   { action: 'Look around', keys: [], touch: 'Drag the view' },
@@ -227,6 +231,7 @@ export class HelpModal {
         h('div', { className: 'bmf-help-row' }, [h('span', { className: 'bmf-help-act', textContent: c.action }), keys]),
       );
     }
+    frag.append(h('div', { className: 'bmf-help-row' }, [h('span', { className: 'bmf-help-act', textContent: 'Handling' }), handlingTabs()]));
     return frag;
   }
 

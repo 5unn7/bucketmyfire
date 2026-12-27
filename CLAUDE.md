@@ -277,19 +277,31 @@ Three-touching gameplay layer. Keep new physics here, not inlined into `Game`.
 
 ### Flight model (the core "feel")
 
-`sim/HelicopterSim.ts` integrates velocity **manually** so the aircraft carries
-momentum. Helicopter-style steering: the pilot **yaws the nose directly** and applies
-variable throttle **along it** (thrust → velocity → drag bleed → hard speed cap), then
-the airframe banks into turns and pitches with throttle. The nose does **not** chase
-the velocity vector — that's deliberate, it's what keeps the chase camera stable.
+`sim/HelicopterSim.ts`: the stick tilts the **rotor disc**, the tilted disc pushes, drag pushes back. So the craft leans
+before it moves, takes about 3 s to reach speed, runs on when the stick is let go, and stick position sets speed. The
+fuselage swings after the disc (`pitch`/`bank`). The tail is a spring on the turn rate; turns at speed are flown by
+banking (`lateral`: the nose follows the bank round; in a hover the same stick slides sideways), pedals (`turn`) are for hovers and fine aim. Descents gain speed, climbs cost it; a slow descent settles on the ground cushion; `Game.feelAir`
+feeds it rough air, rising air over fires and the swinging bucket. **Easy / Real** (`handling.ts`, `HANDLING` in config;
+Settings and the in-flight "?" panel) changes how much the craft helps, live. `verify:feel` holds the character
+(leans first, takes seconds to build, stops, cushions) and proves the real aircraft keeps up with the pace the missions are proven at.
+
+`ChaseCamera` is held relative to the craft (never eased after it in world space: that lags with speed and stutters) and sits close
+enough that the lean fills the frame; `CAMERA.distance/height/lookUp` are [clean, bucket on] pairs. With nothing on the longline
+(`rope.visible` false) `HelicopterSim.bare` makes it quicker, not faster.
+
+**Smooth first.** A pass that added speed shake, a wide speed zoom, streaking dust, 57° banks and springy (underdamped) lean was rejected as
+"too rough" (2026-12-27). Nothing shakes the view for speed alone; the camera follows the nose on a damped spring and never copies it; lean and
+tail are critically damped; Easy is the default handling. `render/framePacer.ts` evens out the frame times everything moves by,
+and `QualityTier` never retries a sharpness that proved too heavy (each change is a visible hitch).
+
+The nose does not chase the velocity vector beyond a slight weathervane: that keeps the chase camera stable.
 
 Altitude is a **real Y axis** now (the 2D build faked it). Collective is **AGL**: the
 altitude band rides `World.flightFloorAt`, so a full descent always bottoms out a fixed
 clearance above whatever's below (canopy over land, just-dipping over water). A full
 bucket flies **heavy** — `payloadRatio` shaves engine power / top speed / climb rate.
 
-Do **not** replace the integrator with `setVelocity(input * speed)` — that removes the
-inertia that is the whole point.
+Do **not** let input set velocity or acceleration directly: that removes the inertia that is the whole point.
 
 ### Bucket physics
 
@@ -429,17 +441,15 @@ for supply, stretcher for medevac, nothing otherwise. Gate: `npm run verify:roam
 ### Input
 
 `Input.ts` merges keyboard and on-screen touch behind one `read(): ControlState`
-(`turn`, `throttle`, `lift`, `drop`). Touch = bottom-left virtual joystick (turn +
-variable throttle) plus a right-hand ▲/▼/DROP cluster, built as pointer-captured DOM
-over the canvas. Keyboard = WASD/arrows (steer + throttle), Space/Shift (collective),
-E (drop); held keys are scaled below full deflection so desktop feels closer to the
-analog stick. Touch overrides keyboard when the stick is engaged.
+(`turn`, `throttle`, `lateral`, `lift`, `drop`). Laid out as in a real helicopter (Sunny's choice, 2026-12-27): the left
+stick is the cyclic (bank + nose down/up, centres itself under the thumb), the right pad is collective (up/down) and pedals
+(left/right), plus DROP. Keyboard = WASD cyclic, arrows collective + pedals (also I/J, Q/E), Space (drop). Touch overrides keyboard when engaged.
 
 ### Tuning
 
 `src/three/config.ts` is the **single source of gameplay + visual tuning** — ~30 blocks now:
 `WORLD3D`/`MAPGEO` (world size + true-shape mask: `unitsPerKm`, `worldSizeMin/Max`, `outlineBlendBand`,
-`offProvinceLevel`)/`TERRAIN`/`LAKE_SHAPE`/`STREAM`/`BIOMES` (world gen), `FLIGHT`/`WASH`/`BUCKET3D`
+`offProvinceLevel`)/`TERRAIN`/`LAKE_SHAPE`/`STREAM`/`BIOMES` (world gen), `FLIGHT`/`HANDLING`/`WASH`/`BUCKET3D`
 (physics feel), `FIRE3D`/`STRUCTURES`/`COMMUNITIES`/`ROADS` (fire + map), `MISSIONS`/`SCORE`
 (campaign mechanics + scoring), `QUALITY`/`POSTFX`/`GODRAYS`/`GRADE`/`FIRELIGHT`/`EMBERS`/`WATER`/
 `CLOUDS`/`SPRAY`/`SMOKE`/`HAZE` (visuals), `AUDIO`, `CAMERA`, `FAUNA`, `INSTRUMENTS`. Prefer

@@ -3,12 +3,12 @@
  * `read()`. This is a mobile-browser game, so the touch UI is always present
  * (it also works with a mouse) and the keyboard is a desktop convenience.
  *
- * Controls (helicopter-style — you steer the nose, not a world direction):
- *   - Turn the nose: push the LEFT stick LEFT/RIGHT, or A/D / ←/→.
- *   - Forward / back (variable speed): push the stick UP/DOWN, or W/S / ↑/↓.
- *     Push the stick further for more speed; ease off to creep in precisely.
- *   - Altitude (collective): the vertical SLIDER on the RIGHT — drag up to climb / down to descend,
- *     the further the faster; release and it springs to centre (altitude HOLD). Or I (climb) / J (descend).
+ * Controls (laid out as in a real helicopter: cyclic in the left hand's stick, collective and pedals on the right):
+ *   - Bank: push the LEFT stick LEFT/RIGHT, or A/D. Slides sideways in a hover, turns at speed.
+ *   - Nose down to go, nose up to flare and stop: push the LEFT stick UP/DOWN, or W/S.
+ *   - Altitude (collective): the RIGHT pad — drag up to climb / down to descend, the further the faster;
+ *     release and it springs to centre (altitude HOLD). Or ↑ / ↓ (also I / J).
+ *   - Swing the nose (yaw): drag the RIGHT pad LEFT/RIGHT, or ←/→ (also Q / E).
  *   - Drop water: the DROP button, or Space. A 'bambi' bucket dumps fully on a
  *     single tap; a 'valve' bucket pours while held and pauses on release. The DROP
  *     button doubles as the BUCKET gauge — water rises inside it as you scoop.
@@ -34,9 +34,9 @@ import { HelpModal, hasSeenHelp, markHelpSeen } from './ui/HelpModal';
 import type { HighlightId } from './ui/coach/CoachDirector';
 
 export interface ControlState {
-  turn: number; // -1 turn left .. +1 turn right (yaw — LEFT stick X)
+  turn: number; // -1 turn left .. +1 turn right (yaw — right pad X)
   throttle: number; // -1 reverse .. +1 forward (variable along the nose — LEFT stick Y)
-  lateral: number; // sideways strafe — retired from the controls; always 0 (the flight model still accepts it)
+  lateral: number; // -1 bank left .. +1 bank right (LEFT stick X)
   lift: number; // -1 descend .. +1 climb (collective — the vertical slider, analog)
   drop: boolean; // DROP held this frame (the 'valve' bucket pours while held)
   dropPressed: boolean; // DROP went down THIS frame (edge) — a one-tap 'bambi' dump trigger
@@ -44,32 +44,23 @@ export interface ControlState {
   detachPressed: boolean; // DETACH went down THIS frame (edge) — jettison the slung bucket (RTB to re-rig)
 }
 
-/** Stick travel below this fraction reads as zero, then rescales smoothly. */
-const STICK_DEADZONE = 0.15;
-/** Expo shaping applied after the deadzone (1 = linear; 2 = quadratic). Small pushes
- *  produce much less output; you need a deliberate full push to reach full deflection.
- *  Higher = calmer stick — softens small/mid pushes so mobile flying isn't twitchy.
- *  EASED 2.7→2.0: the mid-range was too dead (push half, get almost nothing, then it
- *  snaps on) — a gentler quadratic tracks the thumb more proportionally so flying reads
- *  as connected/responsive; the new STICK_SMOOTH_TC low-pass below absorbs the jitter that
- *  the higher expo used to mask. */
-const STICK_EXPO = 2.0;
-/** Time constant (seconds) of the one-pole low-pass on the stick axes. Denoises touch jitter
- *  and gives the turn/throttle command a silky cinematic glide WITHOUT the sim-level lag — the
- *  knob still tracks the finger 1:1, only the value feeding flight is eased. Short on purpose so
- *  it stays responsive (≈one frame of perceptible lag); the sim's own controlResponse does the
- *  heavier weighting on top. */
+/** Stick travel that reads as zero. Banking gets the wider band, so pushing straight ahead doesn't wander off course. */
+const BANK_DEADZONE = 0.15;
+const THROTTLE_DEADZONE = 0.08;
+/** Curve after the deadzone. Lean sets speed roughly by its square root, so this makes speed follow the thumb evenly. */
+const STICK_EXPO = 1.6;
+/** Banking is gentler still around the middle, so small corrections stay small. */
+const BANK_EXPO = 2;
+/** Time constant (s) of the low-pass on the stick: takes finger jitter out. The weight is the flight model's job. */
 const STICK_SMOOTH_TC = 0.05;
-/** Collective slider: travel below this fraction of full reads as a centred HOLD (no climb/descend),
- *  so a resting thumb parks the altitude band instead of drifting. Smaller than the stick deadzone —
- *  the lever wants fine proportional authority right off centre. */
+/** Right pad: a small rest zone up/down (hold height), a wider one sideways so a climb doesn't swing the nose. */
 const COLL_DEADZONE = 0.1;
+const YAW_DEADZONE = 0.22;
+/** How far around the left stick a thumb can land. The stick centres itself under it, so the first touch never lurches. */
+const STICK_CATCH = { top: 80, right: 44, bottom: 40, left: 40 };
 
-// Keyboard keys are on/off, so without this they'd always command FULL deflection
-// (max speed / max turn) — twitchy next to the analog stick. These scale a held key
-// down to a moderate "stick push" so flying on a desktop feels closer to touch.
-const KEY_THROTTLE = 0.6; // forward/back gain for W/S / ↑↓
-const KEY_TURN = 0.9; // turn-rate gain for A/D / ←→
+/** A held key is a full push; the bank is eased a touch, as a thumb would. */
+const KEY_BANK = 0.8;
 
 /** Drop shadow under the bucket % readout — keeps the digits legible over the cyan water fill. */
 const PCT_SHADOW = '0 1px 2px rgba(0,0,0,0.55)';
@@ -77,17 +68,18 @@ const PCT_SHADOW = '0 1px 2px rgba(0,0,0,0.55)';
 export class Input {
   private readonly held = new Set<string>();
 
-  // Touch state. ONE 2-axis stick (bottom-left) + a vertical collective SLIDER (bottom-right):
-  //   LEFT stick: X = turn (yaw), Y = throttle (fwd / back). Self-centres → release holds heading.
-  //   RIGHT: the collective slider — drag up/down for an ANALOG climb/descend rate; release → hold.
-  private leftX = 0; // -1..1, right = turn right
+  // Touch state. ONE 2-axis stick (bottom-left) + a right-hand PAD (bottom-right):
+  //   LEFT stick: X = bank, Y = nose down / up (go / flare). Self-centres → release levels out.
+  //   RIGHT: drag up/down for an ANALOG climb/descend rate, left/right to yaw; release → hold.
+  private leftX = 0; // -1..1, right = bank right
   private leftY = 0; // -1..1, up = forward
   private leftActive = false;
   private collTouch = 0; // -1 descend .. +1 climb — analog collective from the slider
+  private yawTouch = 0; // -1 left .. +1 right — pedals, from the same pad
   private collActive = false; // collective slider engaged this frame (overrides keyboard I/J)
   // One-pole low-pass on the stick command (see STICK_SMOOTH_TC) — the cinematic glide. `lastReadT`
   // is performance.now() at the previous read() so the filter is frame-rate-independent.
-  private smoothTurn = 0;
+  private smoothBank = 0;
   private smoothThrottle = 0;
   private lastReadT = 0;
   private btnDrop = false;
@@ -185,18 +177,18 @@ export class Input {
   read(): ControlState {
     const k = this.held;
 
-    // Keyboard steering: A/D (or ←/→) turn the nose; W/S (or ↑/↓) throttle; I/J collective.
-    let kTurn = 0;
+    // Keyboard steering: WASD is the cyclic, the arrows are collective and pedals (I/J and Q/E too).
+    let kBank = 0;
     let kThrottle = 0;
-    if (k.has('KeyW') || k.has('ArrowUp')) kThrottle += KEY_THROTTLE; // forward
-    if (k.has('KeyS') || k.has('ArrowDown')) kThrottle -= KEY_THROTTLE; // reverse
-    if (k.has('KeyA') || k.has('ArrowLeft')) kTurn -= KEY_TURN; // turn left
-    if (k.has('KeyD') || k.has('ArrowRight')) kTurn += KEY_TURN; // turn right
+    if (k.has('KeyW')) kThrottle += 1; // forward
+    if (k.has('KeyS')) kThrottle -= 1; // reverse
+    if (k.has('KeyA')) kBank -= KEY_BANK;
+    if (k.has('KeyD')) kBank += KEY_BANK;
 
     // The touch stick overrides the keyboard for its axes when engaged (deadzoned + rescaled). It
-    // self-centres, so releasing holds heading. Strafe is retired — lateral is always 0.
-    const rawTurn = this.leftActive ? deadzone(this.leftX) : kTurn;
-    const rawThrottle = this.leftActive ? deadzone(this.leftY) : kThrottle;
+    // self-centres, so releasing levels out.
+    const rawBank = this.leftActive ? deadzone(this.leftX, BANK_DEADZONE, BANK_EXPO) : kBank;
+    const rawThrottle = this.leftActive ? deadzone(this.leftY, THROTTLE_DEADZONE) : kThrottle;
     // Cinematic glide: a frame-rate-independent one-pole low-pass smooths the stick command so finger
     // jitter never reaches the airframe and the input eases on/off like a weighted control. dt is real
     // wall-clock (performance.now) so the time constant holds at any frame rate — and it's self-correcting
@@ -205,20 +197,22 @@ export class Input {
     const dt = this.lastReadT ? Math.min((now - this.lastReadT) / 1000, 0.1) : 1 / 60;
     this.lastReadT = now;
     const aSmooth = 1 - Math.exp(-dt / STICK_SMOOTH_TC);
-    this.smoothTurn += (rawTurn - this.smoothTurn) * aSmooth;
+    this.smoothBank += (rawBank - this.smoothBank) * aSmooth;
     this.smoothThrottle += (rawThrottle - this.smoothThrottle) * aSmooth;
-    const turn = this.smoothTurn;
+    const lateral = this.smoothBank;
     const throttle = this.smoothThrottle;
-    const lateral = 0;
 
-    // Collective: the analog slider (overrides the keyboard when engaged) or I (climb) / J (descend).
+    // Right pad (overrides the keyboard when engaged), or the arrows / I, J (climb, descend) and Q, E (yaw).
     let lift: number;
+    let turn: number;
     if (this.collActive) {
-      lift = collDeadzone(this.collTouch);
+      lift = deadzone(this.collTouch, COLL_DEADZONE, 1.4);
+      turn = deadzone(this.yawTouch, YAW_DEADZONE, 2);
     } else {
       lift = 0;
-      if (k.has('KeyI')) lift += 1;
-      if (k.has('KeyJ')) lift -= 1;
+      turn = (k.has('KeyE') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyQ') || k.has('ArrowLeft') ? 1 : 0);
+      if (k.has('KeyI') || k.has('ArrowUp')) lift += 1;
+      if (k.has('KeyJ') || k.has('ArrowDown')) lift -= 1;
     }
 
     // Drop: Space (or the on-screen DROP button). Gated off while disabled (a crew low-hover hold) so a
@@ -427,7 +421,7 @@ export class Input {
   private makeJoystick(opts: {
     apply: (nx: number, ny: number) => void;
     clear: () => void;
-  }): { base: HTMLDivElement; thumb: HTMLDivElement; ticks: HTMLDivElement[] } {
+  }): { base: HTMLDivElement; zone: HTMLDivElement } {
     const base = div({
       position: 'relative',
       borderRadius: R.round,
@@ -446,7 +440,6 @@ export class Input {
 
     // Four faint axis ticks (N/E/S/W) → "this stick moves in every direction". The CSS `.stick-tick` sets
     // the transform-origin (the stick centre) off the --stick var; the per-tick rotate stays inline.
-    const ticks: HTMLDivElement[] = [];
     for (let i = 0; i < 4; i++) {
       const tick = div({
         position: 'absolute',
@@ -460,7 +453,6 @@ export class Input {
         transform: `rotate(${i * 90}deg)`,
       });
       tick.className = 'stick-tick';
-      ticks.push(tick);
       base.appendChild(tick);
     }
 
@@ -485,47 +477,62 @@ export class Input {
       thumb.style.borderColor = on ? UI.accent : UI.accentSoft;
     };
 
+    // The dish floats: it slides to wherever the thumb comes down inside the catch zone, then stays put until release.
+    const zone = div({ position: 'relative', pointerEvents: 'auto', touchAction: 'none' });
+    zone.style.padding = `${STICK_CATCH.top}px ${STICK_CATCH.right}px ${STICK_CATCH.bottom}px ${STICK_CATCH.left}px`;
+    zone.style.margin = `-${STICK_CATCH.top}px -${STICK_CATCH.right}px -${STICK_CATCH.bottom}px -${STICK_CATCH.left}px`;
+    base.style.pointerEvents = 'none';
+    zone.appendChild(base);
+
     let pid = -1;
+    let cx = 0;
+    let cy = 0;
+    let rad = 1;
     const onMove = (e: PointerEvent) => {
-      const rect = base.getBoundingClientRect();
-      const rad = Math.min(rect.width, rect.height) / 2; // live radius from the CSS-sized dish (no stored px)
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
       const dx = e.clientX - cx;
       const dy = e.clientY - cy;
-      const dist = Math.min(Math.hypot(dx, dy), rad);
-      const ang = Math.atan2(dy, dx);
-      const tx = Math.cos(ang) * dist;
-      const ty = Math.sin(ang) * dist;
-      thumb.style.transform = `translate(${tx}px, ${ty}px)`;
-      opts.apply(tx / rad, -ty / rad); // push up → +1 (screen-up is −y)
+      const k = Math.min(1, rad / (Math.hypot(dx, dy) || 1));
+      thumb.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+      opts.apply((dx * k) / rad, (-dy * k) / rad); // push up → +1 (screen-up is −y)
       setKnobActive(true);
     };
-    const release = () => {
+    const release = (e: PointerEvent) => {
+      if (e.pointerId !== pid) return;
       pid = -1;
+      base.style.transition = 'transform 0.2s ease';
+      base.style.transform = 'none';
       thumb.style.transform = 'translate(0px, 0px)';
       setKnobActive(false);
       opts.clear();
     };
-    base.addEventListener('pointerdown', (e) => {
+    zone.addEventListener('pointerdown', (e) => {
+      if (pid !== -1) return; // a second finger doesn't steal the stick
       pid = e.pointerId;
-      base.setPointerCapture(e.pointerId);
+      zone.setPointerCapture(e.pointerId);
+      base.style.transition = 'none';
+      base.style.transform = 'none';
+      const home = base.getBoundingClientRect();
+      rad = Math.min(home.width, home.height) / 2;
+      // Under the thumb, but never off the edge of the screen.
+      cx = Math.max(rad + 4, e.clientX);
+      cy = Math.min(window.innerHeight - rad - 4, e.clientY);
+      base.style.transform = `translate(${cx - home.left - home.width / 2}px, ${cy - home.top - home.height / 2}px)`;
       onMove(e);
     });
-    base.addEventListener('pointermove', (e) => {
+    zone.addEventListener('pointermove', (e) => {
       if (e.pointerId === pid) onMove(e);
     });
-    base.addEventListener('pointerup', release);
-    base.addEventListener('pointercancel', release);
+    zone.addEventListener('pointerup', release);
+    zone.addEventListener('pointercancel', release);
 
-    return { base, thumb, ticks };
+    return { base, zone };
   }
 
-  /** LEFT stick (bottom-left): X = turn (yaw), Y = throttle (forward / back). */
+  /** LEFT stick (bottom-left): the cyclic. X = bank, Y = nose down / up. */
   private buildLeftStick(root: HTMLElement): void {
-    const { base } = this.makeJoystick({
+    const { base, zone } = this.makeJoystick({
       apply: (nx, ny) => {
-        this.leftX = nx; // push right → turn right
+        this.leftX = nx; // push right → bank right
         this.leftY = ny; // push up → forward
         this.leftActive = true;
       },
@@ -538,7 +545,7 @@ export class Input {
     this.leftBase = base;
 
     const a = anchor('bottom-left');
-    a.appendChild(base);
+    a.appendChild(zone);
     root.appendChild(a);
   }
 
@@ -562,14 +569,12 @@ export class Input {
     root.appendChild(a);
   }
 
-  /** The collective SLIDER — a vertical lever that replaces the old ▲/▼ on/off buttons. Drag the knob UP
-   *  to climb / DOWN to descend, the further from centre the faster (analog rate); release and it springs
-   *  back to centre (altitude HOLD). A real proportional collective: smoother + more cinematic than the
-   *  binary buttons, and what makes "ease over a ridge" or "settle onto a lake" a feel-able motion. */
+  /** The right pad. Up/down is the collective: the further from centre the faster the climb or descent. Left/right are the
+   *  pedals: they swing the nose. Let go and both spring back: height holds. */
   private buildCollective(): HTMLDivElement {
     const base = div({
       position: 'relative',
-      borderRadius: R.pill,
+      borderRadius: R.xl,
       background: 'linear-gradient(180deg, rgba(24,34,44,0.40), rgba(8,12,18,0.55))',
       border: `1px solid ${UI.strokeStrong}`,
       boxShadow: `inset 0 1px 22px rgba(0,0,0,0.42), ${UI.shadowBtn}`,
@@ -583,6 +588,11 @@ export class Input {
     base.appendChild(div({ position: 'absolute', left: '20%', right: '20%', top: '50%', height: '1px', marginTop: '-0.5px', background: accentAlpha(0.3) }));
     base.appendChild(div({ position: 'absolute', top: '6%', left: '0', right: '0', textAlign: 'center', fontSize: 'calc(var(--coll) * 0.32)', lineHeight: '1', color: accentAlpha(0.5), pointerEvents: 'none' }, '▲'));
     base.appendChild(div({ position: 'absolute', bottom: '6%', left: '0', right: '0', textAlign: 'center', fontSize: 'calc(var(--coll) * 0.32)', lineHeight: '1', color: accentAlpha(0.5), pointerEvents: 'none' }, '▼'));
+    for (const [edge, mark] of [['left', '◀'], ['right', '▶']] as const) {
+      const arrow = div({ position: 'absolute', top: '50%', transform: 'translateY(-50%)', fontSize: 'calc(var(--coll) * 0.24)', lineHeight: '1', color: accentAlpha(0.4), pointerEvents: 'none' }, mark);
+      arrow.style[edge] = '6%';
+      base.appendChild(arrow);
+    }
 
     const knob = div({
       position: 'absolute',
@@ -607,13 +617,15 @@ export class Input {
     let pid = -1;
     const onMove = (e: PointerEvent): void => {
       const rect = base.getBoundingClientRect();
-      const half = rect.height / 2;
-      const travel = Math.max(1, half - knob.offsetHeight / 2 - 4); // keep the knob fully inside the track
-      const dy = e.clientY - (rect.top + half); // + = below centre
-      const off = Math.max(-travel, Math.min(travel, dy));
+      const reach = (size: number, knobSize: number): number => Math.max(1, (size - knobSize) / 2 - 4); // keep the knob inside
+      const tx = reach(rect.width, knob.offsetWidth);
+      const ty = reach(rect.height, knob.offsetHeight);
+      const x = Math.max(-1, Math.min(1, (e.clientX - rect.left - rect.width / 2) / ty)); // same thumb travel as up/down
+      const y = Math.max(-1, Math.min(1, (e.clientY - rect.top - rect.height / 2) / ty)); // + = below centre
       knob.style.transition = 'none'; // 1:1 with the finger while dragging
-      knob.style.transform = `translate(-50%, calc(-50% + ${off}px))`;
-      this.collTouch = -off / travel; // screen-up (−y) → climb (+1)
+      knob.style.transform = `translate(calc(-50% + ${Math.max(-tx, Math.min(tx, x * ty))}px), calc(-50% + ${y * ty}px))`;
+      this.collTouch = -y; // screen-up (−y) → climb (+1)
+      this.yawTouch = x;
       this.collActive = true;
       setActive(true);
     };
@@ -622,6 +634,7 @@ export class Input {
       knob.style.transition = 'transform 0.2s ease'; // spring back to centre smoothly (cinematic)
       knob.style.transform = 'translate(-50%, -50%)';
       this.collTouch = 0;
+      this.yawTouch = 0;
       this.collActive = false;
       setActive(false);
     };
@@ -845,24 +858,10 @@ function injectWaveStyles(): void {
   document.head.appendChild(tag);
 }
 
-/** Drop tiny stick jitter, rescale [DEADZONE..1] → [0..1], then apply expo shaping
- *  so small pushes produce proportionally less output — full deflection still reachable
- *  but requires a deliberate push. Keeps a resting thumb from drifting. */
-function deadzone(v: number): number {
+/** Zero inside the rest zone, then rescaled so it starts from nothing and still reaches full at the edge. */
+function deadzone(v: number, zone: number, expo = STICK_EXPO): number {
   const a = Math.abs(v);
-  if (a < STICK_DEADZONE) return 0;
-  const n = (a - STICK_DEADZONE) / (1 - STICK_DEADZONE);
-  return Math.sign(v) * Math.pow(n, STICK_EXPO);
-}
-
-/** Collective slider shaping: a small centred HOLD deadzone, then a gentle expo so a light nudge is a
- *  gentle climb/descend and full travel is full rate. Lighter curve than the stick — the lever wants
- *  proportional authority for holding a precise altitude. */
-function collDeadzone(v: number): number {
-  const a = Math.abs(v);
-  if (a < COLL_DEADZONE) return 0;
-  const n = (a - COLL_DEADZONE) / (1 - COLL_DEADZONE);
-  return Math.sign(v) * Math.pow(n, 1.4);
+  return a < zone ? 0 : Math.sign(v) * Math.min(1, (a - zone) / (1 - zone)) ** expo;
 }
 
 /** Wire a div to call `set(true)` while pressed and `set(false)` on release, with

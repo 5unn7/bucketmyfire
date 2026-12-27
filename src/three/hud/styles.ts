@@ -174,7 +174,7 @@ const CSS = `
 .bmf-hud .drop{ width:var(--drop); height:var(--drop); }
 .bmf-hud .drop .drop-label{ font-size:calc(var(--drop) * 0.18); }
 .bmf-hud .drop .drop-pct{ font-size:calc(var(--drop) * 0.15); }
-.bmf-hud .coll-slider{ width:var(--coll); height:var(--coll-h); } /* vertical collective lever */
+.bmf-hud .coll-slider{ width:calc(var(--coll) * 1.6); height:var(--coll-h); } /* right pad: climb / slide */
 .bmf-hud .coll-knob{ width:calc(var(--coll) * 0.74); height:calc(var(--coll) * 0.74); } /* the draggable knob (centred via inline transform) */
 .bmf-hud .detach-btn{ width:var(--detach); height:var(--detach); }
 .bmf-hud .help-btn{ width:var(--help); height:var(--help); } /* font-size set inline (theme.button() pins one a class can't beat) */

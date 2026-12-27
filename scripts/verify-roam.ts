@@ -170,7 +170,7 @@ const fly = (sim: StuntSim, secs: number, at: (t: number) => Partial<StuntFrame>
   check(done.join() === 'spin', 'a full turn at speed is one spin');
   check(fly(new StuntSim(flat), 6, (t) => ({ yaw: Math.sin(t * 2) })).done.length === 0, 'weaving is not');
 }
-// The turning and diving stunts, flown by the real aircraft on a keyboard (which gives 0.9 of the stick for a turn, 0.6 for throttle).
+// The turning and diving stunts, flown by the real aircraft on a keyboard (both sticks into the turn).
 for (const [id, cls] of Object.entries(HELI_CLASSES)) {
   const flown = (secs: number, height: number, input: (t: number, agl: number) => { turn: number; lift: number }): string[] => {
     const h = new HelicopterSim(0, 0, cls);
@@ -180,13 +180,13 @@ for (const [id, cls] of Object.entries(HELI_CLASSES)) {
     s.chain = 1;
     return fly(s, secs, (t) => {
       const i = input(t, h.position.y);
-      h.update(DT, { turn: t < 4 ? 0 : i.turn, throttle: 0.6, lateral: 0, lift: t < 4 ? 0 : i.lift }, 0);
+      h.update(DT, { turn: t < 4 ? 0 : i.turn, throttle: 0.6, lateral: t < 4 ? 0 : i.turn * 0.9, lift: t < 4 ? 0 : i.lift }, 0);
       if (t < 4) return { landed: false, bridges: 0, agl: 200, speed: 0, over: 'water' };
       return { x: h.position.x, y: h.position.y, z: h.position.z, speed: h.speed, climb: h.vertSpeed, yaw: h.yaw, agl: h.position.y, track: h.track };
     }).done;
   };
   check(flown(16, 200, () => ({ turn: 0.9, lift: 0 })).includes('spin'), `${id}: can fly a spin`);
-  check(flown(30, 260, (_t, agl) => ({ turn: 0, lift: agl > 55 ? -1 : 1 })).includes('dive'), `${id}: can fly a dive`);
+  check(flown(30, 260, (_t, agl) => ({ turn: 0, lift: agl > 45 ? -1 : 1 })).includes('dive'), `${id}: can fly a dive`);
 }
 {
   const s = new StuntSim(flat);
