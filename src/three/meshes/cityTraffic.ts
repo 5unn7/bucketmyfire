@@ -1,0 +1,178 @@
+import * as THREE from 'three';
+import type { World } from '../World';
+import { CITY } from '../config';
+import type { CityData } from '../maps/cityData';
+import type { FrameContext } from '../render/FrameContext';
+import { mkRng } from './buildingKit';
+
+interface Lane {
+  pts: number[]; // x, y, z…
+  run: number[]; // distance along to each point
+  w: number;
+  next: number[]; // lanes leaving from its end (negative = driven backwards, as ~index)
+  prev: number[]; // and from its start
+}
+interface Car {
+  lane: number; // -1 = parked out of sight
+  dir: 1 | -1;
+  s: number;
+  v: number;
+}
+
+/**
+ * Cars on the real streets: a fixed number of them, always near the player, turning at random where streets meet.
+ * One instanced mesh; a car left behind is simply put back on a street ahead of you.
+ */
+export function createCityTraffic(world: World, city: CityData, scene: THREE.Scene, frame: FrameContext): { update(dt: number, x: number, z: number): void } {
+  const T = CITY.traffic;
+  const lanes: Lane[] = [];
+  const ends = new Map<string, number[]>();
+  const add = (pts: number[], w: number): void => {
+    const run = [0];
+    for (let i = 3; i < pts.length; i += 3) run.push(run[run.length - 1] + Math.hypot(pts[i] - pts[i - 3], pts[i + 2] - pts[i - 1]));
+    const k = lanes.push({ pts, run, w, next: [], prev: [] }) - 1;
+    for (const [at, id] of [[0, k], [pts.length - 3, ~k]] as const) {
+      const key = `${Math.round(pts[at] / 2)},${Math.round(pts[at + 2] / 2)}`;
+      ends.set(key, [...(ends.get(key) ?? []), id]);
+    }
+  };
+  for (const r of world.roads) if (r.width >= T.minWidth) add(r.pts.flatMap((p) => [p.x, NaN, p.z]), r.width);
+  for (const d of city.decks) if (d.w >= T.minWidth) add(d.pts, d.w);
+  lanes.forEach((l, k) => {
+    const key = (at: number): string => `${Math.round(l.pts[at] / 2)},${Math.round(l.pts[at + 2] / 2)}`;
+    l.prev = (ends.get(key(0)) ?? []).filter((e) => e !== k);
+    l.next = (ends.get(key(l.pts.length - 3)) ?? []).filter((e) => e !== ~k);
+  });
+  const near: number[] = [];
+  let nearAt = { x: Infinity, z: Infinity };
+
+  const geo = carShape();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 });
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.uSunDir = frame.uSunDir;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float lamp;\nvarying float vLamp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLamp = lamp;');
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uSunDir;\nvarying float vLamp;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += (vLamp > 0.5 ? vec3(1.0, 0.9, 0.7) * 0.95 : vLamp < -0.5 ? vec3(0.9, 0.05, 0.03) : vec3(0.0)) * (0.03 + 0.97 * (1.0 - smoothstep(0.0, 0.3, uSunDir.y)));');
+  };
+  mat.customProgramCacheKey = () => 'city-car';
+  const mesh = new THREE.InstancedMesh(geo, mat, T.cars);
+  mesh.name = 'city-traffic';
+  mesh.frustumCulled = false;
+  const rnd = mkRng(0x7ca2);
+  const tint = new THREE.Color();
+  const cars: Car[] = Array.from({ length: T.cars }, (_, i) => {
+    mesh.setColorAt(i, tint.set(T.paint[Math.floor(rnd() * T.paint.length)]));
+    return { lane: -1, dir: 1, s: 0, v: 0 };
+  });
+  scene.add(mesh);
+
+  const m = new THREE.Matrix4();
+  const hidden = new THREE.Matrix4().makeTranslation(0, -5000, 0); // not scale 0: that divides the normals by nothing
+  const pos = new THREE.Vector3();
+  const q = new THREE.Quaternion();
+  const one = new THREE.Vector3(1, 1, 1);
+  const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const place = (c: Car, first: boolean, x: number, z: number): void => {
+    if (!near.length) return;
+    for (let tries = 0; tries < 6; tries++) {
+      const k = near[Math.floor(rnd() * near.length)];
+      const l = lanes[k];
+      const s = rnd() * l.run[l.run.length - 1];
+      const i = Math.min(l.run.length - 2, l.run.findIndex((r) => r > s) - 1);
+      if (i < 0 || (!first && Math.hypot(l.pts[i * 3] - x, l.pts[i * 3 + 2] - z) < T.reach * 0.55)) continue;
+      Object.assign(c, { lane: k, dir: rnd() < 0.5 ? 1 : -1, s, v: T.speed[0] + rnd() * (T.speed[1] - T.speed[0]) + (l.w > 5 ? 3 : 0) });
+      return;
+    }
+  };
+  return {
+    update(dt, x, z) {
+      const fresh = !(Math.hypot(x - nearAt.x, z - nearAt.z) < T.reach); // just arrived: fill the streets at once
+      if (Math.hypot(x - nearAt.x, z - nearAt.z) > 120) {
+        nearAt = { x, z };
+        near.length = 0;
+        lanes.forEach((l, k) => {
+          const h = Math.floor(l.run.length / 2) * 3;
+          if (Math.hypot(l.pts[h] - x, l.pts[h + 2] - z) < T.reach) for (let n = 0; n < 1 + (l.run[l.run.length - 1] * (l.w > 5 ? 3 : l.w > 4 ? 1.4 : 0.5)) / 40; n++) near.push(k); // by length, and main streets are busier
+        });
+      }
+      if (fresh) for (const c of cars) c.lane = -1;
+      cars.forEach((c, i) => {
+        if (c.lane < 0) place(c, fresh, x, z);
+        if (c.lane < 0) {
+          mesh.setMatrixAt(i, hidden);
+          return;
+        }
+        let l = lanes[c.lane];
+        c.s += c.v * dt * c.dir;
+        const end = l.run[l.run.length - 1];
+        if (c.s < 0 || c.s > end) {
+          const ways = c.s < 0 ? l.prev : l.next;
+          if (!ways.length) {
+            c.lane = -1;
+            mesh.setMatrixAt(i, hidden);
+            return;
+          }
+          const w = ways[Math.floor(rnd() * ways.length)];
+          c.lane = w < 0 ? ~w : w;
+          l = lanes[c.lane];
+          c.dir = w < 0 ? -1 : 1;
+          c.s = w < 0 ? l.run[l.run.length - 1] : 0;
+        }
+        let k = 1;
+        while (k < l.run.length - 1 && l.run[k] < c.s) k++;
+        const t = (c.s - l.run[k - 1]) / (l.run[k] - l.run[k - 1] || 1);
+        const [a, b] = [(k - 1) * 3, k * 3];
+        const [dx, dz] = [l.pts[b] - l.pts[a], l.pts[b + 2] - l.pts[a + 2]];
+        const len = Math.hypot(dx, dz) || 1;
+        const keep = l.w * 0.42 * c.dir; // keep right
+        const px = l.pts[a] + dx * t - (dz / len) * keep;
+        const pz = l.pts[a + 2] + dz * t + (dx / len) * keep;
+        if (Math.hypot(px - x, pz - z) > T.reach * 1.25) {
+          c.lane = -1;
+          mesh.setMatrixAt(i, hidden);
+          return;
+        }
+        const raised = l.pts[a + 1] === l.pts[a + 1];
+        const y = raised ? l.pts[a + 1] + (l.pts[b + 1] - l.pts[a + 1]) * t : world.groundHeightAt(px, pz) + 0.35;
+        const climb = raised ? (l.pts[b + 1] - l.pts[a + 1]) / len : 0;
+        q.setFromEuler(euler.set(0, Math.atan2(-dz * c.dir, dx * c.dir), Math.atan(climb * c.dir)));
+        mesh.setMatrixAt(i, m.compose(pos.set(px, y, pz), q, one));
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+    },
+  };
+}
+
+/** A small car, nose along +X, 4.5 m long. Lamps are marked +1 (front) and −1 (back). */
+function carShape(): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const col: number[] = [];
+  const lamp: number[] = [];
+  const box = (x0: number, x1: number, y0: number, y1: number, w: number, taper: number, k: number, lit = 0): void => {
+    const c = (x: number, y: number, z: number): number[] => [x + (y === y1 ? (x === x0 ? taper : -taper) : 0), y, z * (y === y1 && taper ? 0.86 : 1)];
+    const f = [
+      [c(x0, y0, w), c(x1, y0, w), c(x1, y1, w), c(x0, y1, w)], [c(x1, y0, -w), c(x0, y0, -w), c(x0, y1, -w), c(x1, y1, -w)],
+      [c(x1, y0, w), c(x1, y0, -w), c(x1, y1, -w), c(x1, y1, w)], [c(x0, y0, -w), c(x0, y0, w), c(x0, y1, w), c(x0, y1, -w)],
+      [c(x0, y1, w), c(x1, y1, w), c(x1, y1, -w), c(x0, y1, -w)],
+    ];
+    for (const [A, B, C, D] of f) for (const p of [A, B, C, A, C, D]) {
+      pos.push(...p);
+      col.push(k, k, k);
+      lamp.push(lit);
+    }
+  };
+  box(-1.85, 1.85, 0.22, 0.72, 0.75, 0, 1);
+  box(-1.45, 0.75, 0.72, 1.2, 0.68, 0.42, 0.12);
+  for (const s of [-0.5, 0.5]) for (const [x0, x1, l] of [[1.84, 1.9, 1], [-1.9, -1.84, -1]]) {
+    const n = pos.length;
+    box(x0, x1, 0.45, 0.62, 0.17, 0, 0.8, l);
+    for (let i = n + 2; i < pos.length; i += 3) pos[i] += s;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('lamp', new THREE.Float32BufferAttribute(lamp, 1));
+  geo.computeVertexNormals();
+  return geo;
+}

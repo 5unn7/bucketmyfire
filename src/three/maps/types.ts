@@ -176,6 +176,8 @@ export interface GeoFrame {
   fit?: 'square' | 'bounds';
   /** A file under public/ that supplies ground laid out ahead of time instead of noise. See maps/groundRaster.ts. */
   raster?: string;
+  /** A second file with the outline and height of every real building and bridge deck. See maps/cityData.ts. */
+  city?: string;
   /** With `fit: 'bounds'`: draw the whole region this many kilometres long (longest side) at the helicopter's own
    *  scale. The outline and the places are real; the distances between them are shortened. Scenery is real size. */
   mapKm?: number;

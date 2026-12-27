@@ -115,7 +115,7 @@ function tileTexture(kind: 'brush' | 'bedrock', size: number): THREE.DataTexture
   return tex;
 }
 
-export function groundUniforms(g: GroundSurface, world: { sizeX: number; sizeZ: number; hasSnow: boolean }): Record<string, THREE.IUniform> {
+export function groundUniforms(g: GroundSurface, world: { sizeX: number; sizeZ: number; hasSnow: boolean; paved?: boolean }): Record<string, THREE.IUniform> {
   const col = (hex: number): THREE.IUniform => ({ value: new THREE.Color(hex) }); // sRGB hex → linear
   const size = GROUND.tileTexels[g.level];
   return {
@@ -135,6 +135,7 @@ export function groundUniforms(g: GroundSurface, world: { sizeX: number; sizeZ: 
     uSand: col(GROUND.sand),
     uSnow: col(GROUND.snow),
     uSnowOn: { value: world.hasSnow ? 1 : 0 },
+    uPavedOn: { value: world.paved ? 1 : 0 },
     uCrops: { value: PRAIRIE.crops.map((c) => new THREE.Color(c)) },
     uPrairieGrass: col(PRAIRIE.grass),
     uGrid: col(PRAIRIE.grid),
@@ -148,6 +149,7 @@ uniform vec3 uGrassA, uGrassB, uShrubA, uShrubB, uRockA, uRockB, uLichen, uSand,
 uniform vec3 uCrops[${PRAIRIE.crops.length}];
 uniform vec3 uPrairieGrass, uGrid;
 uniform float uSnowOn;
+uniform float uPavedOn;
 varying vec4 vCover;
 vec2 tileSlope(vec4 t){ return (t.rg - 0.5) * ${(TILE_SLOPE_RANGE * 2).toFixed(1)}; }`;
 
@@ -207,7 +209,7 @@ export function groundBody(level: GroundLevel): string {
   // Prairie: the survey grid of fields, each one crop with its own row direction, gravel roads between them.
   float farm = 0.0;
   vec2 rowSlope = vec2(0.0);
-  if (vCover.w > 0.01) {
+  if (vCover.w > 0.01 && uPavedOn < 0.5) {
     vec2 field = gp / vec2(${f(field[0])}, ${f(field[1])});
     vec2 id = floor(field);
     float split = step(0.55, h21(id + 3.7)); // some fields are worked as two halves
@@ -236,6 +238,15 @@ export function groundBody(level: GroundLevel): string {
   veg = mix(veg, uGrassB * mix(0.8, 1.15, b1.a) , smoothstep(0.05, 0.4, tread.g) * 0.8);
   veg = mix(veg, uSand * vec3(0.62, 0.55, 0.47) * mix(0.75, 1.2, macro), worn * 0.9);
 
+  // Between city buildings: concrete slabs and patched asphalt.
+  float paved = uPavedOn * smoothstep(0.42, 0.62, vCover.w + (ragged - 0.5) * 0.12);
+  if (paved > 0.0) {
+    vec2 slab = abs(fract(gp * 0.42) - 0.5);
+    float seam = smoothstep(0.47, 0.5, max(slab.x, slab.y)) * (1.0 - smoothstep(0.15, 0.5, fwidth(gp.x) * 0.42));
+    vec3 pavement = mix(vec3(0.16, 0.158, 0.152), vec3(0.27, 0.262, 0.248), h21(floor(gp * 0.055) + 2.0) * 0.6 + macro * 0.5) * (0.9 + 0.2 * b1.a) * (1.0 - 0.25 * seam);
+    veg = mix(veg, pavement, paved);
+  }
+
   // Under the trees: needle litter and moss.
   vec3 litter = texture2D(uLitterTex, gp * 0.16).rgb * mix(0.55, 0.9, macro);
   veg = mix(veg, litter * vec3(0.62, 0.72, 0.5), shade * (1.0 - 0.6 * shrub) * 0.75);
@@ -262,7 +273,7 @@ export function groundBody(level: GroundLevel): string {
   surf = mix(surf, uSnow, snow);
   surf *= 1.0 - 0.5 * shade * (1.0 - rock); // contact shade under crowns
 
-  vec2 fine = mix(mix(bSlope * ${f(GROUND.brushRelief)} * (1.0 - 0.85 * smoothstep(0.05, 0.4, tread.g)) * (1.0 - 0.8 * farm) + rowSlope, bSlope * 0.12, sand), rSlope * ${f(GROUND.rockRelief)}, rock) * (1.0 - 0.7 * snow);
+  vec2 fine = mix(mix(bSlope * ${f(GROUND.brushRelief)} * (1.0 - 0.85 * smoothstep(0.05, 0.4, tread.g)) * (1.0 - 0.8 * farm) * (1.0 - 0.95 * paved) + rowSlope, bSlope * 0.12, sand), rSlope * ${f(GROUND.rockRelief)}, rock) * (1.0 - 0.7 * snow);
   terrN = normalize(vec3(terrN.x / max(terrN.y, 0.2) - fine.x, 1.0, terrN.z / max(terrN.y, 0.2) - fine.y));
   normal = normalize((viewMatrix * vec4(terrN, 0.0)).xyz);
   diffuseColor.rgb = surf;

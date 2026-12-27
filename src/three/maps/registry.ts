@@ -8,6 +8,7 @@ import type { MapModule, MapCard, Region, TerrainProfile } from './types';
 import type { MissionDef } from '../missions/types';
 import { saskatchewan } from './saskatchewan';
 import { britishColumbia } from './british-columbia';
+import { vancouver } from './vancouver';
 import { alberta } from './alberta';
 import { ontario } from './ontario';
 
@@ -17,7 +18,7 @@ import { ontario } from './ontario';
 
 // Registry ORDER is load-bearing: saskatchewan first → MAPS[0] / firstAvailable resolve to it; matches
 // the legacy world/regions.ts REGIONS insertion order so regionIds() is unchanged for the editor.
-const MAPS: readonly MapModule[] = [saskatchewan, britishColumbia, alberta, ontario];
+const MAPS: readonly MapModule[] = [saskatchewan, britishColumbia, alberta, ontario, vancouver];
 const BY_ID = new Map<string, MapModule>(MAPS.map((m) => [m.id, m]));
 
 export const DEFAULT_REGION_ID = 'saskatchewan';
@@ -40,7 +41,7 @@ export function regionIds(): string[] {
 }
 /** The picker cards (BASE_URL-relative imageUrl; ui/profile.ts prefixes). */
 export function mapCards(): MapCard[] {
-  return MAPS.map((m) => m.card);
+  return MAPS.filter((m) => m !== vancouver).map((m) => m.card); // Vancouver is a first look: link only (?roam&region=vancouver)
 }
 /** Distinct countries present — the picker groups by country only when this has >1 entry. */
 export function countriesPresent(): string[] {

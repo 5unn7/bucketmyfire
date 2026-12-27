@@ -139,6 +139,22 @@ export const DUSK: SkyPreset = {
   sunDir: new THREE.Vector3(0.8, 0.15, 0.58).normalize(), // ~9° — right on the deck
 };
 
+/** After sunset over a lit city: the last blue light in the sky, the windows and headlights doing the rest. */
+export const NIGHTFALL: SkyPreset = {
+  name: 'nightfall',
+  zenith: 0x0d1530,
+  horizon: 0x2c3350,
+  sunHalo: 0x4a4a70,
+  sunColor: 0x8fa3d8,
+  sunIntensity: 0.28,
+  hemiSky: 0x5a6da0,
+  hemiGround: 0x1c1d26,
+  hemiIntensity: 0.34,
+  fogNear: 920,
+  fogFar: 2050,
+  sunDir: new THREE.Vector3(0.8, -0.045, 0.58).normalize(),
+};
+
 /**
  * The mood registry: a mission's `timeOfDay` key → its preset. Game resolves
  * `SKY_PRESETS[mission.timeOfDay ?? 'golden']` once at load. Keys mirror the `TimeOfDay` union.

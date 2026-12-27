@@ -12,3 +12,11 @@ and grows the mountains, rivers and towns from it. Sources:
     SRTM, GMTED2010 and 3DEP, courtesy of the U.S. Geological Survey.
   - Coastline, lakes and rivers: Natural Earth (https://www.naturalearthdata.com), public domain.
 Places and highways are this project's own list (src/three/maps/british-columbia/region.ts).
+
+vancouver.bin and vancouver-city.bin are made by scripts/geo/bake-vancouver.ts from public map data. Sources:
+  - Streets, bridges, buildings, water and land use: (c) OpenStreetMap contributors, Overture Maps Foundation
+    (https://www.openstreetmap.org/copyright, https://overturemaps.org), release 2026-12-16.0.
+    Some building outlines and heights: Microsoft building footprints.
+    These two files are a derived database, available under the Open Database License (https://opendatacommons.org/licenses/odbl/1-0/).
+  - Contains information licensed under the Open Government Licence - Vancouver.
+  - Elevation: Terrain Tiles on AWS, with the sources listed above.

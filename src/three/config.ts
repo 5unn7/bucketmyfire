@@ -1407,6 +1407,40 @@ export const MOUNTAIN = {
   camera: { height: 9.5, lookUp: 5 }, // lower and level, so the walls rise above you instead of falling away below
 } as const;
 
+/** A real city (src/three/meshes/city.ts): outlines and heights are data, these are its looks. Colours by kind: glass, concrete, brick, house, hall. */
+export const CITY = {
+  tile: 420,
+  lods: [
+    { within: 900, tallest: 0 }, // everything stands
+    { within: 2400, tallest: 4.6 }, // houses lose their roof slopes, sheds go
+    { within: 9000, tallest: 24 }, // the skyline
+  ],
+  bay: 2.6, // width of one window bay
+  storey: 2.7, // 3.3 m
+  windowLight: 0.8,
+  smoke: 0.35, // sea air: clear days, blue mountains
+  pier: 2.2, // a building over water starts this far above it
+  walls: [
+    [0x7fa096, 0x6f8c98, 0x9db8ae, 0x5f7a88, 0xa9bcc0, 0x7d9c8c, 0x55686f, 0x8fa8b4],
+    [0xb9b4a8, 0xa9a59c, 0xc8c2b4, 0x9b9a96, 0xbfb3a2],
+    [0x8c5a45, 0xa0705a, 0xb39a80, 0x7a5a4c, 0xa8998a],
+    [0xc9c2b2, 0xa7b0b2, 0xb5a88f, 0x8f9a94, 0xd4cec2, 0x9a8a78],
+    [0xb5b6b4, 0xa6a9ab, 0xc2beb4],
+  ],
+  flatRoofs: [0x7c7c7a, 0x8e8c87, 0x6a6b6c, 0xa09d96],
+  houseRoofs: [0x4c4b4a, 0x5a524b, 0x64605a, 0x4a4f55, 0x6b5648],
+  traffic: {
+    cars: 620,
+    reach: 430, // kept within this of the helicopter
+    minWidth: 3, // half-width of the narrowest street that gets cars
+    speed: [8, 13],
+    paint: [0xd8d8d6, 0x1c1d20, 0x6f7378, 0x9ea3a8, 0x243a5e, 0x7c1f1c, 0xf0efe9, 0x33403a, 0xc9a227],
+  },
+  streetTrees: 1.5, // broadleaf trees along the streets, against the firs of the parks and mountains
+  deckRoad: 0x4a4b4d,
+  deckSide: 0xa3a09a,
+} as const;
+
 export const GROUND = {
   tileTexels: { low: { brush: 512, bedrock: 256 }, high: { brush: 1024, bedrock: 512 } }, // painted once at load
   shadeTexels: 1536, // resolution of the tree-shade map along the world's long side
@@ -1588,6 +1622,7 @@ export const GRADE = {
 export const TOD_ARC = {
   enabled: true,
   fullSec: 300, // shift-seconds to reach the dusk climax (= PROVINCE.fwiPeakSec — light tracks the weather)
+  citySec: 900, // a city's own clock: bright day, golden hour, then lit windows
   max: 1, // how far toward DUSK the arc reaches at peak (0..1) — 1 = land exactly on the dusk preset
 } as const;
 
@@ -1599,6 +1634,7 @@ export const SKY = {
   bounce: 0.028, // light scattered more than once; keeps the low sky from going black
   hazeForward: 0.76, // how tightly haze glows around the sun (0 = even, 1 = laser)
   ceiling: 0.8, // brightest the sky gets beside the sun; under the bloom threshold so only the disc flares
+  night: 0.09, // share of the sunset sky left once the sun is down (city maps only go that late)
   brightness: [0.25, 0.42], // average sky brightness with the sun on the horizon / well up
   sunDrop: 0.125, // radians: colour the sky as if the sun stood this much lower than it is drawn
   sunRadius: 0.014, // radians (the real sun is 0.0047; drawn larger so it reads on a phone)

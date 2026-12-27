@@ -1,3 +1,4 @@
+import { getCity } from './maps/cityData';
 import { WORLD3D, FLIGHT, LAKES3D, LAKE_SHAPE, STREAM, COMMUNITIES, ROADS, MAPGEO, BRIDGE, HELIPAD, MOUNTAIN } from './config';
 import { Noise2D, FbmParams } from './world/noise';
 import { Biomes } from './world/biomes';
@@ -478,6 +479,15 @@ export class World {
   /** Public projection (lat/lon → world XZ) for the map editor — wraps the private `project`. */
   toWorld(lat: number, lon: number): { x: number; z: number } {
     return this.project(lat, lon);
+  }
+
+  get regionId(): string {
+    return this.region.id;
+  }
+
+  /** Is this a real city, with its true buildings (maps/cityData.ts)? */
+  get isCity(): boolean {
+    return !!this.geo?.city;
   }
 
   /** Does this map have mountains high enough to carry snow? */
@@ -2360,6 +2370,7 @@ export class World {
         }
       }
       for (const [bx, bz, len] of raster.buildings) stamp(bx, bz, len / 2 + 3);
+      for (const b of getCity(this.region.id)?.buildings ?? []) stamp(b.x, b.z, Math.min(60, b.r * 0.8) + 1);
     }
     const i = Math.floor((x + raster.half) / cell);
     const j = Math.floor((z + raster.half) / cell);
