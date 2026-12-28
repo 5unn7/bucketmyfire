@@ -372,6 +372,10 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
 
 - `render/fxSettings.ts` — the pilot's **off / low / high per visual effect** (Settings → Visual effects;
   tier default until they choose; `?fx=<id>:<level>` overrides for QA). Add an effect to `FX` and its row appears.
+  Every tier shows the realistic look now; `low` is most Android phones, so judge changes there too. A low-tier phone that stays
+  under 28fps (`QUALITY.struggleMs`) starts its next flight without `ground`, `trees` and `sheen`.
+- Draw order saves fill: land has `renderOrder` 2 and the sky dome 1000 (on the far plane), so neither shades pixels something else covers.
+  `GROUND.canopy` turns land beyond the planted trees into forest. HUD panels never use backdrop blur on touch devices (it is redone every frame).
 - `world/erosion.ts` — hydraulic erosion of the **drawn** terrain only. Sims keep reading `World.groundHeightAt`;
   anything *drawn* on the ground adds `Game.drawOffset(x, z)`. `verify:world` guards that split.
 - `meshes/buildingKit.ts` + `buildings.ts` + `airfield.ts` (fx `buildings`) — houses, town blocks, air base, helipad and dock
