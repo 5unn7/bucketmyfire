@@ -952,6 +952,7 @@ export const STRUCTURES = {
   cabinSpacing: 55, // minimum spacing between structures (world units)
   // Buildings must read as SHORTER than the boreal canopy (trees are ~6–8 units tall):
   // cabin roof-peak ≈ cabinSize × 2, depot ≈ depotSize × 1.1, so keep these well under ~3.
+  padRoom: 10, // no home's middle stands nearer than this to a landing spot: rotor, wall and a little air
   cabinSize: 1.8, // cabin half-extent (units) → ~3.6u to the ridge, below the treetops
   depotSize: 3.6, // depot half-extent (units) → a wide, low lakeside base (~4u tall)
   // Per-cabin variety (deterministic from each structure's id) so a hamlet reads as
@@ -1454,6 +1455,7 @@ export const CITY = {
   solid: {
     radius: 4.6, // how near a wall the rotor gets before it touches: a little kinder than the real disc
     tall: 4.2,
+    houseStep: 0.5, // the same for a house: low enough that a fast pass at roof height still hits it
     step: 1.6, // a roof this much above the skids is still landed on, not hit
     bounce: 0.35, // share of the speed into the wall that comes back
     bridgeRoom: 11, // a bridge with less than this under it is no stunt

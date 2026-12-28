@@ -104,7 +104,7 @@ import type { RoamPanel } from './hud/RoamPanel';
 import { ProvinceMode, type TownPin, type ShiftResult } from './province/ProvinceMode';
 import { provinceTownRefs } from './province/buildProvince';
 import { markFlown as markProvinceFlown, recordShift as recordProvinceShift, type ShiftSummary } from './province/career';
-import { MAPGEO, ROAM, WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, HEALTH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN, CITY } from './config';
+import { MAPGEO, ROAM, WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, HEALTH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN, CITY, STRUCTURES } from './config';
 
 // Instrument calibration factors (world units → real-world HUD units). Derived from
 // the FLIGHT caps so the gauges stay consistent if those are retuned.
@@ -233,6 +233,7 @@ export class Game {
   private structIgniteTimer = 0;
   private readonly structBurnPrev: boolean[] = [];
   private readonly structDeadPrev: boolean[] = [];
+  private readonly structFall: (() => void)[] = [];
   private readonly structureMeshes: StructureMesh[] = [];
 
   private water = 0;
@@ -266,7 +267,6 @@ export class Game {
   bridgePasses = 0;
   private crashHold = Infinity; // s left to watch the wreck before the game moves on (set once it burns or goes under)
   private crash!: CrashScene; // the break-up: pieces, blast, burning wreck
-  private wreckHouses: [x: number, z: number, len: number, wid: number, dir: number, roof: number][] = [];
   private crashYaw = 0; // heading the camera keeps while the helicopter spins under it
   private readonly crashEye = new THREE.Vector3(); // what the camera follows through a crash: the airframe, a beat late
   private airframeHitCd = 0; // cooldown (s) so one hard landing fires ONE damage warning, not a per-frame burst
@@ -304,7 +304,8 @@ export class Game {
   private dropFlashFired = false; // one douse-confirm flash per pour (re-armed in beginDropTally)
   // Time-of-day arc (TOD_ARC): golden → ember-dusk over the shift, endless/living modes only.
   private readonly liveSky = makeLerpedSky(); // the reused lerp snapshot (zero per-frame alloc)
-  private solids: CitySolids | null = null; // buildings and bridges, on a city map
+  // Every building, and in a city its bridges.
+  private solids = new CitySolids({ buildings: [], decks: [] }, (x, z) => this.world.groundHeightAt(x, z));
   private roofY: number | null = null; // the roof or bridge deck under the aircraft
   private readonly underPass: { from: { x: number; z: number } | null; rest: number } = { from: null, rest: 0 };
   private readonly realSky: PhysicalSky | null; // scattering sky; null = the simple gradient
@@ -693,7 +694,12 @@ export class Game {
       const extent = { sizeX: raster.half * 2, sizeZ: raster.half * 2, hasSnow: this.world.hasSnow, mountains: this.mountains, paved: !!this.world.city };
       const groundMat = createTerrainMaterial(extent, this.frame, burn, grain, undefined, ground);
       const land = createStreamedGround(this.world, this.scene, groundMat, waterMat, nearShape(this.mountains));
-      const town = createSurveyedTown(this.world, this.scene, buildings, this.landingPads.map((p) => ({ x: p.x, z: p.z, r: SETTLEMENT3D.padClear })));
+      const whole = getCity(this.world.regionId);
+      // The bases are ours, not the data's: whatever really stands there gives way to the pad and hangar.
+      const yards = [...this.landingPads, ...this.world.bases()];
+      const city = whole && { decks: whole.decks, buildings: whole.buildings.filter((b) => yards.every((p) => Math.hypot(b.x - p.x, b.z - p.z) > b.r + CITY.yard)) };
+      if (city) this.solids = new CitySolids(city, (x, z) => Math.max(this.world.groundHeightAt(x, z), (this.world.waterLevelAt(x, z) ?? -Infinity) + CITY.pier));
+      const town = createSurveyedTown(this.world, this.scene, buildings, this.landingPads.map((p) => ({ x: p.x, z: p.z, r: SETTLEMENT3D.padClear })), this.solids);
       const eye = (): { x: number; z: number } => this.chase?.camera.position ?? this.heliSim.position;
       this.streamers.push((ms) => land.update(eye().x, eye().z, ms), (ms) => town.update(eye().x, eye().z, ms));
       land.update(this.heliSim.position.x, this.heliSim.position.z, 120); // the ground under the first frame
@@ -714,12 +720,7 @@ export class Game {
         this.deferredBuild.push(this.streamers[2]);
       }
       const [loadLand, loadTown] = this.streamers;
-      const whole = getCity(this.world.regionId);
-      // The bases are ours, not the data's: whatever really stands there gives way to the pad and hangar.
-      const yards = [...this.landingPads, ...this.world.bases()];
-      const city = whole && { decks: whole.decks, buildings: whole.buildings.filter((b) => yards.every((p) => Math.hypot(b.x - p.x, b.z - p.z) > b.r + CITY.yard)) };
       if (city) {
-        this.solids = new CitySolids(city, (x, z) => Math.max(this.world.groundHeightAt(x, z), (this.world.waterLevelAt(x, z) ?? -Infinity) + CITY.pier));
         const blocks = createCity(this.world, city, this.solids, this.scene, this.frame);
         this.traffic = createCityTraffic(this.world, city, this.scene, this.frame, CITY.traffic.cars[tier.current.name]);
         this.nearby.push({ stream: blocks, first: STREAMED.firstLook });
@@ -774,7 +775,7 @@ export class Game {
         const seed = (Math.floor(s.x) * 73856093) ^ (Math.floor(s.z) * 19349663); // deterministic, off world.rng
         this.deferredBuild.push(() => {
           const g = createSettlement(
-            { x: s.x, z: s.z, tier: s.tier, groundAt: (x, z) => this.world.groundHeightAt(x, z) + this.drawOffset(x, z), isWater: (x, z) => this.world.isOverWater(x, z), seed, innerHole, avoid, level: buildings },
+            { x: s.x, z: s.z, tier: s.tier, groundAt: (x, z) => this.world.groundHeightAt(x, z) + this.drawOffset(x, z), isWater: (x, z) => this.world.isOverWater(x, z), seed, innerHole, avoid, level: buildings, solids: this.solids },
             settleMat,
           );
           if (g) this.scene.add(g);
@@ -1045,9 +1046,12 @@ export class Game {
       rng: this.world.rng,
       communities: this.world.communities,
       plan: structPlan,
+      pads: this.landingPads,
     });
     this.structures.list.forEach((s, i) => {
       const m = createStructure(s.kind, s.id + 1, buildings); // +1 so id 0 still seeds varied geometry
+      const size = STRUCTURES.cabinSize * sceneScale().cabin;
+      if (s.kind !== 'depot') this.structFall[i] = this.solids.house(s.x, s.z, size * 1.1, size * 0.9, i * 1.3, size * (1.15 + STRUCTURES.roofRiseFactor * 0.8));
       m.group.position.set(s.x, s.y + this.drawOffset(s.x, s.z), s.z); // seat on the DRAWN ground
       m.group.rotation.y = i * 1.3; // deterministic per-index yaw for variety
       this.scene.add(m.group);
@@ -1652,7 +1656,7 @@ export class Game {
       // Going down: no control. It spins and falls, trailing smoke, until it meets the ground and comes apart.
       const sim = this.heliSim;
       sim.updateCrash(dt, this.landingFloorAt(sim.position.x, sim.position.z));
-      this.solids?.collide(sim);
+      this.solids.collide(sim);
       this.rotorRpm = Math.max(0, this.rotorRpm - dt / CRASH.rotorCutSeconds);
       if (sim.crashLanded) this.hitGround(this.crashCause ?? 'tree', sim.crashSink);
     } else if (!frozen) {
@@ -1974,6 +1978,7 @@ export class Game {
         this.hud.pushComms('warning', s.kind === 'depot' ? 'We’ve lost the base!' : 'A cabin’s gone. We couldn’t hold it.', 'alert');
       }
       this.structBurnPrev[i] = s.burning;
+      if (s.destroyed && !this.structDeadPrev[i]) this.structFall[i]?.(); // burned down: nothing left to hit
       this.structDeadPrev[i] = s.destroyed;
     }
     if (newCabinIgnite && this.structIgniteTimer <= 0) {
@@ -2138,18 +2143,16 @@ export class Game {
       this.crashEye.lerp(this.heliSim.position, 1 - Math.exp(-CRASH.follow * dt));
     }
     this.chase.update(dt, downed ? this.crashEye : this.heliSim.position, downed ? this.crashYaw : this.heliSim.yaw, this.input.look, armBombing, spool, speed01, downed ? 0 : visualBank, rumble);
-    if (this.solids) {
-      // A tower behind you would hide everything: come in until the view is clear.
-      const [eye, h] = [this.chase.camera.position, this.heliSim.position];
-      _clear.set(h.x, h.y + 3, h.z);
-      const far = eye.distanceTo(_clear);
-      // Look a little past the camera, so it starts moving before a wall reaches it, and glide: a tower flicking past must not
-      // snap the view in and out.
-      _beyond.lerpVectors(_clear, eye, 1.25);
-      const want = Math.max(Math.min(1, this.solids.sight(_clear, _beyond) * 1.25), Math.min(1, CITY.solid.eye / far));
-      this.eyeRoom += (want - this.eyeRoom) * (1 - Math.exp(-(want < this.eyeRoom ? 9 : 1.4) * dt));
-      if (this.eyeRoom < 0.999) eye.lerpVectors(_clear, eye, this.eyeRoom);
-    }
+    // A tower behind you would hide everything: come in until the view is clear.
+    const [lens, craft] = [this.chase.camera.position, this.heliSim.position];
+    _clear.set(craft.x, craft.y + 3, craft.z);
+    const far = lens.distanceTo(_clear);
+    // Look a little past the camera, so it starts moving before a wall reaches it, and glide: a tower flicking past must not
+    // snap the view in and out.
+    _beyond.lerpVectors(_clear, lens, 1.25);
+    const want = Math.max(Math.min(1, this.solids.sight(_clear, _beyond) * 1.25), Math.min(1, CITY.solid.eye / far));
+    this.eyeRoom += (want - this.eyeRoom) * (1 - Math.exp(-(want < this.eyeRoom ? 9 : 1.4) * dt));
+    if (this.eyeRoom < 0.999) lens.lerpVectors(_clear, lens, this.eyeRoom);
     this.updateAir(dt);
     this.realSky?.update(this.frame.uSunDir.value, this.chase.camera, this.scene);
     this.skyDome.position.copy(this.chase.camera.position); // keep the sky centered on the eye
@@ -3230,7 +3233,6 @@ export class Game {
     // Forward speed pitches it over its nose; whatever turn or roll it had carries on.
     const v = _wreckVel.set(sim.velX, -sink, sim.velZ);
     const spin = new THREE.Vector3(v.z, 0, -v.x).multiplyScalar(0.05).add(new THREE.Vector3(0, -sim.turning, 0));
-    this.wreckHouses = this.housesNear(sim.position.x, sim.position.z);
     this.crash.land(v, spin, this.dropLoad());
     if (this.stretcher) this.stretcher.visible = false;
     if (this.crash.drowned) {
@@ -3286,42 +3288,16 @@ export class Game {
     return this.slung;
   }
 
-  /** The ground as the wreck meets it: drawn land, roofs, water, city walls, and the town houses near where it came down. */
+  /** The ground as the wreck meets it: drawn land, roofs, water and walls. */
   private wreckGround(): WreckGround {
-    /** How far inside a house a point is, and the shortest way out; null outside. */
-    const inside = (x: number, z: number, r: number): { nx: number; nz: number; depth: number; roof: number } | null => {
-      for (const [hx, hz, len, wid, dir, roof] of this.wreckHouses) {
-        const [c, s] = [Math.cos(dir), Math.sin(dir)];
-        const along = (x - hx) * c - (z - hz) * s;
-        const across = (x - hx) * s + (z - hz) * c;
-        const [dl, dw] = [len / 2 + r - Math.abs(along), wid / 2 + r - Math.abs(across)];
-        if (dl <= 0 || dw <= 0) continue;
-        const [a, b] = dl < dw ? [Math.sign(along) || 1, 0] : [0, Math.sign(across) || 1];
-        return { nx: a * c + b * s, nz: b * c - a * s, depth: Math.min(dl, dw), roof };
-      }
-      return null;
-    };
-    const step = 1.2; // a piece this close under a roof line rides up onto it
     return {
       height: (x, z, y) => {
         const land = this.world.groundHeightAt(x, z) + this.drawOffset(x, z);
-        const house = inside(x, z, 0);
-        return Math.max(land, this.solids?.roofUnder(x, z, y) ?? -Infinity, house && y > house.roof - step ? house.roof : -Infinity);
+        return Math.max(land, this.solids.roofUnder(x, z, y) ?? -Infinity);
       },
-      water: (x, z) => ((this.solids?.roofUnder(x, z, this.heliSim.position.y) ?? null) === null ? this.world.waterLevelAt(x, z) : null),
-      wall: (x, y, z, r) => {
-        const wall = this.solids?.wall(x, y, z, r, 1.5);
-        if (wall) return wall;
-        const house = inside(x, z, r);
-        return house && y < house.roof - step ? house : null;
-      },
+      water: (x, z) => (this.solids.roofUnder(x, z, this.heliSim.position.y) === null ? this.world.waterLevelAt(x, z) : null),
+      wall: (x, y, z, r) => this.solids.wall(x, y, z, r, 1.5),
     };
-  }
-
-  /** Town houses close enough for the wreck to reach: middle, length, width, direction, roof height. */
-  private housesNear(x: number, z: number): typeof this.wreckHouses {
-    const near = (this.world.raster?.buildings ?? []).filter(([hx, hz]) => Math.abs(hx - x) < 80 && Math.abs(hz - z) < 80);
-    return near.map(([hx, hz, len, wid, dir, tall]) => [hx, hz, len, wid, dir, this.world.groundHeightAt(hx, hz) + (tall ?? 3 + Math.min(2, wid * 0.15))]);
   }
 
   /**
@@ -3384,12 +3360,11 @@ export class Game {
    */
   /** What a hanging bucket would rest on: ground, treetop, or a roof below the aircraft. */
   private restAt(x: number, z: number): number {
-    return Math.max(this.obstacles.heightAt(x, z), this.solids?.roofUnder(x, z, this.heliSim.position.y) ?? -Infinity);
+    return Math.max(this.obstacles.heightAt(x, z), this.solids.roofUnder(x, z, this.heliSim.position.y) ?? -Infinity);
   }
 
   /** Buildings and bridges are solid: a brush knocks you off, a wall at speed is a crash. Flying under a bridge is a stunt. */
   private hitCity(dt: number): void {
-    if (!this.solids) return;
     const S = CITY.solid;
     const p = this.heliSim.position;
     if (this.solids.clipped(p.x, p.y, p.z, S.tall)) return this.goDown('bridge');
@@ -3486,8 +3461,8 @@ export class Game {
       this.hud.pushComms('warning', 'Hard impact! Airframe critical. Set down at a base to repair.', 'alert');
       this.audio.playSquelch('alert');
     } else {
-      const inAir = this.solids !== null && this.heliSim.agl > 2; // a tower wall, not the ground
-      const text = inAir ? 'You clipped a building. Give the towers more room.' : lost > 0.15 ? 'Heavy landing. Airframe damage taken.' : 'Hard landing. Ease the descent on touchdown.';
+      const inAir = this.heliSim.agl > 2; // a wall, not the ground
+      const text = inAir ? 'You clipped a building. Give it more room.' : lost > 0.15 ? 'Heavy landing. Airframe damage taken.' : 'Hard landing. Ease the descent on touchdown.';
       this.hud.pushComms('warning', text, 'warn');
       this.audio.playSquelch('warn');
     }
@@ -3822,7 +3797,7 @@ export class Game {
    * low scoop over water away from a pad still bottoms out normally).
    */
   private landingFloorAt(x: number, z: number): number {
-    this.roofY = this.solids?.roofUnder(x, z, this.heliSim?.position.y ?? Infinity) ?? null;
+    this.roofY = this.solids.roofUnder(x, z, this.heliSim?.position.y ?? Infinity) ?? null;
     const ground = this.world.flightFloorAt(x, z);
     const real = this.roofY === null ? ground : Math.max(ground, this.roofY + FLIGHT.landClearance);
     let floor = real;

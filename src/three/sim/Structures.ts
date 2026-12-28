@@ -46,6 +46,8 @@ export interface StructureDeps {
   isOverWater(x: number, z: number): boolean;
   /** Seeded fire-start picker (world.placement.fireSite) — cabins sit where fire goes (forest). */
   pickSite(minFromOrigin: number): { x: number; z: number } | null;
+  /** Landing spots, where no home may stand within `STRUCTURES.padRoom`. */
+  pads?: readonly { x: number; z: number }[];
   /** Lake list, for siting the depot on a shore (fallback when there's no base community). */
   lakes: { x: number; z: number; r: number }[];
   /** Seeded rng (shared world stream) for clustering cabins within a hamlet. */
@@ -220,6 +222,7 @@ export class Structures {
       const z = town.z + Math.sin(a) * rad;
       if (this.deps.isOverWater(x, z)) continue;
       if (this.tooClose(x, z, COMMUNITIES.cabinSpacing)) continue; // tight village spacing
+      if (this.deps.pads?.some((p) => Math.hypot(p.x - x, p.z - z) < STRUCTURES.padRoom)) continue;
       this.add('cabin', x, z, town.name);
       placed++;
     }

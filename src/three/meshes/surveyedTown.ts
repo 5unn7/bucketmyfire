@@ -6,6 +6,8 @@ import { sceneScale } from '../render/realScale';
 import { TileStream } from '../render/TileStream';
 import { BuildingKit, buildingMaterials, mkRng } from './buildingKit';
 import { townBlock, townHouse } from './buildings';
+import type { CitySolids } from '../sim/CitySolids';
+import type { RasterBuilding } from '../maps/groundRaster';
 
 /**
  * The real buildings of a surveyed map: every footprint in its true place, size and direction. Near
@@ -19,7 +21,14 @@ export interface SurveyedTown {
 const FOOT = 5; // how far a distant building's walls go into the ground, which is drawn coarser out there
 const BIG = 420; // footprint (square units) above which a building is a school, store or hangar, not a house
 
-export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLevel, clear: readonly { x: number; z: number; r: number }[]): SurveyedTown {
+/** Each building's own dice, whether it is a big one, and how high its walls go. */
+function plan(b: number, [, , len, wid, , tall]: RasterBuilding): { rnd: () => number; big: boolean; height: number } {
+  const rnd = mkRng(b * 7919 + 17);
+  const big = !!tall || len * wid > BIG;
+  return { rnd, big, height: tall ? tall : big ? 3 + Math.min(3, (len * wid) / 1500) + rnd() : 2.3 + rnd() * 0.7 };
+}
+
+export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLevel, clear: readonly { x: number; z: number; r: number }[], solids: CitySolids): SurveyedTown {
   const raster = world.raster!;
   const size = STREAMED.groundTile;
   const half = Math.floor((raster.half * 2) / size / 2) * size;
@@ -30,10 +39,14 @@ export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLe
     return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i;
   };
   const byTile = new Map<number, number[]>();
-  raster.buildings.forEach(([x, z, len], b) => {
+  raster.buildings.forEach((building, b) => {
+    const [x, z, len, wid, dir] = building;
     if (clear.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + len / 2) || world.isOverWater(x, z)) return;
     const k = cellOf(x, z);
-    if (k >= 0) byTile.set(k, [...(byTile.get(k) ?? []), b]);
+    if (k < 0) return;
+    byTile.set(k, [...(byTile.get(k) ?? []), b]);
+    const { big, height } = plan(b, building);
+    solids.house(x, z, len / 2, wid / 2, dir, big ? height : height + wid * 0.27); // nearly to the ridge
   });
   const mats = level === 'off' ? null : buildingMaterials();
   const plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
@@ -51,11 +64,9 @@ export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLe
       const kit = lod === 0 ? new BuildingKit() : null;
       const boxes = kit ? null : new PlainBoxes();
       for (const b of list) {
-        const [x, z, len, wid, dir, tall] = raster.buildings[b];
-        const rnd = mkRng(b * 7919 + 17);
+        const [x, z, len, wid, dir] = raster.buildings[b];
+        const { rnd, big, height } = plan(b, raster.buildings[b]);
         const y = world.groundHeightAt(x, z);
-        const big = !!tall || len * wid > BIG;
-        const height = tall ? tall : big ? 3 + Math.min(3, (len * wid) / 1500) + rnd() : 2.3 + rnd() * 0.7;
         if (kit) {
           const s = big ? scale.block : scale.house;
           kit.at(x, y, z, dir, s);
