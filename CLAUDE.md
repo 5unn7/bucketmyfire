@@ -296,6 +296,8 @@ enough that the lean fills the frame; `CAMERA.distance/height/lookUp` are [clean
 
 **What crashes you:** every tree is solid, leafy and dead ones too (`Obstacles.heliStrike`: the rotor within `heliRadius`, the cabin within `bodyRadius`), and so is ground met with
 speed on (`HelicopterSim.hardGround`, `FLIGHT.skidSpeed`/`skidCrash`): under about 30 kt is a landing, faster scrapes, about 75 kt is a crash. Water is exempt, so scooping at speed is fine.
+Every house, block and defended cabin is solid on every map (`Game.solids`, a `CitySolids`; `surveyedTown.ts` and `settlement.ts` register what they draw through `house()`): a brush
+knocks, speed crashes, roofs can be landed on, a burned-down cabin stops being solid. Homes keep `STRUCTURES.padRoom` from landing spots. The air base hangar is not solid yet.
 Coming back on the stick is eased more than going forward (`pullResponse`, `pullEase`, `flarePower`).
 
 **Crashing** is a sequence, never a freeze: `Game.goDown` (blades off, load drops, spinning fall) → `hitGround` (the airframe breaks up) → the fuel goes up →

@@ -1,5 +1,5 @@
 /**
- * What you can hit in a real city: every building as its true outline between two heights, plus bridge decks, piers and
+ * What you can hit that people built: every building as its true outline between two heights, plus bridge decks, piers and
  * towers. Numbers only. One flat grid finds the few shapes near the aircraft, so a frame costs the same downtown as at sea.
  */
 import { CITY } from '../config';
@@ -12,6 +12,7 @@ interface Solid {
   deck: boolean;
   /** Set until first asked for: heights are above this ground, which is slow to read for 94,000 buildings at once. */
   at?: { x: number; z: number };
+  step?: number; // overrides CITY.solid.step
 }
 
 export interface Push {
@@ -50,16 +51,23 @@ export class CitySolids {
     }
   }
 
-  /** A turned box: piers, bridge towers, landmarks. */
+  /** A turned box: piers, bridge towers, landmarks. Sizes are half-lengths. */
   box(x: number, z: number, along: number, across: number, yaw: number, lo: number, hi: number): void {
     const [c, s] = [Math.cos(yaw), -Math.sin(yaw)];
     this.put({ pts: corners(x, z, along, across, c, s), lo, hi, deck: false });
   }
 
+  /** A house standing on the ground, `tall` high. Returns what to call when it burns down. */
+  house(x: number, z: number, along: number, across: number, yaw: number, tall: number): () => void {
+    const s: Solid = { pts: corners(x, z, along, across, Math.cos(yaw), -Math.sin(yaw)), lo: -Infinity, hi: tall, deck: false, at: { x, z }, step: CITY.solid.houseStep };
+    this.put(s);
+    return () => (s.hi = -Infinity);
+  }
+
   /** The roof or road deck an aircraft at height `y` would come down on here, or null. */
   roofUnder(x: number, z: number, y: number): number | null {
     let top: number | null = null;
-    for (const s of this.near(x, z)) if (s.hi <= y + CITY.solid.step && (top === null || s.hi > top) && gap(s.pts, x, z).inside) top = s.hi;
+    for (const s of this.near(x, z)) if (s.hi <= y + (s.step ?? CITY.solid.step) && (top === null || s.hi > top) && gap(s.pts, x, z).inside) top = s.hi;
     return top;
   }
 
@@ -67,7 +75,7 @@ export class CitySolids {
   wall(x: number, y: number, z: number, r: number, tall: number): Push | null {
     let worst: Push | null = null;
     this.around(x, z, r, (s) => {
-      if (s.hi <= y + CITY.solid.step || s.lo >= y + tall) return;
+      if (s.hi <= y + (s.step ?? CITY.solid.step) || s.lo >= y + tall) return;
       const g = gap(s.pts, x, z);
       const depth = g.inside ? r + g.d : r - g.d;
       if (depth > 0 && (!worst || depth > worst.depth)) worst = { nx: g.nx, nz: g.nz, depth };
