@@ -250,7 +250,7 @@ The seed no longer moves its lakes or towns, only fires and fine detail. Node sc
 
 That file, `public/maps/saskatchewan.bin`, is fetched by `maps/loadMap.ts` before `new World()` and read through `maps/groundRaster.ts` behind
 the same locked World API (`world.raster` is set). A separate surveyed La Ronge map existed briefly and was removed (2026-12-26, in git history).
-Nothing on a baked map is built whole: `render/TileStream.ts` loads land (`streamedGround`), town (`surveyedTown`) and trees (`streamedTrees`)
+Nothing on a baked map is built whole: `render/TileStream.ts` loads land with its roads (`streamedGround`, `streamedRoads`: a road lies on the triangles its own tile draws, never on `groundHeightAt`), town (`surveyedTown`) and trees (`streamedTrees`)
 around the camera within `STREAMED.budgetMs` a frame, and the data runs 3 km past the border so no edge shows. Real-size trees and
 buildings (`render/realScale.ts`) are always on there. Gate: `npm run verify:area`. Every other map takes the old path unchanged.
 
