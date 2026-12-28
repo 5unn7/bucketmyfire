@@ -111,6 +111,7 @@ export function createStreamedGround(world: World, scene: THREE.Scene, ground: T
       geo.computeBoundingSphere();
       const land = new THREE.Mesh(geo, ground);
       land.name = 'terrain';
+      land.renderOrder = 2; // after trees and houses, so its costly pixels are skipped wherever they stand in front
       land.position.set(cx, 0, cz);
       land.receiveShadow = !shape.far;
       yield;

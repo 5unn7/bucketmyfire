@@ -23,7 +23,8 @@ export class FireHeadMarkers {
         color: FIREHEAD.color,
         transparent: true,
         opacity: 0,
-        depthWrite: false, // a ground decal — don't occlude
+        depthWrite: false,
+        depthTest: false, // a guide mark: a hillside or tree must not cut pieces out of it
         side: THREE.DoubleSide,
       });
       const m = new THREE.Mesh(geom, mat);
@@ -56,14 +57,18 @@ export class FireHeadMarkers {
   }
 }
 
-/** A flat filled chevron/arrowhead in the XZ plane (y=0), tip at +X — two tris with a notched tail. */
+/** Two slim chevrons in the XZ plane, pointing +X: read as a direction, never as a solid piece of something. */
 function chevronGeom(): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
-  const v = new Float32Array([
-    1.0, 0, 0.0, -0.5, 0, 0.7, -0.1, 0, 0.0, // upper wing
-    1.0, 0, 0.0, -0.1, 0, 0.0, -0.5, 0, -0.7, // lower wing
-  ]);
-  g.setAttribute('position', new THREE.BufferAttribute(v, 3));
-  g.computeVertexNormals();
+  const v: number[] = [];
+  const w = 0.2; // stroke width along X
+  for (const tip of [0.4, 1.0]) {
+    for (const side of [-1, 1]) {
+      const a = [tip, 0];
+      const b = [tip - 0.62, 0.8 * side];
+      v.push(a[0], 0, a[1], b[0], 0, b[1], b[0] - w, 0, b[1], a[0], 0, a[1], b[0] - w, 0, b[1], a[0] - w, 0, a[1]);
+    }
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
   return g;
 }

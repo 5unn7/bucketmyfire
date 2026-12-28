@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { sceneScale } from '../render/realScale';
-import { GROUND, MOUNTAIN, PRAIRIE, TERRAIN_TEX, WORLD3D } from '../config';
+import { GROUND, PRAIRIE, TERRAIN_TEX, WORLD3D } from '../config';
 import type { World } from '../World';
 import { bedrockTile, brushTile, TILE_SLOPE_RANGE, TILE_SPAN, type GroundTile } from '../world/groundTiles';
 import { loadAlbedo } from './pbrTextures';
+import { speciesRng } from './treeSpecies';
 
 /**
  * The realistic ground: height-blended texture splatting over real surface normals.
@@ -18,6 +19,7 @@ export type GroundLevel = 'low' | 'high';
 export interface GroundSurface {
   readonly level: GroundLevel;
   readonly shade: ForestShade;
+  readonly treeline: THREE.Vector2; // distance where planted trees thin out / are all gone
 }
 
 interface Dot {
@@ -37,8 +39,8 @@ export interface ForestShade {
 
 type Extent = Pick<World, 'sizeX' | 'sizeZ'>;
 
-export function createGroundSurface(world: Extent, level: GroundLevel): GroundSurface {
-  return { level, shade: createForestShade(world) };
+export function createGroundSurface(world: Extent, level: GroundLevel, treeView: number): GroundSurface {
+  return { level, shade: createForestShade(world), treeline: new THREE.Vector2(treeView * GROUND.canopy[0], treeView * GROUND.canopy[1]) };
 }
 
 function createForestShade(world: Extent): ForestShade {
@@ -108,12 +110,52 @@ function tileTexture(kind: 'brush' | 'bedrock', size: number): THREE.DataTexture
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
-  tex.anisotropy = 8;
+  tex.anisotropy = size > 512 ? 8 : 3; // phones pay for every extra tap
   tex.needsUpdate = true;
   tex.userData.shared = true;
   tiles.set(key, tex);
   return tex;
 }
+
+const NOISE_CELLS = 32; // noise cells across the tile
+let noise: THREE.DataTexture | null = null;
+
+/** Soft tileable noise, painted once: one read per lookup where the shader would otherwise work out twelve hashes. */
+function noiseTexture(): THREE.DataTexture {
+  if (noise) return noise;
+  const size = 256;
+  const data = new Uint8Array(size * size);
+  const octave = (cells: number, seed: number): ((u: number, v: number) => number) => {
+    const rnd = speciesRng(seed);
+    const lattice = Float32Array.from({ length: cells * cells }, () => rnd());
+    return (u, v) => {
+      const x = u * cells;
+      const y = v * cells;
+      const x0 = Math.floor(x);
+      const y0 = Math.floor(y);
+      const fx = (x - x0) ** 2 * (3 - 2 * (x - x0));
+      const fy = (y - y0) ** 2 * (3 - 2 * (y - y0));
+      const at = (i: number, j: number): number => lattice[((y0 + j) % cells) * cells + ((x0 + i) % cells)];
+      return (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy;
+    };
+  };
+  const a = octave(NOISE_CELLS, 0x51a7);
+  const b = octave(Math.round(NOISE_CELLS * 2.3), 0x51a8);
+  const c = octave(Math.round(NOISE_CELLS * 4.7), 0x51a9);
+  for (let j = 0, i = 0; j < size; j++) for (let k = 0; k < size; k++, i++) data[i] = 255 * (a(k / size, j / size) * 0.6 + b(k / size, j / size) * 0.3 + c(k / size, j / size) * 0.1);
+  noise = new THREE.DataTexture(data, size, size, THREE.RedFormat, THREE.UnsignedByteType);
+  noise.wrapS = noise.wrapT = THREE.RepeatWrapping;
+  noise.magFilter = THREE.LinearFilter;
+  noise.minFilter = THREE.LinearMipmapLinearFilter;
+  noise.generateMipmaps = true;
+  noise.needsUpdate = true;
+  noise.userData.shared = true;
+  return noise;
+}
+
+/** The terrain shader's `fbm2`, read from the tile. */
+export const NOISE_FBM = /* glsl */ `uniform sampler2D uNoise;
+        float fbm2(vec2 p){ return texture2D(uNoise, p * ${(1 / NOISE_CELLS).toFixed(5)}).r; }`;
 
 export function groundUniforms(g: GroundSurface, world: { sizeX: number; sizeZ: number; hasSnow: boolean; paved?: boolean }): Record<string, THREE.IUniform> {
   const col = (hex: number): THREE.IUniform => ({ value: new THREE.Color(hex) }); // sRGB hex → linear
@@ -121,10 +163,12 @@ export function groundUniforms(g: GroundSurface, world: { sizeX: number; sizeZ: 
   return {
     uBrush: { value: tileTexture('brush', size.brush) },
     uBedrock: { value: tileTexture('bedrock', size.bedrock) },
+    uNoise: { value: noiseTexture() },
     uShade: { value: g.shade.tex },
+    uTreeline: { value: g.treeline },
     uShadeInv: { value: new THREE.Vector2(1 / world.sizeX, 1 / world.sizeZ) },
-    uLitterTex: { value: loadAlbedo(TERRAIN_TEX.litter, 8) },
-    uGrainTex: { value: loadAlbedo(TERRAIN_TEX.rock, 8) },
+    uLitterTex: { value: loadAlbedo(TERRAIN_TEX.litter, g.level === 'high' ? 8 : 2) },
+    uGrainTex: { value: loadAlbedo(TERRAIN_TEX.rock, g.level === 'high' ? 8 : 2) },
     uGrassA: col(GROUND.grassA),
     uGrassB: col(GROUND.grassB),
     uShrubA: col(GROUND.shrubA),
@@ -144,7 +188,7 @@ export function groundUniforms(g: GroundSurface, world: { sizeX: number; sizeZ: 
 
 export const GROUND_PARS = /* glsl */ `
 uniform sampler2D uBrush, uBedrock, uShade, uLitterTex, uGrainTex;
-uniform vec2 uShadeInv;
+uniform vec2 uShadeInv, uTreeline;
 uniform vec3 uGrassA, uGrassB, uShrubA, uShrubB, uRockA, uRockB, uLichen, uSand, uSnow;
 uniform vec3 uCrops[${PRAIRIE.crops.length}];
 uniform vec3 uPrairieGrass, uGrid;
@@ -258,10 +302,11 @@ export function groundBody(level: GroundLevel): string {
   stone *= mix(0.4, 1.12, smoothstep(0.15, 0.55, rh)) * mix(1.0, clamp(grain, 0.4, 1.7), 0.55);
 
   // Forest too far away for trees: dark crowns and darker gaps, coarse enough not to shimmer.
-  float woods = uSnowOn * vCover.z * smoothstep(${f(MOUNTAIN.canopy[0])}, ${f(MOUNTAIN.canopy[1])}, distance(vTerrWorld, cameraPosition));
+  float woods = vCover.z * smoothstep(uTreeline.x, uTreeline.y, distance(vTerrWorld, cameraPosition));
   if (woods > 0.0) {
     float crowns = vnoise(gp * 0.14) * 0.6 + vnoise(gp * 0.05 + 3.1) * 0.4;
-    vec3 stand = mix(vec3(0.010, 0.020, 0.011), vec3(0.045, 0.075, 0.032), smoothstep(0.25, 0.8, crowns)) * mix(0.8, 1.25, macro);
+    vec3 stand = mix(vec3(0.016, 0.028, 0.013), vec3(0.085, 0.115, 0.042), smoothstep(0.25, 0.8, crowns)) * mix(0.8, 1.25, macro);
+    stand = mix(stand, stand * vec3(1.9, 1.35, 0.7), smoothstep(0.62, 0.78, ragged) * (1.0 - uSnowOn)); // birch and aspen among the spruce
     veg = mix(veg, stand, woods * smoothstep(0.18, 0.4, vCover.z + (ragged - 0.5) * 0.3));
   }
 

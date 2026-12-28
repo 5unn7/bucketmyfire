@@ -588,12 +588,13 @@ export const DROP_FX = {
 // brightest, so the priority drop zone reads at a glance. Pooled GPU meshes (vfx/FireHeadMarkers). ---
 export const FIREHEAD = {
   minHeat: 0.18, // a fire must be at least this hot (intensity×size) to mark a head (skip dying embers)
-  color: 0xffd24a, // hot amber-white — distinct from the green drop ring; reads as "the live head"
+  color: 0xffe2b0, // pale amber: distinct from the green drop ring and from the flames
   lead: 12, // how far downwind of the fire centre the chevron sits (units) at full size + full wind
-  sizeBase: 6, // chevron size (units) at size class 0
-  sizePerSize: 11, // + this × the fire's size class — a big blaze gets a bigger head marker
+  sizeBase: 5, // chevron size (units) at size class 0
+  sizePerSize: 5, // + this × the fire's size class — a big blaze gets a bigger head marker
   lift: 0.5, // height above the ground (avoid z-fight on slopes)
-  baseOpacity: 0.85, // peak opacity of the STRONGEST head
+  minShare: 0.6, // only heads at least this hot next to the strongest get a mark
+  baseOpacity: 0.6, // peak opacity of the STRONGEST head
   minOpacityFrac: 0.35, // a weaker head dims to this fraction of baseOpacity, so the MAIN head pops
   pulseHz: 2.0, // pulse rate (Hz) — a live, attention-drawing throb
   pulseDepth: 0.35, // how deep the pulse modulates opacity (0 = steady, 1 = full blink)
@@ -1314,13 +1315,14 @@ export const QUALITY = {
     // terrain/waterSegments TRIMMED in the load-perf pass: every terrain vertex + lake-disc edge samples
     // groundHeightAt (which loops all lakes/rivers) at BUILD time, so grid resolution drives boot cost O(n²).
     // Lower res = faster boot + fewer runtime verts, at a slightly softer carved shoreline.
+    // fill = gain on the light from the sky: low has no light probe (ENV) to lift its shadows, so it gets more.
     // treeViewDist = forest chunk cull radius (meshes/trees.ts). The fog now starts ~880-1050u out
     // (every SKY preset), so the old shared 480u cull stopped the forest in CLEAR AIR — a visible
     // treeless ring with bare hills beyond it. Med/high push the (cheap single-cone LOD) ring out
     // toward the fog; low keeps the original radius — its fill/draw budget is the tightest.
-    low: { name: 'low', dprCap: 1, shadows: false, shadowMapSize: 512, waterSegments: 88, terrainSegments: 128, bloom: 0, msaa: 0, treeViewDist: 480 }, // dprCap 1: low-end devices skip the ~2.5s startup jank of rendering at 2× before the watchdog steps down
-    med: { name: 'med', dprCap: 2, shadows: true, shadowMapSize: 1024, waterSegments: 128, terrainSegments: 168, bloom: 1, msaa: 0, treeViewDist: 720 },
-    high: { name: 'high', dprCap: 2, shadows: true, shadowMapSize: 2048, waterSegments: 160, terrainSegments: 208, bloom: 1, msaa: 4, treeViewDist: 860 },
+    low: { name: 'low', dprCap: 1, shadows: false, shadowMapSize: 512, waterSegments: 88, terrainSegments: 128, bloom: 0, msaa: 0, treeViewDist: 640, fill: 2.6 }, // dprCap 1: low-end devices skip the ~2.5s startup jank of rendering at 2× before the watchdog steps down
+    med: { name: 'med', dprCap: 2, shadows: true, shadowMapSize: 1024, waterSegments: 128, terrainSegments: 168, bloom: 1, msaa: 0, treeViewDist: 720, fill: 1.2 },
+    high: { name: 'high', dprCap: 2, shadows: true, shadowMapSize: 2048, waterSegments: 160, terrainSegments: 208, bloom: 1, msaa: 4, treeViewDist: 860, fill: 1.2 },
   },
   // Adaptive render-resolution watchdog (the only runtime lever — recompile-free).
   dpr: {
@@ -1331,6 +1333,8 @@ export const QUALITY = {
   downgradeMs: 22, // EMA frame-time (≈45fps) above which we're "over budget" → step DPR down
   upgradeMs: 15, // EMA frame-time (≈66fps) below which there's headroom → step DPR up
   downgradeWindowSec: 2.5, // sustained over-budget time before stepping DPR down
+  struggleMs: 36, // a low-tier phone slower than this (≈28fps)…
+  struggleSec: 12, // …for this long flies with the plain ground and trees from the next flight on
   emaAlpha: 0.08, // smoothing on the frame-time average
 } as const;
 
@@ -1428,7 +1432,6 @@ export const MOUNTAIN = {
   shadeSteps: [45, 90, 150, 230, 340, 490, 700, 980, 1350, 1850], // how far along it to look for a higher ridge
   shadeTop: 2, // steepest ridge line stored (rise over run)
   shadeTree: 0.55, // brightness of trees planted in shadow
-  canopy: [430, 900], // beyond the planted trees the ground itself takes on the dark, broken look of forest
   haze: 0.0002, // blue air per unit of distance at valley-floor height…
   hazeThin: 0.0011, // …thinning this fast with height, so peaks stand clear above it
   fog: [7200, 9600], // the last of the land fades out over this range
@@ -1493,6 +1496,7 @@ export const GROUND = {
   tileTexels: { low: { brush: 512, bedrock: 256 }, high: { brush: 1024, bedrock: 512 } }, // painted once at load
   shadeTexels: 1536, // resolution of the tree-shade map along the world's long side
   shadeSpread: 1.9, // shade radius as a multiple of the crown's collision radius
+  canopy: [0.6, 1.2], // ground takes on the dark, broken look of forest between these multiples of the tree view distance
   brushRelief: 0.55, // how strongly shrubs catch the light
   rockRelief: 0.6, // how strongly bedrock blocks and seams catch the light
   biomeHue: 0.22, // how far the biome map's own hue tints the vegetation (0 = none)

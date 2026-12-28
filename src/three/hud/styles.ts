@@ -112,6 +112,7 @@ const CSS = `
 .bmf-hud .dispatch, .bmf-hud .crew-bar{ display:none; width:max-content; min-width:min(170px,56vw); max-width:var(--dispatch-w);
   padding:7px 11px 8px; border-radius:var(--r-md); background:var(--panel); border:1px solid var(--stroke);
   box-shadow:var(--shadow); backdrop-filter:var(--blur); -webkit-backdrop-filter:var(--blur); }
+.bmf-hud .dispatch.slim{ min-width:0; }
 .bmf-hud .dispatch.show, .bmf-hud .crew-bar.show{ display:block; }
 
 /* ===== Caution annunciator — a persistent amber "heads up" under the strip. It pops EXPANDED (icon +
@@ -164,6 +165,16 @@ const CSS = `
     /* HUD text a step down (comms / caution / dispatch read off these tokens) */
     --fs-sm: 11px; --fs-body: 12px; --fs-meta: 10px;
   }
+}
+
+/* A phone on its side: the tapes stand clear of the aircraft, and the controls take less of the picture. */
+@media (max-height:480px) and (orientation:landscape){
+  .bmf-hud{ --tape-gap: clamp(92px, 15vw, 150px); --tape-scale: 0.66; --stick: clamp(96px, 27vh, 116px); --drop: clamp(72px, 21vh, 86px); }
+}
+
+/* Blurring the live 3D picture behind every panel costs a phone's graphics chip more than all the panels together. */
+@media (pointer:coarse){
+  .bmf-hud *:not(.keep-blur){ backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
 }
 
 /* HOLD TO START (hud/engineStart.ts): above the collective, under the thumb that will fly. A short landscape phone has no

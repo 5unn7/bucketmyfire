@@ -73,7 +73,7 @@ export class PhysicalSky {
         varying vec3 vDir;
         void main() {
           vDir = position;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww; // on the far plane
         }`,
       fragmentShader: /* glsl */ `
         varying vec3 vDir;
@@ -123,7 +123,7 @@ export class PhysicalSky {
     });
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1500, 48, 24), material);
     this.mesh.name = 'skyDome';
-    this.mesh.renderOrder = -1000;
+    this.mesh.renderOrder = 1000; // last of the solid things: only the pixels nothing covers are worked out
     this.mesh.frustumCulled = false;
   }
 

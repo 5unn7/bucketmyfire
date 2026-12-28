@@ -26,6 +26,7 @@ export interface QualitySettings {
   readonly bloom: number; // > 0 enables the post-fx composer; 0 = bare renderer (cheapest)
   readonly msaa: number; // composer multisample count (0 = none)
   readonly treeViewDist: number; // forest chunk cull radius (med/high reach toward the fog; low stays tight)
+  readonly fill: number; // gain on the sky light
 }
 
 export class QualityTier {
@@ -39,6 +40,7 @@ export class QualityTier {
   private emaMs = 16.7; // smoothed frame time
   private overSec = 0; // accumulated time spent over budget
   private underSec = 0; // accumulated time spent with headroom
+  private slowSec = 0; // accumulated time well under a playable rate
   private listener?: (dpr: number) => void;
 
   constructor(forced?: TierName) {
@@ -70,6 +72,14 @@ export class QualityTier {
     const ms = dt * 1000;
     this.emaMs += (ms - this.emaMs) * QUALITY.emaAlpha;
 
+    if (this.current.name === 'low') {
+      this.slowSec = Math.max(0, this.slowSec + (this.emaMs > QUALITY.struggleMs ? dt : -dt));
+      if (this.slowSec > QUALITY.struggleSec) {
+        this.slowSec = 0;
+        remember(STRUGGLED);
+      }
+    }
+
     if (this.dprMax <= this.dprMin) return; // no resolution headroom to adapt (e.g. a DPR-1 display)
 
     if (this.emaMs > QUALITY.downgradeMs) {
@@ -99,6 +109,25 @@ export class QualityTier {
     this.dpr = next;
     this.emaMs = 16.7; // reset so we re-measure at the new resolution before stepping again
     this.listener?.(next);
+  }
+}
+
+const STRUGGLED = 'bmf.fx.struggled';
+
+function remember(key: string): void {
+  try {
+    localStorage.setItem(key, '1');
+  } catch {
+    /* storage unavailable: the next flight starts from the same defaults */
+  }
+}
+
+/** True once this device has shown it can't fly the full low-tier look: later flights start plainer. */
+export function hasStruggled(): boolean {
+  try {
+    return localStorage.getItem(STRUGGLED) === '1';
+  } catch {
+    return false;
   }
 }
 

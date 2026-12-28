@@ -5,7 +5,7 @@ import { CLOUDS, EROSION, FOREST, MOUNTAIN, PRAIRIE, TERRAIN_TEX } from '../conf
 import { FrameContext } from '../render/FrameContext';
 import { loadAlbedo } from './pbrTextures';
 import type { ErosionField } from '../world/erosion';
-import { GROUND_PARS, groundBody, groundUniforms, type GroundSurface } from './groundSurface';
+import { GROUND_PARS, NOISE_FBM, groundBody, groundUniforms, type GroundSurface } from './groundSurface';
 
 /**
  * Procedural forest-floor terrain for the 3D world.
@@ -517,7 +517,7 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
           float a = h21(i), b = h21(i + vec2(1.0, 0.0)), c = h21(i + vec2(0.0, 1.0)), d = h21(i + vec2(1.0, 1.0));
           return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
         }
-        float fbm2(vec2 p){ return vnoise(p) * 0.6 + vnoise(p * 2.3 + 5.1) * 0.3 + vnoise(p * 4.7 + 9.2) * 0.1; }
+        ${ground ? NOISE_FBM : 'float fbm2(vec2 p){ return vnoise(p) * 0.6 + vnoise(p * 2.3 + 5.1) * 0.3 + vnoise(p * 4.7 + 9.2) * 0.1; }'}
         // Triplanar fbm: blend the three world-plane projections by the |normal| so the
         // pattern never stretches on a vertical face.
         float fbmTri(vec3 wp, vec3 bw, float s){
@@ -665,5 +665,5 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
     }
   };
   material.customProgramCacheKey = () =>
-    `bmf-terrain-detail-v7${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}${mountains ? '-ridge' : ''}`;
+    `bmf-terrain-detail-v8${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}${mountains ? '-ridge' : ''}`;
 }

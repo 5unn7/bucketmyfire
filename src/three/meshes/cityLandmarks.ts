@@ -137,7 +137,7 @@ function sails(from: THREE.Vector3, to: THREE.Vector3): THREE.Mesh {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setIndex(index);
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xf1f0ea, roughness: 0.75, side: THREE.DoubleSide }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xc9c8c2, roughness: 0.75, side: THREE.DoubleSide }));
   mesh.name = 'canada-place';
   mesh.castShadow = true;
   return mesh;

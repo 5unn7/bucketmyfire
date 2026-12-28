@@ -138,6 +138,8 @@ const _bellyAnchor = new THREE.Vector3(); // what the pendulum hangs from: over 
 type CrashCause = 'tree' | 'building' | 'impact' | 'airframe' | 'bridge' | 'collision';
 const _wreckVel = new THREE.Vector3();
 
+const OPEN_SHADE = new THREE.Color(0xb4cdea);
+
 export class Game {
   readonly scene = new THREE.Scene();
   private readonly chase: ChaseCamera;
@@ -313,6 +315,7 @@ export class Game {
   private readonly realSky: PhysicalSky | null; // scattering sky; null = the simple gradient
   private readonly skyUniforms: Record<string, THREE.IUniform>; // the dome's live colour uniforms
   private readonly hemi: THREE.HemisphereLight; // kept for the per-frame atmosphere writes
+  private readonly fill: number; // sky light, made up where the tier has no light probe
   private readonly treeViewDist: number; // per-tier forest cull radius (QUALITY.presets.treeViewDist)
   // B4 heat haze: a pooled list of the active fire crowns + heat, refreshed each frame and read
   // by the postfx HeatHaze pass (Composer.render). Pooled to maxActive so there's no per-frame
@@ -634,7 +637,9 @@ export class Game {
     this.mountains = !!this.world.raster && this.world.hasSnow;
     useMountainAir(this.mountains);
     if (this.mountains) this.heliSim.ceiling = MOUNTAIN.ceiling;
+    this.fill = tier.current.fill;
     applyAtmosphere(this.scene, this.sun, hemi, sky);
+    this.fillShadows();
     this.farFog();
     const skyLevel = fxLevel('sky', tier.current.name);
     this.realSky = skyLevel === 'off' ? null : new PhysicalSky(this.frame, sky.sunDir, skyLevel, this.world.city ? CITY.smoke : undefined);
@@ -670,7 +675,7 @@ export class Game {
     if (erosionLevel !== 'off' && !raster) this.erosion = buildErosion(this.world, mission.seed, erosionLevel);
     for (const m of forwardDepotMeshes) m.position.y += this.drawOffset(m.position.x, m.position.z); // seat on the DRAWN ground
     const groundLevel = fxLevel('ground', tier.current.name);
-    const ground = groundLevel === 'off' ? undefined : createGroundSurface(raster ? { sizeX: raster.half * 2, sizeZ: raster.half * 2 } : this.world, groundLevel);
+    const ground = groundLevel === 'off' ? undefined : createGroundSurface(raster ? { sizeX: raster.half * 2, sizeZ: raster.half * 2 } : this.world, groundLevel, tier.current.treeViewDist);
     const fireLevel = fxLevel('fire', tier.current.name);
     this.smoke = fireLevel === 'off' ? new SmokePlume(this.frame) : new SmokeColumns(this.frame, fireLevel);
     this.skyLights = { sun: this.sun, sky: hemi };
@@ -1366,6 +1371,12 @@ export class Game {
     });
     this.scene.add(this.snags.object);
     this.obstacles.add(this.snags.colliders);
+  }
+
+  /** Open shade is lit by blue sky, whatever the sun is doing. Med and high get most of that from the light probe. */
+  private fillShadows(): void {
+    this.hemi.color.lerp(OPEN_SHADE, Math.min(0.6, (this.fill - 1) * 0.4));
+    this.hemi.intensity *= this.fill;
   }
 
   /** In the mountains the land fades out much further off than the time-of-day presets say. */
@@ -2103,6 +2114,7 @@ export class Game {
         city && raw > 0.8 ? lerpPreset(SKY_PRESETS.dusk, NIGHTFALL, raw * 5 - 4, this.liveSky) :
         lerpPreset(SKY_PRESETS.golden, SKY_PRESETS.dusk, t, this.liveSky);
       applyAtmosphereLive(this.scene, this.sun, this.hemi, p);
+      this.fillShadows();
       this.farFog();
       this.sunOffset.copy(p.sunDir).multiplyScalar(SUN_DISTANCE);
       if (!this.realSky) {
@@ -2319,6 +2331,7 @@ export class Game {
         const hx = f.x + wux * lead;
         const hz = f.z + wuz * lead;
         const rel = maxHeat > 0 ? heat / maxHeat : 1;
+        if (rel < FIREHEAD.minShare) continue;
         const opacity = FIREHEAD.baseOpacity * (FIREHEAD.minOpacityFrac + (1 - FIREHEAD.minOpacityFrac) * rel) * pulse;
         this.fireHeads.show(shown, hx, hz, this.world.groundHeightAt(hx, hz) + this.drawOffset(hx, hz), wux, wuz, f.size, opacity);
         shown++;
