@@ -155,7 +155,7 @@ function* roadMesh(world: World, cx: number, cz: number, step: number, drawn: (x
         const fx = r.x + r.nx * e * out;
         const fz = r.z + r.nz * e * out;
         const c = world.cityAt(r.x, r.z) > 0.5 ? concrete : bank.lerpColors(earth, rock, Math.min(1, gap / 4)); // a tall one is a wall of the hill's own rock
-        const shade = 0.72 + 0.45 * Math.abs((Math.sin(x * 7.1 + z * 31.7) * 9371.3) % 1);
+        const shade = 0.65 + 0.55 * Math.abs((Math.sin(x * 7.1 + z * 31.7) * 9371.3) % 1);
         const now: [number, number] = [vertex(x, y, z, c, shade, 0, 0, 0), vertex(fx, Math.min(y, drawn(fx, fz)) - 0.6, fz, c, shade * 0.8, 0, 0, 0)];
         if (last && Math.max(gap, lastGap) > STREAMED.roadLift + 0.1) {
           const [a, b] = last;

@@ -1402,7 +1402,7 @@ export const STREAMED = {
   townFar: 2100,
   roadStep: 6, // spacing of a road's cross-sections
   roadLift: 0.3,
-  roadBank: { tilt: 0.22, spread: 0.55, earth: 0x565043, rock: 0x8f8775, concrete: 0x86847d }, // steepest lean across a road; how far its bank reaches out per unit of height
+  roadBank: { tilt: 0.22, spread: 0.55, earth: 0x565043, rock: 0x625d52, concrete: 0x86847d }, // steepest lean across a road; how far its bank reaches out per unit of height
   asphalt: 0x4c4c4e,
   firstLook: 900, // land and city stand at least this far out before the loading screen lifts
   firstRidges: 4500, // and the mountains behind them at least this far
