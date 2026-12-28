@@ -101,7 +101,7 @@ export class EndScreen {
     const d = s.debrief;
     // A crash isn't a tactical "mission failed" — you wrecked the aircraft. Read that true at a glance;
     // every other loss (fire/fuel/community/time) is MISSION FAILED.
-    const crashed = d?.cause === 'tree' || d?.cause === 'impact' || d?.cause === 'airframe' || d?.cause === 'bridge';
+    const crashed = d?.cause === 'tree' || d?.cause === 'building' || d?.cause === 'impact' || d?.cause === 'airframe' || d?.cause === 'bridge';
     // The HEADER: the OUTCOME is the hero headline (MISSION COMPLETE / FAILED / AIRFRAME LOST), with the
     // mission NAME demoted to a quiet eyebrow above it and a place / "Mission N / total" line below — so
     // the result reads at a glance while the run's identity still frames it.
@@ -148,6 +148,9 @@ export class EndScreen {
       switch (d?.cause) {
         case 'tree':
           sub = 'You put it into the trees. You might want to avoid that.';
+          break;
+        case 'building':
+          sub = 'You flew it into a building. Give them a rotor and a half of room.';
           break;
         case 'impact':
           sub = 'Came in too hard. That was a rough landing, even for you.';

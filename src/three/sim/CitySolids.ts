@@ -12,7 +12,6 @@ interface Solid {
   deck: boolean;
   /** Set until first asked for: heights are above this ground, which is slow to read for 94,000 buildings at once. */
   at?: { x: number; z: number };
-  step?: number; // overrides CITY.solid.step
 }
 
 export interface Push {
@@ -59,7 +58,7 @@ export class CitySolids {
 
   /** A house standing on the ground, `tall` high. Returns what to call when it burns down. */
   house(x: number, z: number, along: number, across: number, yaw: number, tall: number): () => void {
-    const s: Solid = { pts: corners(x, z, along, across, Math.cos(yaw), -Math.sin(yaw)), lo: -Infinity, hi: tall, deck: false, at: { x, z }, step: CITY.solid.houseStep };
+    const s: Solid = { pts: corners(x, z, along, across, Math.cos(yaw), -Math.sin(yaw)), lo: -Infinity, hi: tall, deck: false, at: { x, z } };
     this.put(s);
     return () => (s.hi = -Infinity);
   }
@@ -67,7 +66,7 @@ export class CitySolids {
   /** The roof or road deck an aircraft at height `y` would come down on here, or null. */
   roofUnder(x: number, z: number, y: number): number | null {
     let top: number | null = null;
-    for (const s of this.near(x, z)) if (s.hi <= y + (s.step ?? CITY.solid.step) && (top === null || s.hi > top) && gap(s.pts, x, z).inside) top = s.hi;
+    for (const s of this.near(x, z)) if (s.hi <= y + CITY.solid.step && (top === null || s.hi > top) && gap(s.pts, x, z).inside) top = s.hi;
     return top;
   }
 
@@ -75,7 +74,7 @@ export class CitySolids {
   wall(x: number, y: number, z: number, r: number, tall: number): Push | null {
     let worst: Push | null = null;
     this.around(x, z, r, (s) => {
-      if (s.hi <= y + (s.step ?? CITY.solid.step) || s.lo >= y + tall) return;
+      if (s.hi <= y + CITY.solid.step || s.lo >= y + tall) return;
       const g = gap(s.pts, x, z);
       const depth = g.inside ? r + g.d : r - g.d;
       if (depth > 0 && (!worst || depth > worst.depth)) worst = { nx: g.nx, nz: g.nz, depth };
@@ -83,7 +82,19 @@ export class CitySolids {
     return worst;
   }
 
-  /** Keep an aircraft out of the walls. Returns the speed of the blow, 0 if it touched nothing. */
+  /** Is any part of a flying aircraft with its skids at `y` against a building? The blades reach further than the cabin, but higher up. */
+  touched(x: number, y: number, z: number): boolean {
+    const { rotor, rotorLow, body, step, tall } = CITY.solid;
+    let hit = false;
+    this.around(x, z, rotor, (s) => {
+      if (hit || s.hi <= y + step || s.lo >= y + tall) return;
+      const g = gap(s.pts, x, z);
+      hit = g.inside || g.d < body || (g.d < rotor && s.hi > y + rotorLow);
+    });
+    return hit;
+  }
+
+  /** Keep a falling wreck out of the walls. Returns the speed of the blow, 0 if it touched nothing. */
   collide(craft: { position: { x: number; y: number; z: number }; hitWall(nx: number, nz: number, depth: number, bounce: number): number }): number {
     const { radius, tall, bounce } = CITY.solid;
     const p = craft.position;

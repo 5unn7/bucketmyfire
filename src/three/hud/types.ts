@@ -81,7 +81,7 @@ export interface HudState {
     breakdown?: ScoreBreakdown; // line-itemed score + grade (absent on a crash → plain score shown)
     // Why the run ended in failure → picks the blunt, cause-specific banner sub-line (so a crash
     // doesn't read "the fire won"). Set on a loss; ignored on a win. 'fire' is the catch-all.
-    cause?: 'tree' | 'impact' | 'airframe' | 'bridge' | 'fuel' | 'casualty' | 'timeout' | 'structures' | 'fire';
+    cause?: 'tree' | 'building' | 'impact' | 'airframe' | 'bridge' | 'fuel' | 'casualty' | 'timeout' | 'structures' | 'fire';
   };
   // Aircraft whose campaign gate this WIN just crossed — drives the end-screen "NEW AIRCRAFT
   // UNLOCKED" callout (the progression payoff, otherwise invisible until the menu). Empty/undefined

@@ -14,6 +14,7 @@ export interface Stop {
   z: number;
   y?: number; // gates hang in the air, rooftops stand above the street
   facing?: number; // gates: heading through it
+  pad?: boolean; // on a base's own helipad
   label: string;
 }
 
@@ -31,6 +32,7 @@ export interface Place {
   x: number;
   z: number;
   base: boolean;
+  pad?: boolean; // a concrete pad, which needs no painted ring
 }
 
 /** What the board needs to know about the land. */
@@ -222,7 +224,7 @@ export class JobBoard {
     if (!to) return null;
     const stops: Stop[] = [
       { kind: 'land', x: from.x, z: from.z, y: from.y, label: from.y !== undefined ? 'Land on the roof and pick up the patient' : 'Land and pick up the patient' },
-      { kind: 'land', x: to.x, z: to.z, label: `Fly the patient to ${to.name}` },
+      { kind: 'land', x: to.x, z: to.z, pad: to.pad, label: `Fly the patient to ${to.name}` },
     ];
     return { kind: 'medevac', title: from.title, call: from.call, stops, pay: this.price('medevac', f, stops), limit: this.limit(f, stops) };
   }
@@ -275,8 +277,8 @@ export class JobBoard {
     const to = from && this.place(from, J.near);
     if (!from || !to || far(from, f) > J.far || far(from, to) > J.far * 1.6) return null;
     const stops: Stop[] = [
-      { kind: 'land', x: from.x, z: from.z, label: `Load up at ${from.name}` },
-      { kind: 'land', x: to.x, z: to.z, label: `Deliver to ${to.name}` },
+      { kind: 'land', x: from.x, z: from.z, pad: from.pad, label: `Load up at ${from.name}` },
+      { kind: 'land', x: to.x, z: to.z, pad: to.pad, label: `Deliver to ${to.name}` },
     ];
     return { kind: 'supply', title: `Supplies for ${to.name}`, call: `${to.name} is short on supplies. Load up at ${from.name} and run them over.`, stops, pay: this.price('supply', f, stops), limit: this.limit(f, stops) };
   }

@@ -8,7 +8,7 @@ import { createCityTraffic } from './meshes/cityTraffic';
 import { CitySolids } from './sim/CitySolids';
 import { createCargoNet, createStretcher } from './meshes/jobGear';
 import { jobLand } from './roam/jobLand';
-import { getCity } from './maps/cityData';
+import { getCity, type CityData } from './maps/cityData';
 import { createSurveyedTown } from './meshes/surveyedTown';
 import { buildErosion, type ErosionField } from './world/erosion';
 import { fxLevel, type FxLevel } from './render/fxSettings';
@@ -135,7 +135,7 @@ const _bellyAnchor = new THREE.Vector3(); // what the pendulum hangs from: over 
  * drop / fire-spread game logic, trails the camera, and syncs the HUD. All the
  * "feel" math lives in the sim modules so Game.ts stays "draw + rules".
  */
-type CrashCause = 'tree' | 'impact' | 'airframe' | 'bridge' | 'collision';
+type CrashCause = 'tree' | 'building' | 'impact' | 'airframe' | 'bridge' | 'collision';
 const _wreckVel = new THREE.Vector3();
 
 export class Game {
@@ -306,6 +306,8 @@ export class Game {
   private readonly liveSky = makeLerpedSky(); // the reused lerp snapshot (zero per-frame alloc)
   // Every building, and in a city its bridges.
   private solids = new CitySolids({ buildings: [], decks: [] }, (x, z) => this.world.groundHeightAt(x, z));
+  private city: Pick<CityData, 'buildings' | 'decks'> | null = null; // real buildings, less those that made way for our bases
+  private homeFall: (() => void) | null = null; // the home hangar burned down
   private roofY: number | null = null; // the roof or bridge deck under the aircraft
   private readonly underPass: { from: { x: number; z: number } | null; rest: number } = { from: null, rest: 0 };
   private readonly realSky: PhysicalSky | null; // scattering sky; null = the simple gradient
@@ -480,7 +482,7 @@ export class Game {
 
     // Home cold-start helipad: a flat pad on cleared ground just off the home depot building (which sits
     // AT the home base XZ). Resolved first because the cold start (below) parks the airframe on it.
-    this.helipadXZ = this.depotXZ ? this.findHelipadSpot(this.depotXZ) : null;
+    this.helipadXZ = this.depotXZ ? this.findHelipadSpot(this.depotXZ, 0) : null;
 
     // Every base (home + the three forward refuel pads) gets a helipad you can set down on, registered in
     // `landingPads` so `landingFloorAt` eases the flight floor to skids height there (a real touchdown, not
@@ -496,7 +498,7 @@ export class Game {
     for (let i = 0; i < bases.length; i++) {
       const b = bases[i];
       const isHome = i === 0;
-      const pad = isHome ? this.helipadXZ : this.findHelipadSpot({ x: b.x, z: b.z });
+      const pad = isHome ? this.helipadXZ : this.findHelipadSpot({ x: b.x, z: b.z }, i * 1.7);
       if (!pad) continue;
       const padY = this.world.groundHeightAt(pad.x, pad.z); // the pad sits at — and grades the ground TO — this height
       const padMesh = (buildings !== 'off' && createRealPad(7, this.frame.uWind)) || createHelipad();
@@ -534,6 +536,17 @@ export class Game {
         this.landingPads.push({ x: z.x, z: z.z });
       }
     }
+
+    const whole = getCity(this.world.regionId);
+    // The bases are ours, not the data's: whatever really stands there gives way to the pad and hangar.
+    const yards = [...this.landingPads, ...this.world.bases()];
+    this.city = whole && { decks: whole.decks, buildings: whole.buildings.filter((b) => yards.every((p) => Math.hypot(b.x - p.x, b.z - p.z) > b.r + CITY.yard)) };
+    if (this.city) this.solids = new CitySolids(this.city, (x, z) => Math.max(this.world.groundHeightAt(x, z), (this.world.waterLevelAt(x, z) ?? -Infinity) + CITY.pier));
+    // Hangar and fuel tank of every base, before anyone is put in the air beside one.
+    bases.forEach((b, i) => {
+      const fall = this.solidBase(b.x, b.z, i * (i ? 1.7 : 1.3));
+      if (i === 0) this.homeFall = fall;
+    });
 
     // HOME beacon: a persistent green marker over the home helipad in EVERY mission, so "where's
     // home / the fuel pump" is always obvious from the air. Crew missions already render this via the
@@ -694,12 +707,8 @@ export class Game {
       const extent = { sizeX: raster.half * 2, sizeZ: raster.half * 2, hasSnow: this.world.hasSnow, mountains: this.mountains, paved: !!this.world.city };
       const groundMat = createTerrainMaterial(extent, this.frame, burn, grain, undefined, ground);
       const land = createStreamedGround(this.world, this.scene, groundMat, waterMat, nearShape(this.mountains));
-      const whole = getCity(this.world.regionId);
-      // The bases are ours, not the data's: whatever really stands there gives way to the pad and hangar.
-      const yards = [...this.landingPads, ...this.world.bases()];
-      const city = whole && { decks: whole.decks, buildings: whole.buildings.filter((b) => yards.every((p) => Math.hypot(b.x - p.x, b.z - p.z) > b.r + CITY.yard)) };
-      if (city) this.solids = new CitySolids(city, (x, z) => Math.max(this.world.groundHeightAt(x, z), (this.world.waterLevelAt(x, z) ?? -Infinity) + CITY.pier));
-      const town = createSurveyedTown(this.world, this.scene, buildings, this.landingPads.map((p) => ({ x: p.x, z: p.z, r: SETTLEMENT3D.padClear })), this.solids);
+      const city = this.city;
+      const town = createSurveyedTown(this.world, this.scene, buildings, [...this.landingPads, ...bases].map((p) => ({ x: p.x, z: p.z, r: SETTLEMENT3D.padClear })), this.solids);
       const eye = (): { x: number; z: number } => this.chase?.camera.position ?? this.heliSim.position;
       this.streamers.push((ms) => land.update(eye().x, eye().z, ms), (ms) => town.update(eye().x, eye().z, ms));
       land.update(this.heliSim.position.x, this.heliSim.position.z, 120); // the ground under the first frame
@@ -784,7 +793,7 @@ export class Game {
         });
         if (buildings !== 'off' && this.world.prairieAt(s.x, s.z) > 0.6) {
           this.deferredBuild.push(() => {
-            const g = createElevator(this.world, s, avoid, this.drawOffset);
+            const g = createElevator(this.world, s, avoid, this.drawOffset, undefined, this.solids);
             if (g) {
               this.scene.add(g);
               ground?.shade.wear(g.userData.sites.map((p: { x: number; z: number }) => ({ ...p, radius: 13 })));
@@ -800,7 +809,7 @@ export class Game {
       if (this.world.prairieAt(s.x, s.z) <= 0.6) continue;
       this.deferredBuild.push(() => {
         const houses = raster!.buildings.filter(([x, z]) => Math.hypot(x - s.x, z - s.z) < 560).map(([x, z, len]) => ({ x, z, r: len / 2 + 4 }));
-        const g = createElevator(this.world, s, [...houses, ...bridgeSites.map((b) => ({ x: b.x, z: b.z, r: 90 }))], this.drawOffset, [70, 540]);
+        const g = createElevator(this.world, s, [...houses, ...bridgeSites.map((b) => ({ x: b.x, z: b.z, r: 90 }))], this.drawOffset, [70, 540], this.solids);
         if (g) this.scene.add(g);
         return true;
       });
@@ -1050,8 +1059,8 @@ export class Game {
     });
     this.structures.list.forEach((s, i) => {
       const m = createStructure(s.kind, s.id + 1, buildings); // +1 so id 0 still seeds varied geometry
-      const size = STRUCTURES.cabinSize * sceneScale().cabin;
-      if (s.kind !== 'depot') this.structFall[i] = this.solids.house(s.x, s.z, size * 1.1, size * 0.9, i * 1.3, size * (1.15 + STRUCTURES.roofRiseFactor * 0.8));
+      const fall = s.kind === 'depot' ? this.homeFall : this.solidCabin(s.x, s.z, i * 1.3);
+      if (fall) this.structFall[i] = fall;
       m.group.position.set(s.x, s.y + this.drawOffset(s.x, s.z), s.z); // seat on the DRAWN ground
       m.group.rotation.y = i * 1.3; // deterministic per-index yaw for variety
       this.scene.add(m.group);
@@ -1072,6 +1081,8 @@ export class Game {
       const m = createStructure(b.kind, 9000 + i, buildings);
       m.group.position.set(b.x, this.world.groundHeightAt(b.x, b.z) + this.drawOffset(b.x, b.z), b.z);
       m.group.rotation.y = (b.rotationDeg * Math.PI) / 180;
+      if (b.kind === 'depot') this.solidBase(b.x, b.z, m.group.rotation.y);
+      else this.solidCabin(b.x, b.z, m.group.rotation.y);
       this.scene.add(m.group);
     });
 
@@ -2692,7 +2703,7 @@ export class Game {
   /** Free roam: build the mode once the world and the HUD exist. */
   private startRoam(savings: Savings): void {
     const w = this.world;
-    const land = jobLand(w, getCity(w.regionId), this.solids);
+    const land = jobLand(w, this.city, this.solids, this.landingPads);
     this.roam = new RoamMode(land, Math.random, savings, MAPGEO.realUnitsPerKm);
     this.cargo = createCargoNet();
     this.stretcher = createStretcher();
@@ -3045,7 +3056,7 @@ export class Game {
    * from the signals (dry tank → fuel, a structure past the protect line → structures). 'fire' is the
    * catch-all (e.g. a timeout, or a structures-min loss with everything still standing).
    */
-  private failCause(): 'tree' | 'impact' | 'airframe' | 'bridge' | 'fuel' | 'casualty' | 'timeout' | 'structures' | 'fire' {
+  private failCause(): 'tree' | 'building' | 'impact' | 'airframe' | 'bridge' | 'fuel' | 'casualty' | 'timeout' | 'structures' | 'fire' {
     if (this.crashed) return this.crashCause === 'collision' ? 'impact' : (this.crashCause ?? 'airframe'); // a crash isn't a mission-rule loss
     if (this.fuelLost) return 'fuel'; // universal dry-tank loss (latched Game-level, runtime may not have failed)
     // Otherwise map the constraint that actually latched (precise — not a re-guess from signals).
@@ -3103,12 +3114,12 @@ export class Game {
     const SLOTS = 12; // candidate angles swept around the ring
     const GOLDEN = 2.399963; // golden-angle step (rad) → a low-collision sweep, client-ordered from `base`
     let best = { x: pad.x + Math.cos(base) * R, z: pad.z + Math.sin(base) * R };
-    if (occ.length === 0) return best; // no peers known → the deterministic base slot is enough
     let bestClear = -Infinity;
     for (let i = 0; i < SLOTS; i++) {
       const ang = base + i * GOLDEN;
       const x = pad.x + Math.cos(ang) * R;
       const z = pad.z + Math.sin(ang) * R;
+      if (this.solids.top(x, z, 9) > -Infinity) continue; // beside the hangar
       let clear = Infinity;
       for (const o of occ) clear = Math.min(clear, Math.hypot(o.x - x, o.z - z));
       if (clear >= FFA.collideRadius * 1.5) return { x, z }; // first comfortably-clear slot wins
@@ -3211,7 +3222,7 @@ export class Game {
     this.audio.playCrash('strike');
     this.hud.pushComms(
       'warning',
-      cause === 'tree' ? 'Mayday! Rotor strike! Going down!' : cause === 'bridge' ? 'Clipped it. Mayday, going in!' : cause === 'collision' ? 'Mid-air! We tangled with another ship, going down!' : 'Mayday! She’s coming apart. Going down!',
+      cause === 'tree' ? 'Mayday! Rotor strike! Going down!' : cause === 'bridge' || cause === 'building' ? 'Clipped it. Mayday, going in!' : cause === 'collision' ? 'Mid-air! We tangled with another ship, going down!' : 'Mayday! She’s coming apart. Going down!',
       'alert',
     );
     this.audio.playSquelch('alert');
@@ -3363,14 +3374,12 @@ export class Game {
     return Math.max(this.obstacles.heightAt(x, z), this.solids.roofUnder(x, z, this.heliSim.position.y) ?? -Infinity);
   }
 
-  /** Buildings and bridges are solid: a brush knocks you off, a wall at speed is a crash. Flying under a bridge is a stunt. */
+  /** Buildings and bridges are solid: touching one with any part of the aircraft is a crash, however slowly. Flying under a bridge is a stunt. */
   private hitCity(dt: number): void {
     const S = CITY.solid;
     const p = this.heliSim.position;
     if (this.solids.clipped(p.x, p.y, p.z, S.tall)) return this.goDown('bridge');
-    const blow = this.solids.collide(this.heliSim);
-    if (blow > 2) this.chase.kick(CAMERA.kickLanding * Math.min(1, blow / 20));
-    this.heliSim.landingImpact = Math.max(this.heliSim.landingImpact, blow);
+    if (this.ffaInvuln <= 0 && this.solids.touched(p.x, p.y, p.z)) return this.wreck('building');
     const pass = this.underPass;
     pass.rest -= dt;
     if (this.solids.underBridge(p.x, p.y, p.z)) pass.from ??= { x: p.x, z: p.z };
@@ -3392,11 +3401,12 @@ export class Game {
     return ((this.world.groundHeightAt(p.x + vx * reach, p.z + vz * reach) - this.world.groundHeightAt(p.x, p.z)) / reach) * speed;
   }
 
-  /** Will the present track run into the ground ahead within a few seconds? */
+  /** Will the present track run into the ground or a building ahead within a few seconds? */
   private hillAhead(): boolean {
     const { position: p, speed, vertSpeed } = this.heliSim;
     if (speed < 12) return false;
     const [vx, vz] = this.heliSim.track;
+    if (this.solids.touched(p.x + vx * speed, p.y + vertSpeed, p.z + vz * speed)) return true; // a wall, one second off
     for (const s of this.mountains ? MOUNTAIN.warnSeconds : CRASH.warnSeconds) {
       const y = p.y + Math.max(vertSpeed, 0) * s;
       if (this.world.groundHeightAt(p.x + vx * speed * s, p.z + vz * speed * s) > y) return true;
@@ -3461,8 +3471,7 @@ export class Game {
       this.hud.pushComms('warning', 'Hard impact! Airframe critical. Set down at a base to repair.', 'alert');
       this.audio.playSquelch('alert');
     } else {
-      const inAir = this.heliSim.agl > 2; // a wall, not the ground
-      const text = inAir ? 'You clipped a building. Give it more room.' : lost > 0.15 ? 'Heavy landing. Airframe damage taken.' : 'Hard landing. Ease the descent on touchdown.';
+      const text = lost > 0.15 ? 'Heavy landing. Airframe damage taken.' : 'Hard landing. Ease the descent on touchdown.';
       this.hud.pushComms('warning', text, 'warn');
       this.audio.playSquelch('warn');
     }
@@ -3619,7 +3628,7 @@ export class Game {
    * flattest dry candidate, BIASED onto the lake-facing shore. The parked heli faces OUT over the
    * base's scoop lake (the water it scoops from), so a cold-start lift-off points at open water.
    */
-  private findHelipadSpot(depot: { x: number; z: number }): { x: number; z: number; yaw: number } {
+  private findHelipadSpot(depot: { x: number; z: number }, facing: number): { x: number; z: number; yaw: number } {
     const roadClear = 10; // keep the ~7u-radius deck this far off a road centreline
     // The base sits on the shore of its scoop lake — find that lake (nearest to the depot) so the deck
     // can sit on its shore and the nose can point at the water. Null only on a (theoretical) lakeless map.
@@ -3634,15 +3643,18 @@ export class Game {
     }
     let best: { x: number; z: number; yaw: number } | null = null;
     let bestScore = -Infinity;
-    // Two rings inside the 34u cleared yard: the outer is the nominal offset, the inner gives the
-    // search room to step OFF a road that grazes the yard (the home base is the road network's root,
-    // so a highway leaves right past it — without this the deck can land square on the carriageway).
-    for (const R of [16, 12]) {
+    // Rings inside the cleared yard: the nominal offset, then wider ones to step off a road that grazes the yard (the
+    // home base is the road network's root, so a highway leaves right past it).
+    const yard = new CitySolids({ buildings: [], decks: [] }, () => 0);
+    this.solidBase(depot.x, depot.z, facing, yard);
+    for (const R of HELIPAD.fromHangar) {
+      if (best && this.world.distanceToRoad(best.x, best.z) >= roadClear) break;
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
         const x = depot.x + Math.cos(a) * R;
         const z = depot.z + Math.sin(a) * R;
         if (this.world.isOverWater(x, z)) continue; // a pad in the lake is no good
+        if (yard.top(x, z, HELIPAD.hangarRoom) > -Infinity) continue; // room for tail and blades beside the hangar
         // Keep the deck clear of the carriageway: a strong penalty inside `roadClear` so a truly
         // clear candidate always wins, but if a road hugs the whole yard we still pick the least-bad.
         const dRoad = this.world.distanceToRoad(x, z);
@@ -3661,6 +3673,19 @@ export class Game {
       }
     }
     return best ?? { x: depot.x, z: depot.z, yaw: 0 };
+  }
+
+  /** A base's hangar and fuel tank, as `airBase` draws them, made solid. Returns what to call when it burns down. */
+  private solidBase(x: number, z: number, yaw: number, into = this.solids): () => void {
+    const s = STRUCTURES.depotSize * sceneScale().depot;
+    const tank = s * 1.78;
+    const parts = [into.house(x, z, s * 1.1, s * 0.8, yaw, s * 0.93), into.house(x + Math.cos(yaw) * tank, z - Math.sin(yaw) * tank, s * 0.35, s * 0.64, yaw, s * 0.5)];
+    return () => parts.forEach((fall) => fall());
+  }
+
+  private solidCabin(x: number, z: number, yaw: number): () => void {
+    const s = STRUCTURES.cabinSize * sceneScale().cabin;
+    return this.solids.house(x, z, s * 1.1, s * 0.9, yaw, s * (1.15 + STRUCTURES.roofRiseFactor * 0.8));
   }
 
   /** True when the heli is set DOWN (skids down, stopped) on the home-base pad — the re-rig spot. */
@@ -3765,7 +3790,7 @@ export class Game {
     // the nominal point (0 for the nominal itself) — so the nominal is judged on the SAME terms and a
     // nominal that landed ON a road loses to a shoulder spot instead of winning the tie by default.
     const score = (x: number, z: number, rr: number): number => {
-      if (this.world.isOverWater(x, z)) return -Infinity;
+      if (this.world.isOverWater(x, z) || this.solids.top(x, z, SETTLEMENT3D.padClear) > -Infinity) return -Infinity;
       const dRoad = this.world.distanceToRoad(x, z);
       const roadPenalty = dRoad < roadClear ? (roadClear - dRoad) * 8 : 0; // steep inside the keep-clear band
       return -this.world.slopeAt(x, z) * 40 - rr * 0.1 - roadPenalty; // flat, near nominal, off-road
@@ -3776,7 +3801,8 @@ export class Game {
       const a = (i / 12) * Math.PI * 2;
       // A third, wider ring gives the search room to actually clear a road running through the nominal
       // point (the inner rings can all still be on the carriageway when the LZ is sited right on it).
-      for (const rr of [R * 0.5, R, R * 1.6]) {
+      // Wider still only when buildings or water fill all of that.
+      for (const rr of [R * 0.5, R, R * 1.6, ...(bestScore === -Infinity ? [R * 2.4, R * 3.4, R * 4.6] : [])]) {
         const x = cx + Math.cos(a) * rr;
         const z = cz + Math.sin(a) * rr;
         const s = score(x, z, rr);
@@ -3798,8 +3824,7 @@ export class Game {
    */
   private landingFloorAt(x: number, z: number): number {
     this.roofY = this.solids.roofUnder(x, z, this.heliSim?.position.y ?? Infinity) ?? null;
-    const ground = this.world.flightFloorAt(x, z);
-    const real = this.roofY === null ? ground : Math.max(ground, this.roofY + FLIGHT.landClearance);
+    const real = this.world.flightFloorAt(x, z);
     let floor = real;
     for (const pad of this.landingPads) {
       const d = Math.hypot(x - pad.x, z - pad.z);
@@ -3810,7 +3835,7 @@ export class Game {
       const eased = Math.min(real, padFloor + (real - padFloor) * s);
       if (eased < floor) floor = eased;
     }
-    return floor;
+    return this.roofY === null ? floor : Math.max(floor, this.roofY + FLIGHT.landClearance); // a roof beside a pad still holds you up
   }
 
   /**

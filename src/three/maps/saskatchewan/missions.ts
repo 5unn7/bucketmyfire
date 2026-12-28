@@ -179,7 +179,7 @@ export const missions: MissionDef[] = [
     fuel: false,
     payload: 'torch',
     fires: [{ at: 'line', community: 'base', offset: 270, length: 150, size: 'large' }],
-    controlLine: { community: 'base', offset: 150, bearingDeg: 280, length: 320, points: 10 },
+    controlLine: { community: 'base', offset: 200, bearingDeg: 280, length: 320, points: 10 },
     structures: { depot: true, groups: [{ community: 'base', cabins: 4 }] },
     objectives: [{ kind: 'backburn', n: 10, label: 'Light all ten markers' }],
     fails: [

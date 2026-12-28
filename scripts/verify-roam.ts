@@ -124,6 +124,14 @@ for (const id of ROAM_MAPS) {
   check(ms / steps < 0.05, `wall check costs ${(ms / steps * 1000).toFixed(1)} microseconds a frame`);
   const roofs = jobLand(w, city, solids).roofs!;
   check(roofs.length > 60 && roofs.every((r) => solids.roofUnder(r.x, r.z, r.y + 1) === r.y && !solids.wall(r.x, r.y, r.z, S.radius, S.tall)), `${roofs.length} tower roofs have clear room to land`);
+  // However slowly it drifts in: open air a rotor and a half away, a strike once the blades reach the wall, and none while standing on the roof.
+  const shy = towers.filter((b) => {
+    const y = w.groundHeightAt(b.x, b.z) + 25;
+    let d = b.r + 40;
+    while (d > 0 && !solids.touched(b.x + d, y, b.z)) d -= 0.5;
+    return d <= 0 || !solids.wall(b.x + d, y, b.z, S.rotor + 0.1, S.tall);
+  });
+  check(shy.length === 0 && roofs.every((r) => !solids.touched(r.x, r.y, r.z)), `the lightest touch of a tower counts, landing on one does not`);
   const lions = city.decks.filter((d) => /Lions Gate/.test(d.name)).sort((p, q) => q.pts.length - p.pts.length)[0];
   const mid = Math.floor(lions.pts.length / 6) * 3;
   const over = Array.from({ length: lions.pts.length / 3 }, (_, i) => i * 3).filter((i) => w.isOverWater(lions.pts[i], lions.pts[i + 2]));
