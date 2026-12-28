@@ -16,7 +16,7 @@ export interface RoamHooks {
 
 /** Free roam's corner of the cockpit: money, the call on the radio or the job being flown, the stunt pot, and the workshop at a base. */
 export class RoamPanel {
-  private readonly cash = el('div', { fontSize: FS.display, fontWeight: FW.heavy, color: UI.menu, lineHeight: '1' });
+  private readonly cash = el('div', { fontSize: FS.title, fontWeight: FW.heavy, color: UI.menu, lineHeight: '1' });
   private readonly pot = el('div', { fontSize: FS.sm, fontWeight: FW.bold, color: UI.emberHi, marginTop: '5px' });
   private readonly title = el('div', { fontSize: FS.sm, fontWeight: FW.bold, color: UI.text, marginTop: '8px', lineHeight: '1.25' });
   private readonly step = el('div', { fontSize: FS.meta, color: UI.textCool, marginTop: '2px', lineHeight: '1.3' });
@@ -42,7 +42,7 @@ export class RoamPanel {
     this.shop = makeButton({ label: 'Workshop', size: 'sm', onClick: () => this.workshop() });
     this.bar.appendChild(this.fill);
     this.row.append(this.take.el, this.drop.el, this.shop.el);
-    host.classList.add('show');
+    host.classList.add('show', 'slim');
     host.replaceChildren(this.cash, this.pot, this.title, this.step, this.bar, this.row);
     this.pop.append(this.popText, this.popSub);
     root.appendChild(this.pop);

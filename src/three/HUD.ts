@@ -83,6 +83,7 @@ export class HUD {
   // shift card. Built ONCE (refs kept) so the points total can count UP in place each frame rather than
   // churning the DOM, and the pilot count is a single guarded text write.
   private liveBuilt = false;
+  private livePilotsRow?: HTMLDivElement;
   private livePilotsNum?: HTMLDivElement; // the live-pilot count readout
   private livePointsNum?: HTMLDivElement; // the running points total (animated count-up + on-gain flash)
   private livePrevPilots = -1; // last-written pilot count (skip the DOM write when unchanged)
@@ -491,6 +492,7 @@ export class HUD {
     this.liveBuilt = false; // if the panel ever flips back from the live readout, rebuild it fresh next time
 
     this.objPanel.classList.add('show');
+    this.objPanel.classList.remove('slim');
     this.objPanel.replaceChildren(label('OBJECTIVES'));
     const next = new Map<string, { current: number; done: boolean }>();
     for (const t of items) {
@@ -544,19 +546,20 @@ export class HUD {
       this.liveBuilt = true;
       this.objSig = ''; // a later flip back to the objective checklist must rebuild from scratch
 
-      this.objPanel.classList.add('show');
+      this.objPanel.classList.add('show', 'slim');
       // Points hero — the WARM brand currency: spark glyph (ember) + the running total (menu/ember, bold) +
       // a lowercase "pts", matching the menus/Hangar wallet chip exactly so points read the same everywhere.
       const ptsRow = el('div', { display: 'flex', alignItems: 'baseline', gap: '6px' });
       const spark = el('span', { display: 'flex', alignSelf: 'center', color: UI.emberHi });
       spark.innerHTML = ic('spark');
-      sizeIcon(spark, 18);
-      this.livePointsNum = el('div', { fontSize: FS.display, fontWeight: FW.heavy, color: UI.menu, lineHeight: '1' }, '0');
+      sizeIcon(spark, 15);
+      this.livePointsNum = el('div', { fontSize: FS.title, fontWeight: FW.heavy, color: UI.menu, lineHeight: '1' }, '0');
       this.livePointsNum.style.setProperty('font-variant-numeric', 'tabular-nums');
       ptsRow.append(spark, this.livePointsNum, el('div', { fontSize: FS.meta, fontWeight: FW.semibold, color: UI.textCool }, 'pts'));
 
       // Pilots — the live count, with the Lucide "users" glyph (cyan = a live/interactive instrument value).
-      const pilotsRow = el('div', { display: 'flex', alignItems: 'center', gap: '7px', marginTop: '7px' });
+      const pilotsRow = el('div', { display: 'flex', alignItems: 'center', gap: '6px' });
+      this.livePilotsRow = pilotsRow;
       const users = el('span', { display: 'flex', alignItems: 'center', color: UI.accent });
       users.innerHTML = ic('users');
       sizeIcon(users, 14);
@@ -564,10 +567,11 @@ export class HUD {
       pilotsRow.append(
         users,
         this.livePilotsNum,
-        el('div', { color: UI.textCool, fontSize: FS.label, fontWeight: FW.semibold, letterSpacing: '1.5px' }, 'PILOTS'),
       );
 
-      this.objPanel.replaceChildren(ptsRow, pilotsRow);
+      const row = el('div', { display: 'flex', alignItems: 'center', gap: '14px' });
+      row.append(ptsRow, pilotsRow);
+      this.objPanel.replaceChildren(row);
 
       // Seed the counters so the first paint doesn't streak up from zero or flash on entry.
       this.liveShownPoints = live.points;
@@ -581,6 +585,7 @@ export class HUD {
     if (live.pilots !== this.livePrevPilots) {
       this.livePrevPilots = live.pilots;
       this.livePilotsNum!.textContent = `${live.pilots}`;
+      this.livePilotsRow!.style.display = live.pilots > 1 ? 'flex' : 'none'; // only worth showing once someone else is up here
     }
 
     // Points: flash the warm brand glow the instant the total ticks up, then ease the SHOWN value toward it
@@ -820,7 +825,7 @@ export class HUD {
     const bandX = o.side === 'right' ? w - bandW : 0;
     const band = ctx.createLinearGradient(0, 0, 0, h);
     band.addColorStop(0, 'rgba(8,13,18,0)');
-    band.addColorStop(0.5, 'rgba(8,13,18,0.46)');
+    band.addColorStop(0.5, 'rgba(8,13,18,0.24)');
     band.addColorStop(1, 'rgba(8,13,18,0)');
     ctx.fillStyle = band;
     ctx.fillRect(bandX, 0, bandW, h);
@@ -829,7 +834,7 @@ export class HUD {
     //    It brackets the flight view and ties both tapes to the aircraft (cyan = live instrument).
     const rail = ctx.createLinearGradient(0, 0, 0, h);
     rail.addColorStop(0, `rgba(${accentRgb},0)`);
-    rail.addColorStop(0.5, `rgba(${accentRgb},0.42)`);
+    rail.addColorStop(0.5, `rgba(${accentRgb},0.26)`);
     rail.addColorStop(1, `rgba(${accentRgb},0)`);
     ctx.strokeStyle = rail;
     ctx.lineWidth = 1;
@@ -903,10 +908,7 @@ export class HUD {
     ctx.fill();
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1.25;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 5;
     ctx.stroke();
-    ctx.shadowBlur = 0;
 
     // The number — bold, centred in the chip body (reddened when low; never hidden — you land on it).
     ctx.fillStyle = o.warn ? UI.warn : '#fff';

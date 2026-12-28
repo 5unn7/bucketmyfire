@@ -775,9 +775,17 @@ export class Radar {
       const p = local(wx, wz);
       if (Math.hypot(p.x - R, p.y - R) > effReach - 6) return; // off-radar
       const ly = p.y + dy;
+      ctx.font = `600 ${size}px ${UI.font}`;
+      const half = ctx.measureText(text).width / 2;
+      if (!exp) {
+        // The little scope: only whole names, and never across the aircraft.
+        if (half > R - 8) return;
+        p.x = Math.min(d - 8 - half, Math.max(8 + half, p.x));
+        if (Math.abs(ly - R) < 13 && Math.abs(p.x - R) < half + 8) return;
+        if (placed.some((q) => Math.abs(ly - q.y) < 12)) return;
+      }
       for (const q of placed) if (Math.hypot(p.x - q.x, ly - q.y) < 13) return; // too close to an earlier label
       placed.push({ x: p.x, y: ly });
-      ctx.font = `600 ${size}px ${UI.font}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 2.4;
