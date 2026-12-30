@@ -1,5 +1,5 @@
 /*
- * Control-feel golden-trace verifier — locks how the aircraft HANDLES, which `verify:campaign`
+ * Control-feel golden-trace verifier — locks how the aircraft HANDLES, which `verify:sims`
  * (completability) is blind to. A stray edit to a FLIGHT/BUCKET3D constant or to the integrator in
  * `sim/HelicopterSim.ts` / `sim/BucketSim.ts` silently changes the feel; the perfect player still
  * wins, so nothing catches it. Both sims are engine-agnostic + RNG-free (they import only three's

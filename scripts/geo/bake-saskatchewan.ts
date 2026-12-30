@@ -64,7 +64,12 @@ const metres = await elevation(BOX, 8);
 const DEM = blur(field((i) => Math.max(150, metres(clamp(LON[i], BOX[0], BOX[2]), clamp(LAT[i], BOX[1], BOX[3])))), 1);
 const cellsPerKm = frame.uPerKm / CELL;
 const DATUM = envelope(DEM, Math.round(38 * cellsPerKm), Math.min); // the lowest ground within a morning's drive, smoothed
-const ABOVE = field((i) => Math.max(0, DEM[i] - DATUM[i]) * RISE);
+// Squeezed this close together, the long low uplands would stand up like mountains: only the Cypress Hills keep their full height.
+const ABOVE = field((i) => {
+  const h = Math.max(0, DEM[i] - DATUM[i]) * RISE;
+  const cypress = smooth(50.4, 49.9, LAT[i]) * smooth(-107.9, -108.6, LON[i]);
+  return Math.min(h, lerp(45 + Math.max(0, h - 45) * 0.4, h, cypress));
+});
 {
   // The few big hills stand a little taller than life, or from the air they would be lost in so much flat country.
   const [lo, hi] = [envelope(ABOVE, 8, Math.min), envelope(ABOVE, 8, Math.max)];

@@ -2,7 +2,7 @@
  * World determinism digest — proves world generation is a PURE function of the seed. `World` is the
  * single source of ground/water truth and is meant to be deterministic from `WORLD3D.seed` (mulberry32),
  * so the same seed must grow a byte-identical world every time — on this machine and in CI. That
- * property is load-bearing twice over: it's what makes `verify:campaign` trustworthy (the gate tests
+ * property is load-bearing twice over: it's what makes `verify:sims` trustworthy (the gate tests
  * the same world the game ships), and it's what lets Open Skies peers re-derive the identical map
  * from a shared daily seed.
  *

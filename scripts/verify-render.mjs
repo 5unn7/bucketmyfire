@@ -1,6 +1,6 @@
 /*
  * Live render / boot / shader smoke gate — the ONLY level that catches GLSL-compile errors, which pass
- * tsc + vite build + verify:campaign and only fail in a real WebGL context. Boots the production build
+ * tsc + vite build + verify:sims and only fail in a real WebGL context. Boots the production build
  * (vite preview, no HMR) in headless swiftshader Chromium across three routes and fails on any shader
  * error, page error, or console error (minus a benign allowlist), plus a couple of "did it actually
  * render" DOM checks:

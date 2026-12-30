@@ -8,7 +8,7 @@ description: >-
   pure-sim Node assertions → live headless via the `window.__game` debug hook), the
   `?autostart&m=<id>&qa` URL contract, the runtime debug handles (`__game.fireSystem.igniteAt`,
   `__game.heliSim.position` teleport), and the committed verification suite — the pure-Node gates
-  (`verify:campaign`/`crash`/`voice`/`feel`/`world`/`coach`/`ui`/`tokens`, all under `npm run verify`) plus the
+  (`verify:sims`/`crash`/`voice`/`feel`/`world`/`coach`/`ui`/`tokens`, all under `npm run verify`) plus the
   CI-gated headless render/shader smoke (`npm run verify:render` on the committed
   `scripts/headless.mjs` Playwright harness). Reach for this skill any time you'd otherwise hand-roll
   a Playwright script or wonder "did my shader/sim change actually take?" — especially for GLSL
@@ -42,13 +42,13 @@ flight, bucket, fire, fuel, crew, rotor-wash, and structure logic, and to prove 
 The campaign verifier is the worked example and is wired as a script:
 
 ```bash
-npm run verify:campaign     # esbuild-bundles scripts/verify-campaign.ts → Node, then runs it
+npm run verify:sims     # esbuild-bundles scripts/verify-sims.ts → Node, then runs it
 ```
 
 It builds the real scenario sims per mission (`World` + `FireSystem` + `Structures` +
 `CrewTransport` + `FuelSim`), runs a deterministic "perfect player" to a terminal state, and
 asserts every mission reaches `won`/`verified` with each goal latched, plus that a no-op/starve
-run does **not** win. Read [scripts/verify-campaign.ts](../../../scripts/verify-campaign.ts) — it
+run does **not** win. Read [scripts/verify-sims.ts](../../../scripts/verify-sims.ts) — it
 is the template for any sim test.
 
 **The other committed pure-Node gates** (same esbuild-bundle-to-Node shape; pick the one(s) that
@@ -188,7 +188,7 @@ a min distance).
 - Changed a **shader / material / VFX / post / sky / lighting** → `npm run build && npm run
   verify:render` (Level 3, automated). Shaders pass the build even when broken; only a real GL context
   reveals it.
-- Changed a **mission def** → `npm run verify:campaign` (Level 2) is the gate; optionally `verify:render`
+- Changed a **mission def** → `npm run verify:sims` (Level 2) is the gate; optionally `verify:render`
   for a visual look. See the **bmf-mission** skill.
 - Not sure / touched several areas → `npm run verify` (all pure-Node gates) then `npm run verify:render`.
 - Always finish on a green `npm run build` (Level 1).

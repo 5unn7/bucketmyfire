@@ -85,7 +85,7 @@ are detailed and authoritative. Map:
 1. `npm run build` (type gate).
 2. Then the matching headless check from the **bmf-verify** skill:
    - A **sim/number** change (flight, fire, fuel, bucket) → a pure-sim Node assertion or
-     `npm run verify:campaign`. Fast and deterministic.
+     `npm run verify:sims`. Fast and deterministic.
    - A **visual** change (water, bloom, smoke, grade, god-rays) → live headless. Shader values
      compile clean even when they render wrong, so you must *look*. Watch the logged
      `<lights_physical_fragment>` gotcha for any water/material edit.

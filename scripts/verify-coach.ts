@@ -1,6 +1,6 @@
 /*
  * Coach state-machine gate — the interactive first-flight tutorial (`ui/coach/CoachDirector`) is a PURE
- * machine, so we prove it in Node (no browser) the way verify:campaign proves the sims: drive synthetic
+ * machine, so we prove it in Node (no browser) the way verify:sims proves the sims: drive synthetic
  * signal traces and assert the step sequence. The live overlay/spotlight can't be dogfooded headlessly
  * (the coach is gated OFF under ?qa), so this is the deterministic confidence anchor for the logic.
  *

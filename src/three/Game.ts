@@ -1422,7 +1422,8 @@ export class Game {
     AHEAD.z = -Math.sin(this.heliSim.yaw);
     for (let i = 0; i < this.streamers.length; i++) {
       const left = budgetMs - (performance.now() - t0);
-      if (left <= 0 || !this.streamers[(this.streamTurn + i) % this.streamers.length](left)) return;
+      if (left <= 0) return;
+      this.streamers[(this.streamTurn + i) % this.streamers.length](left); // one that is only waiting for the worker leaves its time to the next
     }
   }
 
