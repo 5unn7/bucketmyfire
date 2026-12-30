@@ -71,7 +71,7 @@ export function groundMaker(world: World, ground: THREE.Material, water: THREE.M
   const raster = world.raster!;
   const cfg = shape;
   const bridges = shape.far ? [] : world.bridgeSites();
-  const reach = raster.half + (shape.far ? shape.lods[0].within : 0);
+  const reach = raster.half + (shape.far ? shape.lods[shape.lods.length - 1].within : 0);
   const half = Math.floor((reach * 2) / cfg.tile / 2) * cfg.tile;
   const edge = raster.half - raster.cell * 2;
   const fold = (v: number): number => (Math.abs(v) <= edge ? v : Math.sign(v) * (2 * edge - Math.abs(v)));

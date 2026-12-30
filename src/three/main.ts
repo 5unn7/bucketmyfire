@@ -457,7 +457,7 @@ function buildAndRunMission(mission: MissionDef): Game {
   let aroundLoaded = false; // the world waits, clock and all, behind the loading screen
   let switching = false; // a RETRY/NEXT is being built
   let buildComplete = false; // deferred (lakes/rivers/roads) scene build — pumped a few ms/frame after first frame
-  const tBuilt = performance.now();
+  let tBuilt = performance.now(); // also restarted by switchMission: how long the land around you may hold the loader
   if (params.has('qa')) console.log('[boot] Game constructed in', Math.round(tBuilt - tBoot), 'ms');
 
   // Bloom post-process (B3) — fire/sun glow, render path chosen by tier at load. Re-aimed at the
@@ -631,7 +631,7 @@ function buildAndRunMission(mission: MissionDef): Game {
         game = built = buildGame(m);
         buildComplete = false; // the new Game has its own deferred queue to pump
         aroundLoaded = false; // and its own land to load before the first frame
-        tBoot = performance.now();
+        tBoot = tBuilt = performance.now();
         composer.setScene(game.scene, game.camera);
         applyEnvironment(game.scene, envTex); // re-point the cached env map at the freshly built scene
         const url = new URL(location.href);
