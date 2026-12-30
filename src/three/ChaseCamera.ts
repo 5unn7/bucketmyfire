@@ -71,9 +71,9 @@ export class ChaseCamera {
   private readonly lookUp: number = 0; // aim this far above the aircraft
 
   constructor(aspect: number, private readonly world: World) {
-    const mountains = world.raster && world.hasSnow;
-    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, aspect, mountains ? MOUNTAIN.near : 0.1, mountains ? MOUNTAIN.view : 2000);
-    if (mountains) this.lookUp = MOUNTAIN.camera.lookUp;
+    const wide = !!world.raster; // land drawn to the horizon
+    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, aspect, wide ? MOUNTAIN.near : 0.1, wide ? MOUNTAIN.view : 2000);
+    if (wide && world.hasSnow) this.lookUp = MOUNTAIN.camera.lookUp;
     this.setAspect(aspect);
   }
 

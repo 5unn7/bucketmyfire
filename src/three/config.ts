@@ -225,6 +225,7 @@ export const BIOMES = {
 // the existing per-chunk frustum cull + distance LOD + the DPR watchdog hold 60fps. Revert to the
 // old stylized look in one place: densityMul 1, canopyTiers 3, aoGradient 0, topLift 1.
 export const FOREST = {
+  leafy: 0.4, // share of birch and aspen on a baked boreal map, against the small maps
   baseCandidates: 2800, // tree candidates at the 600u reference size (Game scales by world AREA). Bumped back UP
   // (2000→2800) now that the forest is DEFERRED (streamed a few ms/frame post-first-frame, see Game.deferredBuild) —
   // the candidate cost no longer freezes the boot, so we can afford a fuller forest again.

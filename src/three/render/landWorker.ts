@@ -26,10 +26,10 @@ self.onmessage = async ({ data }: MessageEvent<LandOrder>) => {
       world.setPadLevels(data.pads);
       world.setClearings(data.clearings);
       const blank = new MeshBasicMaterial(); // the game puts its own materials on
-      const near = groundMaker(world, blank, blank, nearShape(data.plan.mountains));
-      const far = data.plan.mountains ? groundMaker(world, blank, blank, farShape) : null;
+      const near = groundMaker(world, blank, blank, nearShape);
+      const far = groundMaker(world, blank, blank, farShape);
       make = (ask) => {
-        if ('lod' in ask) return packed(ask.what === 'near' ? near.make(ask.cx, ask.cz, ask.lod, STREAMED.groundTile) : far!.make(ask.cx, ask.cz, ask.lod, farShape.tile));
+        if ('lod' in ask) return packed(ask.what === 'near' ? near.make(ask.cx, ask.cz, ask.lod, STREAMED.groundTile) : far.make(ask.cx, ask.cz, ask.lod, farShape.tile));
         return scatterStand(world, data.plan, ask.what, ask.seed, ask.sun, ask.crown, ask.cx, ask.cz);
       };
       post({ ready: true });

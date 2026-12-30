@@ -290,7 +290,7 @@ class Banks {
       const look = (x: number, z: number, y: number): number[] => [
         ...groundColour(world, x, z, world.biomes.sample(x, z), 0, tmp).map((c) => c * SHADE_BASE),
         ...tmp.array,
-        world.hasSnow ? Math.min(1, world.ridgeToSun(x, z, y) / MOUNTAIN.shadeTop) * 255 : 0,
+        Math.min(1, world.ridgeToSun(x, z, y) / MOUNTAIN.shadeTop) * 255,
       ];
       const top = v.y - B.drop;
       const foot = drawn(fx, fz) - 0.35;
@@ -342,7 +342,7 @@ class Banks {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.nrm, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     geo.setAttribute('cover', new THREE.BufferAttribute(Uint8Array.from(this.cover), 4, true));
-    if (this.world.hasSnow) geo.setAttribute('ridge', new THREE.BufferAttribute(Uint8Array.from(this.ridge), 1, true));
+    geo.setAttribute('ridge', new THREE.BufferAttribute(Uint8Array.from(this.ridge), 1, true));
     geo.setIndex(this.index);
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, material);

@@ -496,7 +496,7 @@ export class World {
 
   /** How high the mountains stand between here and the sun, as rise over run: the sun is hidden when it is lower. */
   ridgeToSun(x: number, z: number, y: number): number {
-    if (!this.raster || !this.hasSnow) return 0;
+    if (!this.raster) return 0;
     const [ux, uz] = MOUNTAIN.sunBearing;
     const len = Math.hypot(ux, uz);
     let top = 0;

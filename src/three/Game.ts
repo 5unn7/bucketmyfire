@@ -188,7 +188,7 @@ export class Game {
   private streamTurn = 0;
   private borderWarned = -Infinity; // mission time of the last "leaving the fire zone" call
   private traffic: { update(dt: number, x: number, z: number): void } | null = null; // cars, on real-city maps
-  private mountains = false; // a baked map with snow: long views, height haze, distant ridges
+  private wide = false; // a baked map: long views, height haze, land drawn to the horizon
   private readonly nearby: { stream: { update(x: number, z: number, ms: number): boolean; readonly filled: number }; first: number }[] = []; // what must stand before the first look: land, city
   private treeShare = 1;
   private frameMs = 16.7;
@@ -638,21 +638,21 @@ export class Game {
     // azimuth too, so dawn rakes low, noon sits overhead — cache the world offset once.
     const sky = SKY_PRESETS[mission.timeOfDay ?? 'golden'];
     this.sunOffset.copy(sky.sunDir).multiplyScalar(SUN_DISTANCE);
-    this.mountains = !!this.world.raster && this.world.hasSnow;
-    useMountainAir(this.mountains);
-    if (this.mountains) this.heliSim.ceiling = MOUNTAIN.ceiling;
+    this.wide = !!this.world.raster;
+    useMountainAir(this.wide);
+    if (this.wide) this.heliSim.ceiling = MOUNTAIN.ceiling;
     this.fill = tier.current.fill;
     applyAtmosphere(this.scene, this.sun, hemi, sky);
     this.fillShadows();
     this.farFog();
     const skyLevel = fxLevel('sky', tier.current.name);
-    this.realSky = skyLevel === 'off' ? null : new PhysicalSky(this.frame, sky.sunDir, skyLevel, this.world.city ? CITY.smoke : undefined);
+    this.realSky = skyLevel === 'off' ? null : new PhysicalSky(this.frame, sky.sunDir, skyLevel, this.world.city || mission.roam ? CITY.smoke : undefined);
     this.skyDome = this.realSky?.mesh ?? createSkyDome(this.frame, sky);
     this.scene.add(this.skyDome); // follows the camera each frame (see update)
     // The dome's colour uniforms, kept LIVE so the time-of-day arc can write them per frame
     // (they were baked once at creation; grabbing the refs costs nothing and recompiles nothing).
     this.skyUniforms = ((this.skyDome as THREE.Mesh).material as THREE.ShaderMaterial).uniforms;
-    this.treeViewDist = this.mountains ? MOUNTAIN.forestReach[tier.current.name] : tier.current.treeViewDist; // per-tier forest cull radius for every tree field
+    this.treeViewDist = this.wide ? MOUNTAIN.forestReach[tier.current.name] : tier.current.treeViewDist; // per-tier forest cull radius for every tree field
 
     // C5 fire field DataTexture — sized to the world's rectangular fire grid (square map = 160², the
     // legacy 2100u mapping byte-identical). Built HERE (not as a field initializer) so `this.world`
@@ -718,19 +718,19 @@ export class Game {
     if (raster) {
       // The same mix as the one-piece maps, packed closer.
       const tries = (n: number): number => (STREAMED.treeDensity * n * forestDensityMul) / 360000;
-      this.plan = { spawn, nearR, mountains: this.mountains, stature: this.stature, tries: { spruce: tries(FOREST.baseCandidates) * (this.mountains ? MOUNTAIN.forest : 1), leafy: tries(2800), snag: tries(950) / forestDensityMul } };
+      this.plan = { spawn, nearR, leafy: this.world.hasSnow ? MOUNTAIN.leafy : FOREST.leafy, stature: this.stature, tries: { spruce: tries(FOREST.baseCandidates) * MOUNTAIN.forest, leafy: tries(2800), snag: tries(950) / forestDensityMul } };
       this.landCrew!.lay(padGrades, clearings, this.plan);
       ground?.shade.canopy((x, z) => raster.trees(x, z) * this.world.clearingFactor(x, z) * (1 - this.world.prairieAt(x, z)));
-      const extent = { sizeX: raster.half * 2, sizeZ: raster.half * 2, hasSnow: this.world.hasSnow, mountains: this.mountains, paved: !!this.world.city };
+      const extent = { sizeX: raster.half * 2, sizeZ: raster.half * 2, hasSnow: this.world.hasSnow, mountains: this.wide, paved: !!this.world.city };
       const groundMat = createTerrainMaterial(extent, this.frame, burn, grain, undefined, ground);
-      const land = createStreamedGround(this.world, this.scene, groundMat, waterMat, nearShape(this.mountains), (cx, cz, lod, done) => this.landCrew!.send({ what: 'near', cx, cz, lod }, done));
+      const land = createStreamedGround(this.world, this.scene, groundMat, waterMat, nearShape, (cx, cz, lod, done) => this.landCrew!.send({ what: 'near', cx, cz, lod }, done));
       const city = this.city;
       const town = createSurveyedTown(this.world, this.scene, buildings, [...this.landingPads, ...bases].map((p) => ({ x: p.x, z: p.z, r: SETTLEMENT3D.padClear })), this.solids);
       const eye = (): { x: number; z: number } => this.chase?.camera.position ?? this.heliSim.position;
       this.streamers.push((ms) => land.update(eye().x, eye().z, ms), (ms) => town.update(eye().x, eye().z, ms));
       land.update(this.heliSim.position.x, this.heliSim.position.z, 120); // the ground under the first frame
       this.nearby.push({ stream: land, first: STREAMED.firstLook });
-      if (this.mountains) {
+      if (this.wide) {
         // Beyond the near ground: every ridge out to the horizon, in tiles four times the size.
         const hole = { value: 0 };
         const farGround = beyond(createTerrainMaterial(extent, this.frame, undefined, grain, undefined, ground), hole);
@@ -1372,8 +1372,8 @@ export class Game {
     this.hemi.color.lerp(OPEN_SHADE, Math.min(0.6, (this.fill - 1) * 0.4));
     // A plain picture (no light probe) already gets a big share of its light this way, so it needs less of each boost.
     const share = Math.min(1, 1.2 / this.fill);
-    this.hemi.intensity *= this.fill * (this.mountains ? MOUNTAIN.openShade ** share : 1);
-    if (this.mountains) this.hemi.groundColor.lerp(OPEN_SHADE, MOUNTAIN.wallLight);
+    this.hemi.intensity *= this.fill * (this.wide ? MOUNTAIN.openShade ** share : 1);
+    if (this.wide) this.hemi.groundColor.lerp(OPEN_SHADE, MOUNTAIN.wallLight);
     const sun = this.frame.uSunDir.value;
     const low = this.realSky ? 1 - THREE.MathUtils.smoothstep(sun.y, 0.12, 0.42) : 0;
     if (!low) {
@@ -1390,14 +1390,14 @@ export class Game {
     this.hemi.intensity *= 1 + low * (DUSKLIGHT.lift ** share - 1) * (1 - night * DUSKLIGHT.nightDrop);
   }
 
-  /** In the mountains the land fades out much further off than the time-of-day presets say. */
+  /** On a baked map the land fades out much further off than the time-of-day presets say. */
   private farFog(): void {
-    if (this.mountains) [(this.scene.fog as THREE.Fog).near, (this.scene.fog as THREE.Fog).far] = MOUNTAIN.fog;
+    if (this.wide) [(this.scene.fog as THREE.Fog).near, (this.scene.fog as THREE.Fog).far] = MOUNTAIN.fog;
   }
 
   /** How much of the forest's reach this device can draw: eases down while frames run slow and back up when they don't. */
   private forestShare(dt: number): number {
-    if (!this.mountains) return 1;
+    if (!this.wide) return 1;
     const { slowMs, fastMs, least, perSec } = MOUNTAIN.forestEase;
     this.frameMs += (dt * 1000 - this.frameMs) * 0.03;
     if (this.frameMs > slowMs) this.treeShare = Math.max(least, this.treeShare - perSec * dt);
@@ -1444,7 +1444,7 @@ export class Game {
       seed: at,
       burnable: kind !== 'snag',
       viewDist: this.treeViewDist,
-      thin: this.mountains ? MOUNTAIN.forestThin : undefined,
+      thin: this.wide ? MOUNTAIN.forestThin : undefined,
       sun,
       burnt: (x, z) => this.fireSystem.scorchedAt(x, z),
       send: (cx, cz, _lod, done) => this.landCrew!.send({ what: kind, cx, cz, seed: at, sun: { x: sun.x, y: sun.y, z: sun.z }, crown }, done),
@@ -1725,7 +1725,7 @@ export class Game {
         throttle = 0;
         lift = Math.min(lift, MISSIONS.starveSinkLift);
       }
-      if (this.mountains) this.heliSim.terrainRise = this.slopeAhead();
+      if (this.wide) this.heliSim.terrainRise = this.slopeAhead();
       this.heliSim.hardGround = this.roofY !== null || !this.world.isOverWater(this.heliSim.position.x, this.heliSim.position.z);
       this.feelAir(payloadRatio);
       this.heliSim.update(dt, { turn, throttle, lateral, lift }, floorY, payloadRatio, windX, windZ, this.wash.groundEffect);
@@ -2117,10 +2117,10 @@ export class Game {
     // uniforms; the moving sunOffset feeds the SAME per-frame sun-follow + shadow pass below) —
     // zero added GPU, ~a dozen lerps of CPU. Authored missions keep their fixed preset.
     if (TOD_ARC.enabled && (this.endless || this.living)) {
-      const city = !!this.world.city;
+      const city = !!this.world.city || !!this.roam; // the long clock
       const raw = Math.min(1, this.missionElapsed / Math.max(1, city ? TOD_ARC.citySec : TOD_ARC.fullSec)) * TOD_ARC.max;
       const t = city ? Math.min(1, Math.max(0, raw * 2.5 - 1)) : raw * raw * (3 - 2 * raw); // smoothstep: eases out of golden, settles into dusk
-      // A city's clock runs longer: clear daylight, golden hour at two fifths, dusk at four fifths, then night.
+      // Free roam's clock runs longer: clear daylight, golden hour at two fifths, dusk at four fifths, then night.
       const p =
         city && raw < 0.4 ? lerpPreset(SKY_PRESETS.day, SKY_PRESETS.golden, raw * 2.5, this.liveSky) :
         city && raw > 0.8 ? lerpPreset(SKY_PRESETS.dusk, NIGHTFALL, raw * 5 - 4, this.liveSky) :
@@ -3427,7 +3427,7 @@ export class Game {
     if (speed < 12) return false;
     const [vx, vz] = this.heliSim.track;
     if (this.solids.touched(p.x + vx * speed, p.y + vertSpeed, p.z + vz * speed)) return true; // a wall, one second off
-    for (const s of this.mountains ? MOUNTAIN.warnSeconds : CRASH.warnSeconds) {
+    for (const s of this.wide ? MOUNTAIN.warnSeconds : CRASH.warnSeconds) {
       const y = p.y + Math.max(vertSpeed, 0) * s;
       if (this.world.groundHeightAt(p.x + vx * speed * s, p.z + vz * speed * s) > y) return true;
     }

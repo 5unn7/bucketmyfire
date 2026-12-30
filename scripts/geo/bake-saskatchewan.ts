@@ -221,7 +221,7 @@ const T = field((i) => {
   }
   const E = T.slice();
   const relief = field((i) => Math.max(18, RELIEF[i]));
-  erode(E, { rounds: 32, HELD, FLOOR, relief, steep: relief.map((r) => 0.1 + r / 700), cliff: field((i) => 0.8 * (1 + 0.5 * fbm(at(i).x, at(i).z, 420, 4))) });
+  erode(E, { rounds: 32, HELD, FLOOR, relief, steep: relief.map((r) => 0.1 + r / 700), cliff: field((i) => 0.52 * (1 + 0.5 * fbm(at(i).x, at(i).z, 420, 4))) });
   for (let i = 0; i < T.length; i++) T[i] = lerp(T[i], Math.min(E[i], CREST[i] * 1.15 + 10), high[i]);
 }
 {
