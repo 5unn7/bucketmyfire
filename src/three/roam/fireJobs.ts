@@ -48,7 +48,7 @@ export class FireCalls {
   private spot(f: Pt): Job | null {
     const p = this.seek(f, (q) => this.fightable(q));
     if (!p) return null;
-    const near = this.nearest(p).name;
+    const near = this.nameFor(p);
     return this.job('spot', f, `Wildfire near ${near}`, `New smoke near ${near}. You're the closest bucket.`, [{ kind: 'fire', ...p, spots: [p], r: J.fireRadius, label: 'Put the fire out' }], [p], J.fireSec);
   }
 
@@ -84,7 +84,7 @@ export class FireCalls {
       if (this.fightable(p) && spots.every((s) => far(s, p) > 170)) spots.push(p);
     }
     if (spots.length < F.strikes) return null;
-    const near = this.nearest(c).name;
+    const near = this.nameFor(c);
     return this.job('strikes', f, `Lightning strikes near ${near}`, `Dry lightning near ${near}. ${spots.length} new fires, all small. Get them before they join up.`, [{ kind: 'fire', ...this.middle(spots), spots, r: F.spotRadius, label: 'Put out every strike' }], spots.map((p) => ({ ...p, r: F.small })), this.travel(f, c) + J.slackSec + spots.length * F.strikeSec);
   }
 
@@ -102,7 +102,7 @@ export class FireCalls {
       { kind: 'scan', ...p, area: { ...c, r: F.searchRadius }, label: `Find hot spot ${i + 1} of ${spots.length}. Stay low.` },
       { kind: 'fire', ...p, spots: [p], r: F.spotRadius, spark: { ...p, r: F.small }, label: 'Drown it' },
     ]);
-    const near = this.nearest(c).name;
+    const near = this.nameFor(c);
     return this.job('hidden', f, `Hidden hot spots near ${near}`, `The fire near ${near} looks out, but it's still burning underground. Sweep it low with the heat camera, and bring water.`, stops, [], this.travel(f, c) + J.slackSec + spots.length * F.hiddenSec);
   }
 
@@ -114,7 +114,7 @@ export class FireCalls {
       const to = this.haven(at, 200);
       const path = this.line(at, F.crewGap, F.crewSteps, F.crewStep);
       if (!path || !to) continue;
-      const near = this.nearest(at).name;
+      const near = this.nameFor(at);
       const lead = this.travel(f, at) + F.crewLead;
       const stops: Stop[] = [
         { kind: 'land', ...at, people: 'crew', label: 'Land and get the crew out' },
@@ -134,7 +134,7 @@ export class FireCalls {
       if (!this.site(at, F.flat) || !this.land.waterNear(at.x, at.z)) continue;
       const fire = this.ring(at, F.tankGap, (q) => this.land.burnable(q.x, q.z));
       if (!fire) continue;
-      const near = this.nearest(at).name;
+      const near = this.nameFor(at);
       const stops: Stop[] = [{ kind: 'fill', ...at, need: F.tankLitres, label: 'Fill the orange tank. Low and slow.' }];
       return this.job('tank', f, `Dry hoses near ${near}`, `Ground crew near ${near} has a fire and no water. Fill their tank from your bucket.`, stops, [fire], this.travel(f, at) + J.slackSec + F.tankSec);
     }
@@ -152,7 +152,7 @@ export class FireCalls {
       const path = this.line(c, F.lineGap, F.lineRunSteps, F.lineRunStep, [a + Math.PI / 2, a - Math.PI / 2]);
       if (!path) continue;
       if (far(f, pts[n - 1]) < far(f, pts[0])) pts.reverse(); // start from the near end
-      const near = this.nearest(c).name;
+      const near = this.nameFor(c);
       const lead = this.travel(f, pts[0]) + F.lineLead;
       const run: Run = { path: [...path, c], every: F.lineEvery, lead, what: 'the line', lost: 'It beat us to the line. Pull out, crews are falling back to the road.' };
       const side = [along(path[0], a, -F.front), path[0], along(path[0], a, F.front)];
@@ -176,7 +176,7 @@ export class FireCalls {
       if (sites.length < F.cabins) continue;
       const path = this.line(first, F.cabinGap, F.cabinSteps, F.cabinStep);
       if (!path || path.some((p) => sites.some((s) => far(p, s) < 45))) continue;
-      const near = this.nearest(first).name;
+      const near = this.nameFor(first);
       const travel = this.travel(f, from) + this.travel(from, first);
       const lead = travel + F.cabinLead;
       const stops: Stop[] = [
@@ -215,7 +215,7 @@ export class FireCalls {
       for (let k = 1; k < ys.length; k++) ys[k] = Math.max(ys[k], ys[k - 1] - slope);
       for (let k = ys.length - 2; k >= 0; k--) ys[k] = Math.max(ys[k], ys[k + 1] - slope);
       if (ys.some((y, k) => y - low[k] > F.leadHigh)) continue;
-      const near = this.nearest(c).name;
+      const near = this.nameFor(c);
       const stops = gates.map((p, k): Stop => ({ kind: 'gate', ...p, y: ys[k], facing: -a, label: k < F.leadGates - 1 ? `Lead the tanker, gate ${k + 1} of ${F.leadGates}` : 'Last gate, then break off' }));
       return this.job('tanker', f, `Lead a tanker near ${near}`, `Air tanker inbound for the fire near ${near}. Fly the line low ahead of it. It drops where you flew.`, stops, sparks, this.travel(f, gates[0]) + J.slackSec + (F.leadStep * F.leadGates) / F.leadPace, { area: { ...c, r: 260 } });
     }
@@ -305,6 +305,12 @@ export class FireCalls {
 
   private haven(p: Pt, near: number): Place | null {
     return this.land.places.filter((b) => b.base && far(b, p) > near).sort((a, b) => far(a, p) - far(b, p))[0] ?? null;
+  }
+
+  /** The town a place out in the country is known by: never a city neighbourhood. */
+  private nameFor(p: Pt): string {
+    const towns = this.land.places.filter((t) => !this.land.city?.(t.x, t.z));
+    return towns.reduce((a, b) => (far(b, p) < far(a, p) ? b : a), towns[0] ?? this.nearest(p)).name;
   }
 
   private nearest(p: Pt): Place {

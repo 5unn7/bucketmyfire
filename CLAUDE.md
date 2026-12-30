@@ -130,9 +130,9 @@ Keep this layer Three-free: the ~1 MB game bundle must download **only** on a pl
   Skies play tile, the Map card, the "Wear the fight." merch banner, and a Fireline promo).
   It uses the kit + `injectHomeStyles` components, one visual language with the game. Any `GAME_PARAMS` (`?m`,`autostart`,`qa`,`ffa`,`province`,`daily`,`editor`,`dev`,
   `heliview`,`kit`,`tune`) hand straight off to `import('./three/main')`.
-- **One place to choose** (Sunny, 2026-12-30: "Dont change site, but only game page and selections", so leave the front page and other site pages alone;
-  then "Remove 8 mission. Lets just keep open world with random missions popping"). The Play page (`src/campaign/main.ts`, served at `/campaign/` and
-  `/open-skies/`; the site's nav calls it Campaign) offers the maps in `src/site/flights.ts` as free roam, the helicopter picker (`ui/home/heliGrid.ts`,
+- **One place to choose** (Sunny, 2026-12-30: "Dont change site, but only game page and selections", so keep the front page's design and order;
+  "Remove 8 mission. Lets just keep open world with random missions popping"; then "Yes adapt site": its words follow the game). The Play page (`src/campaign/main.ts`, served at `/campaign/` and
+  `/open-skies/`; the site's nav calls it Play) offers the maps in `src/site/flights.ts` as free roam, the helicopter picker (`ui/home/heliGrid.ts`,
   saved for every mode) and Open Skies. Helicopters open after `unlockJobs` radio jobs. There is **no in-game hub**: MENU returns to this page
   (`goToMenu`). Only a shared shift asks for a callsign first (`bootNamed`). An old `?m=` link lands in free roam over Saskatchewan.
 - **Multi-page static site** (`vite.config.ts` `rollupOptions.input`): `index.html → src/hub.ts`,
@@ -141,7 +141,7 @@ Keep this layer Three-free: the ~1 MB game bundle must download **only** on a pl
   (`public/privacy.html`, `public/terms.html`, via `npm run build:legal`). Each page is light +
   crawlable and lazy-loads the game only on a play link.
 - **`src/site/siteNav.mjs` is THE single source of site chrome** — appbar, mobile tab bar,
-  breadcrumb, footer brand, and the `NAV` list (Home · Campaign · Fireline · Map · Shop).
+  breadcrumb, footer brand, and the `NAV` list (Home · Play · Fireline · Map · Shop).
   It is **zero-import plain ESM** so BOTH worlds consume it: the Vite-bundled
   TS front door (`src/site/{frontShell,shell}.ts`, `hub.ts`) imports it, and
   the **Node-run legal renderer** (`scripts/content/legal.mjs`) imports it at build time and inlines
@@ -477,6 +477,13 @@ the aircraft. Maps in `ROAM_MAPS` open this mode from the pickers. What hangs on
 for supply, stretcher for medevac, nothing otherwise. A job on offer can be taken or declined (Y / N), one in hand cancelled. The workshop button in the top bar opens
 wherever the aircraft stands (`Game.setDown`: ground, pad or roof, not water). Landing stops are never on a road (`jobLand` `offRoad`), and taking a job fells the trees round
 them (`Game.cutGlades`, `ROAM.jobs.glade`). None of it is tied to one region. Gate: `npm run verify:roam`.
+
+**Fire jobs** (`roam/fireJobs.ts`, values in `ROAM.fires`): nine kinds, drawn from a shuffled bag so each comes round: `spot`, `town` (a grass or forest fire running
+at houses), `strikes`, `hidden` (find it low and slow), `cutoff` (crew out before it arrives), `tank` (fill the crew's orange tank), `burnout` (light a line with the slung torch),
+`sprinklers` (kits to three cabins) and `tanker` (lead the air tanker through gates). `FireCalls` picks real ground for one; `FireWatch` runs its fire. The fire field alone spreads
+slowly and stalls, so a fire that is coming at something is a `Run`: a path whose next step lights only while the one before still burns. Put its front out and it stops. When a job ends, won or
+lost, ground crews mop the area up (`FireSystem.mop`), so fires never pile up. Fires stay out of Vancouver (`land.city`). `meshes/jobScene.ts` draws the tank, cabins, sprinklers, people and tanker.
+`scripts/firePilot.ts` fights every kind with the real fire for the gate: a slow pilot with the smallest bucket must win, and doing nothing must lose.
 
 ### Input
 

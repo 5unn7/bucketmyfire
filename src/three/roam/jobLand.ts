@@ -43,15 +43,21 @@ export function jobLand(w: World, city: CityData | null, solids: CitySolids | nu
     }),
     roads: w.roads.filter((r) => r.name && r.pts.length > 2),
     roofs,
+    peak: w.hasSnow ? ROAM.stunts.peakLevel : ROAM.stunts.hillLevel,
+    outback: !w.hasSnow,
+    prairie: (x, z) => w.prairieAt(x, z),
+    shore: (x, z) => {
+      const lake = w.raster && w.raster.shore(x, z) < 45 ? w.raster.nearLake(x, z) : null;
+      return lake && (lake.name || 'water');
+    },
     steep: (x, z) => w.slopeAt(x, z),
     groundAt: (x, z) => Math.max(w.groundHeightAt(x, z), solids ? solids.top(x, z, 9) : -Infinity),
     // Room for the rotor too: no more than a stray tree's chance of anything growing within reach of the blades.
     landable: (x, z) => !w.isOverWater(x, z) && w.slopeAt(x, z) < 0.8 && open(x, z, clear) && offRoad(x, z, clear) && [0, 1, 2, 3, 4, 5].every((k) => growth(x + Math.cos(k * 1.05) * 10, z + Math.sin(k * 1.05) * 10) < 0.12),
-    clearable: (x, z) => w.slopeAt(x, z) < 0.35 && !w.isOverWater(x, z) && w.slopeAt(x, z) < 0.8 && open(x, z, clear) && offRoad(x, z, clear),
+    clearable: (x, z) => w.slopeAt(x, z) < 0.35 && !w.isOverWater(x, z) && open(x, z, clear) && offRoad(x, z, clear),
     burnable: (x, z) => !w.isOverWater(x, z) && w.placement.fuelAt(x, z) > 0.35 && w.slopeAt(x, z) < 0.7,
     waterNear: water,
     inside: (x, z) => w.isInProvince(x, z),
-    prairie: (x, z) => w.prairieAt(x, z),
     city: (x, z) => w.cityAt(x, z) > 0.02,
     built: (x, z) => w.builtAt(x, z) > 0.05,
   };

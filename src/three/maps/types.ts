@@ -7,7 +7,6 @@
  */
 export type { TerrainDab, FoliageDab, AuthoredBuilding } from '../world/authored';
 import type { TerrainDab, FoliageDab, AuthoredBuilding } from '../world/authored';
-import type { MissionDef } from '../missions/types';
 
 /** The three place-name pools a region's `NameSource` draws from. */
 export interface RegionNames {
@@ -289,5 +288,4 @@ export interface MapModule {
   card: MapCard;
   region: Region;
   terrain?: TerrainProfile; // omit → default (Saskatchewan boreal) via registry fallback
-  missions?: readonly MissionDef[]; // omit → no campaign
 }

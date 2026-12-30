@@ -121,9 +121,9 @@ for (const l of [...(await naturalEarth('ne_10m_lakes', BOX)), ...(await natural
 }
 const RIVERS: Record<string, { half: number; deep?: number; floor?: number }> = {
   // half: half the width of the water; deep: how far its valley is cut below the plain; floor: half the width of the valley floor
-  Saskatchewan: { half: 34, deep: 22 }, 'North Saskatchewan': { half: 28, deep: 46 }, 'South Saskatchewan': { half: 28, deep: 52 }, Churchill: { half: 40 },
-  "Qu'Appelle": { half: 13, deep: 62, floor: 120 }, Assiniboine: { half: 14, deep: 46, floor: 90 }, Battle: { half: 14, deep: 44, floor: 80 }, Frenchman: { half: 12, deep: 56, floor: 90 },
-  Souris: { half: 13, deep: 26 }, 'Red Deer': { half: 18, deep: 18 }, Carrot: { half: 13 }, 'Swift Current': { half: 12, deep: 24 }, 'Moose Jaw': { half: 12, deep: 24 }, Torch: { half: 13, deep: 16 },
+  Saskatchewan: { half: 34, deep: 22 }, 'North Saskatchewan': { half: 28, deep: 32 }, 'South Saskatchewan': { half: 28, deep: 36 }, Churchill: { half: 40 },
+  "Qu'Appelle": { half: 13, deep: 50, floor: 120 }, Assiniboine: { half: 14, deep: 34, floor: 90 }, Battle: { half: 14, deep: 32, floor: 80 }, Frenchman: { half: 12, deep: 44, floor: 90 },
+  Souris: { half: 13, deep: 18 }, 'Red Deer': { half: 18, deep: 18 }, Carrot: { half: 13 }, 'Swift Current': { half: 12, deep: 16 }, 'Moose Jaw': { half: 12, deep: 14 }, Torch: { half: 13, deep: 16 },
   Beaver: { half: 18, deep: 22 }, Waterhen: { half: 15 }, Clearwater: { half: 20, deep: 66, floor: 80 }, Cree: { half: 20 }, Geikie: { half: 18 }, MacFarlane: { half: 15 }, William: { half: 15 },
   Foster: { half: 15 }, Montreal: { half: 15 }, Wathaman: { half: 15 }, Mudjatik: { half: 15 }, Haultain: { half: 15 }, 'Sturgeon-Weir': { half: 18 }, Mossy: { half: 13 }, Smoothstone: { half: 14 },
   Dillon: { half: 14 }, Cochrane: { half: 18 }, Porcupine: { half: 15 }, 'La Loche': { half: 14 }, Reindeer: { half: 22 }, 'Fond du Lac': { half: 24 },
@@ -201,6 +201,13 @@ const grain = (p: P, wave: number, octaves = 4): number => {
   const [u, v] = [p.x * 0.64 - p.z * 0.77, p.x * 0.77 + p.z * 0.64];
   return fbm(u / 2.6, v, wave, octaves);
 };
+/** The plains are close to flat, flattest round the cities: only the big hills and the river valleys stand out. */
+const calm = field((i) => {
+  if (!PLAINS[i]) return 1;
+  const p = at(i);
+  const near = towns.reduce((m, t) => (t.size === 'metro' || t.size === 'city' ? Math.min(m, smooth(t.r * 1.4, t.r * 1.4 + 1100, dist(p, t))) : m), 1);
+  return lerp(1, lerp(0.15, 1, near), PLAINS[i]);
+});
 const T = field((i) => {
   const p = at(i);
   const shield = SHIELD[i];
@@ -209,7 +216,8 @@ const T = field((i) => {
   const swell = Math.max(0, 0.5 + 0.5 * fbm(p.x + 300, p.z, 1100, 4));
   // Knob and kettle country in belts, and between them the dead flat beds of the old ice lakes.
   const kettle = 9 * Math.max(0, fbm(p.x, p.z + 900, 260, 3)) * plains * smooth(-0.05, 0.3, fbm(p.x + 6000, p.z, 2600, 2));
-  return 3 + ABOVE[i] * (1 - 0.35 * plains) + 30 * shield * knob ** 1.25 + (1 - shield) * (10 * swell ** 1.5 + kettle);
+  const flat = plains * (1 - smooth(80, 150, RELIEF[i]));
+  return 3 + ABOVE[i] * (1 - 0.35 * plains) * (1 - flat * (1 - 0.45 * calm[i])) + 30 * shield * knob ** 1.25 + (1 - shield) * (10 * swell ** 1.5 + kettle);
 });
 {
   // The big hills: raised to their real height again by running water, which gives them ravines and spurs.
@@ -221,7 +229,7 @@ const T = field((i) => {
   }
   const E = T.slice();
   const relief = field((i) => Math.max(18, RELIEF[i]));
-  erode(E, { rounds: 32, HELD, FLOOR, relief, steep: relief.map((r) => 0.1 + r / 700), cliff: field((i) => 0.8 * (1 + 0.5 * fbm(at(i).x, at(i).z, 420, 4))) });
+  erode(E, { rounds: 32, HELD, FLOOR, relief, steep: relief.map((r) => 0.1 + r / 700), cliff: field((i) => 0.52 * (1 + 0.5 * fbm(at(i).x, at(i).z, 420, 4))) });
   for (let i = 0; i < T.length; i++) T[i] = lerp(T[i], Math.min(E[i], CREST[i] * 1.15 + 10), high[i]);
 }
 {
@@ -235,9 +243,9 @@ const T = field((i) => {
       if (d[i] > 1600) continue;
       const p = at(i);
       const gully = 1 - Math.abs(fbm(p.x, p.z, 430, 3)) * 5; // 1 along a side ravine
-      const from = d[i] - r.floor * (1 + 0.4 * fbm(p.z, p.x, 700)) - 210 * Math.max(0, gully) * (1 - smooth(150, 520, d[i]));
+      const from = d[i] - r.floor * (1 + 0.4 * fbm(p.z, p.x, 700)) - lerp(210, 130, PLAINS[i]) * Math.max(0, gully) * (1 - smooth(150, 520, d[i]));
       wall[i] = Math.min(wall[i], smooth(0, 170, from));
-      rim[i] = Math.max(rim[i], r.deep * (1 - smooth(450, 1600, d[i])));
+      rim[i] = Math.max(rim[i], r.deep * calm[i] * (1 - smooth(450, 1600, d[i])));
     }
   }
   for (let i = 0; i < T.length; i++) if (wall[i] < 1 || rim[i] > 0) T[i] = lerp(3 + 0.12 * T[i], Math.max(T[i], rim[i] + 0.35 * T[i]), wall[i]);

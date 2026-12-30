@@ -109,7 +109,7 @@ ${frontAppbar('halloffame')}
       <h2 class="hst-flywith-h">Now fly with them.</h2>
       <p class="hst-flywith-sub">Take the controls over the same country they fought for.</p>
     </div>
-    <a class="btn primary hst-flywith-go" href="/open-skies/">Fly Open Skies →</a>
+    <a class="btn primary hst-flywith-go" href="/campaign/">Pick a map →</a>
   </section>
 
   <nav class="hst-navrow" aria-label="More moments">

@@ -40,7 +40,7 @@ export class RoamMode {
   private cool = 0; // s before the next fine
 
   constructor(land: JobLand, rng: () => number, readonly savings: Savings, private readonly unitsPerKm: number) {
-    this.stunts = new StuntSim(land.groundAt);
+    this.stunts = new StuntSim(land.groundAt, land.peak);
     this.jobs = new JobBoard(land, rng);
   }
 

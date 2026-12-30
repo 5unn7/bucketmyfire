@@ -225,6 +225,7 @@ export const BIOMES = {
 // the existing per-chunk frustum cull + distance LOD + the DPR watchdog hold 60fps. Revert to the
 // old stylized look in one place: densityMul 1, canopyTiers 3, aoGradient 0, topLift 1.
 export const FOREST = {
+  leafy: 0.4, // share of birch and aspen on a baked boreal map, against the small maps
   baseCandidates: 2800, // tree candidates at the 600u reference size (Game scales by world AREA). Bumped back UP
   // (2000→2800) now that the forest is DEFERRED (streamed a few ms/frame post-first-frame, see Game.deferredBuild) —
   // the candidate cost no longer freezes the boot, so we can afford a fuller forest again.
@@ -1500,7 +1501,8 @@ export const CITY = {
     cars: { low: 260, med: 440, high: 620 },
     reach: 430, // kept within this of the helicopter
     gap: [14, 55], // street length per car, in the city and out on the highway: few roads means few cars
-    minWidth: 3, // half-width of the narrowest street that gets cars
+    minWidth: 3, // half-width of the narrowest street that gets cars...
+    minTown: 2.4, // ...and on maps of small towns
     speed: [8, 13],
     paint: [0xaeaeac, 0x1c1d20, 0x6f7378, 0x9ea3a8, 0x243a5e, 0x7c1f1c, 0xbcbbb6, 0x33403a, 0xc9a227],
   },
@@ -2283,6 +2285,7 @@ export const ROAM = {
     roofPer: 5, // ...and more for every unit of height
     roofLevel: 40, // roofs lower than this above the street are just roofs
     peakLevel: 720, // a landing counts as a summit above here
+    hillLevel: 120, // and on a map with no mountains
     peakReach: 110, // nothing higher within this
     comboSec: 5, // the pot is banked after this long without a stunt
     comboMax: 5,
@@ -2305,7 +2308,7 @@ export const ROAM = {
     gateStep: 420,
     gateHeight: 42, // above the highest ground on the way in
     holdSec: 2.5,
-    pay: { fire: 1500, medevac: 900, supply: 600, race: 700 },
+    pay: { medevac: 900, supply: 600, race: 700 },
     perUnit: 0.22, // added per unit of route
     hurryBonus: 0.5, // share of the pay added for finishing instantly, falling to 0 at the limit
     pace: 25, // units/s the time limits assume

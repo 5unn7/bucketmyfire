@@ -5,7 +5,6 @@
  * BASE_URL prefixing of card art lives only in ui/profile.ts.
  */
 import type { MapModule, MapCard, Region, TerrainProfile } from './types';
-import type { MissionDef } from '../missions/types';
 import { saskatchewan } from './saskatchewan';
 import { britishColumbia } from './british-columbia';
 import { alberta } from './alberta';
@@ -46,14 +45,4 @@ export function mapCards(): MapCard[] {
 /** Distinct countries present — the picker groups by country only when this has >1 entry. */
 export function countriesPresent(): string[] {
   return [...new Set(MAPS.map((m) => m.country))];
-}
-export function missionsForMap(id: string): readonly MissionDef[] {
-  return getMap(id).missions ?? [];
-}
-/** The whole campaign across all maps, in registry order (SK first → CAMPAIGN[0]). */
-export function allMissions(): MissionDef[] {
-  return MAPS.flatMap((m) => [...(m.missions ?? [])]);
-}
-export function missionById(id: string): MissionDef | undefined {
-  return allMissions().find((m) => m.id === id);
 }

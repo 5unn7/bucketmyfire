@@ -1,31 +1,18 @@
 /*
- * Campaign playthrough verifier — proves every mission is actually completable and that the
- * latched sub-task ledger fills correctly. The engine-agnostic "perfect player" + scenario sims now
- * live in `src/three/missions/oracle.ts` (shared with the future mission factory); this script is
- * the CI HARNESS around it: it drives each mission's `Rig` to completion via `run()` and asserts:
- *
- *   - the mission reaches state 'won' and `verified` (every GOAL sub-task latched done),
- *   - each goal sub-task has a recorded completedAt,
- *   - the event log ends with a 'won' event,
- *   - a no-op / starve run does NOT win (objectives genuinely require action; fails latch),
- *   - the fire-grid cell constants round-trip to their canonical integers (scale-invariance), and
- *   - a mission is completable on a RECTANGULAR (true-shape) map, not only the square.
- *
- * Lives in scripts/ (outside src, so it's not in the production tsc/vite build). Run it with:
- *   npm run verify:campaign
+ * Fire and scenario checks, no browser: the fire grid keeps its scale, water puts fire out, generated scenarios can be
+ * won by the "perfect player" (`src/three/missions/oracle.ts`) and not by doing nothing, and a pilot's old mission wins
+ * keep counting toward their helicopters. Run: npm run verify:sims
  */
 import { FireSystem, fireGridFor, CELL_U } from '../src/three/sim/FireSystem';
-import { MissionRuntime } from '../src/three/missions/MissionRuntime';
-import { CAMPAIGN } from '../src/three/missions/catalog';
-import { run, runPaced, build, isCompletable } from '../src/three/missions/oracle';
+import { build, isCompletable } from '../src/three/missions/oracle';
 import { generateMission } from '../src/three/missions/factory';
 import { MapContext } from '../src/three/missions/factory/MapContext';
 import './nodeMaps';
 import { World } from '../src/three/World';
 import { SIZE_CLASS } from '../src/three/missions/scenario';
-import { getProgress, importProgress, isUnlocked, recordWin } from '../src/three/missions/progress';
+import { getProgress, importProgress } from '../src/three/missions/progress';
 import { resetStaleStorage } from '../src/three/storage/reset';
-import type { MissionDef, MissionSignals } from '../src/three/missions/types';
+import type { MissionDef } from '../src/three/missions/types';
 import { WORLD3D, BUCKET3D, FIRE3D } from '../src/three/config';
 
 let pass = 0;
@@ -37,46 +24,6 @@ function ok(name: string, cond: boolean, detail = ''): void {
     fail++;
     failures.push(`${name}${detail ? ' — ' + detail : ''}`);
   }
-}
-
-// A signal snapshot that trips EVERY fail kind at once (structures gone, tank dry, time up) with
-// fires still burning so no goal is met — used to verify the lost/fail latching deterministically.
-function trippingSignals(elapsed: number): MissionSignals {
-  return {
-    firesActive: 5,
-    firesInitial: 5,
-    firesDoused: 0,
-    structuresAlive: 0,
-    structuresTotal: 6,
-    crewsDelivered: 0,
-    crewsTotal: 0,
-    crewsLost: 6, // trips the `rescue` fail too (this snapshot must latch EVERY constraint kind)
-    backburnLit: 0,
-    elapsed,
-    fuel: 0,
-    starved: true,
-    threat: 1,
-    windAngle: 0,
-    tally: {
-      firesDoused: 0,
-      firesBurnedOut: 0,
-      firesInitial: 5,
-      structuresSaved: 0,
-      structuresTotal: 6,
-      structuresLost: 6,
-      structuresPristine: 0,
-      crewsDelivered: 0,
-      crewsTotal: 0,
-      drops: 0,
-      dropsEffective: 0,
-      dropsWasted: 0,
-      peakThreat: 1,
-      peakFireLoad: 5,
-      fuelEnd: 0,
-      hardLandings: 0,
-      crashed: false,
-    },
-  };
 }
 
 // --- Fire-grid scale-invariance guards: the cell-count game constants are authored in world-units /
@@ -149,72 +96,11 @@ function trippingSignals(elapsed: number): MissionSignals {
   );
 }
 
-console.log('Campaign playthrough verification\n');
-for (const m of CAMPAIGN) {
-  // --- Positive: a perfect player drives every goal to completion ---
-  const { r, elapsed, addedZones } = run(m, 'play');
-  const goals = r.runtime.tasks.filter((t) => t.kind === 'goal');
-  const allGoalsDone = goals.every((t) => t.status === 'done' && t.completedAt !== undefined);
-  const events = r.runtime.events;
-  const ordered = events.every((e, i) => i === 0 || e.at >= events[i - 1].at);
-  const lastWon = events.length > 0 && events[events.length - 1].type === 'won';
-
-  ok(`${m.id}: won`, r.runtime.state === 'won', `state=${r.runtime.state} @${elapsed.toFixed(0)}s`);
-  ok(`${m.id}: verified — all goals latched with a time`, r.runtime.verified && allGoalsDone);
-  ok(`${m.id}: event log ends 'won' and is time-ordered`, lastWon && ordered);
-  ok(`${m.id}: score > 0`, r.runtime.score > 0);
-  ok(`${m.id}: completion record complete`, r.runtime.completion().subtasks.length === r.runtime.tasks.length && r.runtime.completion().wonAt >= 0);
-  // Crew-zone consistency: the sim's zone list must be EXACTLY the opening zones plus the pop-up
-  // rescue zones applied — no runtime double-append. Catches the Game-side array-aliasing bug class.
-  if (r.crew) {
-    const expectedZones = (m.zones?.length ?? 0) + addedZones;
-    ok(`${m.id}: crew zones consistent (no runtime double-append)`, r.crew.views.length === expectedZones, `views=${r.crew.views.length} expected=${expectedZones}`);
-  }
-
-  const goalSummary = goals.map((t) => `${t.label}=${t.status}@${t.completedAt?.toFixed(0) ?? '-'}s`).join(', ');
-  console.log(`  ${r.runtime.state === 'won' ? '✓' : '✗'} ${m.name.padEnd(16)} won@${elapsed.toFixed(0)}s score ${String(r.runtime.score).padStart(6)} | ${goalSummary}`);
-
-  // --- A real person can win it: the paced pilot flies one job at a time in the starter helicopter. And doing
-  // nothing must not win it. Where there is something to lose, doing nothing must lose it, or the stakes are fake.
-  {
-    const paced = runPaced(m);
-    ok(`${m.id}: winnable at a human pace`, paced.state === 'won', `state=${paced.state} @${paced.elapsed.toFixed(0)}s, ${paced.structuresLost} buildings lost`);
-    const idle = runPaced(m, { idle: true, maxSec: 400 });
-    ok(`${m.id}: doing nothing does not win`, idle.state !== 'won', `won @${idle.elapsed.toFixed(0)}s`);
-    if ((m.fails ?? []).length > 0) ok(`${m.id}: doing nothing loses`, idle.state === 'lost', `state=${idle.state}`);
-    const rig = build(m);
-    ok(`${m.id}: landing zones on dry land`, (rig.crew?.views ?? []).every((z) => z.home || !rig.world.isOverWater(z.x, z.z)));
-    console.log(`      (human pace → ${paced.state} @${paced.elapsed.toFixed(0)}s, ${paced.drops} drops, ${paced.stars ?? 0} stars; idle → ${idle.state} @${idle.elapsed.toFixed(0)}s)`);
-  }
-
-  // --- Slice 2: every RENDERED FIRE (cluster centroid — the flame mesh / smoke / light the player sees) must
-  // be IN-PROVINCE on a true-shape (bounds-fit) map. The outline mask drops the off-province GROUND but leaves
-  // the biome FUEL, and the completability oracle is province-blind (it douses fire wherever it is), so a fire
-  // seeded on the lowered fogged plateau passes the win check yet reads as fire burning in the void past the
-  // radar's border. The placement guards (fuelPointNear / fireSite isInProvince) walk seed CENTRES inland; this
-  // asserts the resulting rendered fires sit on real land. No-op on square maps (isInProvince → true). ---
-  {
-    const rig = build(m);
-    const reps = rig.fire.active();
-    const offFires = reps.filter((f) => !rig.world.isInProvince(f.x, f.z));
-    ok(`${m.id}: all rendered fires in-province`, offFires.length === 0, `${offFires.length}/${reps.length} fires off-province`);
-  }
-
-  // --- Fail-latching: missions WITH constraints must latch lost when a constraint trips ---
-  if ((m.fails ?? []).length > 0) {
-    const fr = new MissionRuntime(m);
-    fr.update(trippingSignals(1));
-    const anyFailed = fr.tasks.some((t) => t.kind === 'constraint' && t.status === 'failed');
-    const lostEvent = fr.events.some((e) => e.type === 'lost');
-    ok(`${m.id}: constraint trips → lost`, fr.state === 'lost' && anyFailed && lostEvent, `state=${fr.state}`);
-  }
-}
-
 // --- Rectangular (true-shape) map completability: SK is now itself a bounds-fit, outline-masked
 // rectangular world (Slice 2), so this drives a minimal RANDOM-fire extinguish mission straight on
 // `saskatchewan` and proves a perfect player wins AND a do-nothing pilot does NOT. It exercises the
-// rect fire grid + the in-province fire-seeding guard on a clean isolated scenario (the 8 campaign
-// missions cover the authored placements; this covers the random-seed + rectangular-grid path). ---
+// rect fire grid + the in-province fire-seeding guard on a clean isolated scenario (the random-seed
+// + rectangular-grid path). ---
 console.log('\nRectangular-map completability (saskatchewan, true-shape)\n');
 {
   const rectProbe: MissionDef = {
@@ -279,7 +165,7 @@ console.log('\nMission factory archetypes\n');
   console.log(`  ✓ MapContext: ${ctx.defensibleTowns().length} defensible towns; coop hold-the-line win=${coopRes.win}`);
 }
 
-console.log('\nUnlock order\n');
+console.log('\nOld saves\n');
 {
   const mem = new Map<string, string>();
   (globalThis as unknown as { localStorage: unknown }).localStorage = {
@@ -287,33 +173,17 @@ console.log('\nUnlock order\n');
     setItem: (k: string, v: string) => void mem.set(k, v),
     removeItem: (k: string) => void mem.delete(k),
   };
-  const open = (): number => CAMPAIGN.filter((m) => isUnlocked(m, CAMPAIGN)).length;
-  const inOrder = CAMPAIGN.every((m, i) => {
-    const before = open();
-    recordWin(m.id, 100);
-    return before === i + 1;
-  });
-  ok('unlock: each win opens exactly the next mission', inOrder);
-
-  // A pilot back from the first campaign, which used two of today's ids.
-  const old = { completed: ['first-light', 'hover-training', 'hold-the-line', 'three-towns'], best: { 'hold-the-line': 900 }, completions: {} };
-  mem.clear();
+  // Missions are gone, but wins on them still count toward helicopters and points.
+  const old = { completed: ['first-bucket', 'boots-on-the-ground', 'hold-the-line'], best: { 'hold-the-line': 900 }, completions: {} };
   mem.set('bmf.campaign.v1', JSON.stringify(old));
   mem.set('bmf.epoch', '4');
   resetStaleStorage();
   const kept = getProgress();
-  ok('unlock: first-campaign wins open nothing today', open() === 1 && !CAMPAIGN.some((m) => kept.completed.includes(m.id)), `open=${open()}`);
-  ok('unlock: first-campaign wins keep their points and count', kept.completed.length === 4 && Object.values(kept.best).includes(900));
-  recordWin('first-bucket', 1);
-  recordWin('boots-on-the-ground', 1);
-  ok('unlock: clearing 2 opens 3 and not 4', open() === 3, `open=${open()}`);
-  resetStaleStorage();
+  ok('old saves: wins and points stay', kept.completed.length === 3 && Object.values(kept.best).includes(900));
   importProgress(old);
-  ok('unlock: an old cloud save opens nothing extra', open() === 3 && getProgress().completed.length === 6, `open=${open()} n=${getProgress().completed.length}`);
-  recordWin('hold-the-line', 1);
   importProgress(getProgress());
-  ok("unlock: today's win on a reused id stands", open() === 4);
-  console.log(`  ${failures.some((f) => f.startsWith('unlock')) ? '✗' : '✓'} missions open in order, old saves included`);
+  ok('old saves: a cloud copy adds nothing twice', getProgress().completed.length === 3, `n=${getProgress().completed.length}`);
+  console.log(`  ${failures.some((f) => f.startsWith('old saves')) ? '✗' : '✓'} wins on the retired missions still count`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

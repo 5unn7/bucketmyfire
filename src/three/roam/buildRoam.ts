@@ -28,7 +28,7 @@ export function buildRoam(date: Date, region = ROAM_MAPS[0]): MissionDef {
     difficulty: 1,
     seed: (dailySeed(date) ^ 0x2b0a57) >>> 0,
     map: map.id,
-    timeOfDay: map.region.geo?.city ? 'day' : 'golden',
+    timeOfDay: 'day',
     endless: true, // respawn after a crash, no end screen
     roam: true,
     fuel: false,

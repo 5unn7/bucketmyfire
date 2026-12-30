@@ -63,7 +63,7 @@ export interface GroundShape {
   waterSegments: number;
   far?: boolean; // coarse, slightly sunk, and carried on past the edge of the data by mirroring it
 }
-export const nearShape = (mountains: boolean): GroundShape => ({ tile: STREAMED.groundTile, lods: STREAMED.groundLods, skirt: mountains ? MOUNTAIN.skirt : STREAMED.skirt, waterSegments: STREAMED.waterSegments });
+export const nearShape: GroundShape = { tile: STREAMED.groundTile, lods: STREAMED.groundLods, skirt: MOUNTAIN.skirt, waterSegments: STREAMED.waterSegments };
 export const farShape: GroundShape = { tile: MOUNTAIN.farTile, lods: MOUNTAIN.farLods, skirt: MOUNTAIN.farSkirt, waterSegments: 24, far: true };
 
 /** How one tile of this layer is worked out: a pure function of the world, so it can run in the worker (render/landWorker.ts). */
@@ -98,7 +98,7 @@ export function groundMaker(world: World, ground: THREE.Material, water: THREE.M
       const pos = new Float32Array(count * 3);
       const nrm = new Float32Array(count * 3);
       const col = new Float32Array(count * 3);
-      const ridge = world.hasSnow ? new THREE.BufferAttribute(new Uint8Array(count), 1, true) : null; // mountains between here and the sun
+      const ridge = new THREE.BufferAttribute(new Uint8Array(count), 1, true); // high ground between here and the sun
       const cover = new THREE.BufferAttribute(new Uint8Array(count * 4), 4, true);
       for (let j = 0, v = 0; j < V; j++) {
         for (let k = 0; k < V; k++, v++) {
@@ -111,7 +111,7 @@ export function groundMaker(world: World, ground: THREE.Material, water: THREE.M
           pos.set([x - cx, h[i], z - cz], v * 3);
           nrm.set([-gx * inv, inv, -gz * inv], v * 3);
           const [r, g, b] = groundColour(world, fold(x), fold(z), world.biomes.classify(fold(x), fold(z), h[i], Math.hypot(gx, gz)), v, cover);
-          ridge?.setX(v, Math.min(1, world.ridgeToSun(fold(x), fold(z), h[i]) / MOUNTAIN.shadeTop));
+          ridge.setX(v, Math.min(1, world.ridgeToSun(fold(x), fold(z), h[i]) / MOUNTAIN.shadeTop));
           const shade = reliefShadeGrid(h, i, R, step, step);
           col.set([r * shade, g * shade, b * shade], v * 3);
         }
@@ -137,7 +137,7 @@ export function groundMaker(world: World, ground: THREE.Material, water: THREE.M
           nrm[s * 3 + c] = nrm[a * 3 + c];
           col[s * 3 + c] = col[a * 3 + c];
         }
-        ridge?.setX(s, ridge.getX(a));
+        ridge.setX(s, ridge.getX(a));
         for (let c = 0; c < 4; c++) cover.array[s * 4 + c] = cover.array[a * 4 + c];
         const next = (q + 1) % ring.length;
         index.push(a, ring[next], s, ring[next], V * V + next, s);
@@ -147,7 +147,7 @@ export function groundMaker(world: World, ground: THREE.Material, water: THREE.M
       geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       geo.setAttribute('cover', cover);
-      if (ridge) geo.setAttribute('ridge', ridge);
+      geo.setAttribute('ridge', ridge);
       geo.setIndex(index);
       geo.computeBoundingSphere();
       const land = new THREE.Mesh(geo, ground);
@@ -172,7 +172,7 @@ export function groundMaker(world: World, ground: THREE.Material, water: THREE.M
   };
 }
 
-export function createStreamedGround(world: World, scene: THREE.Scene, ground: THREE.Material, water: THREE.Material, shape = nearShape(false), send?: TileJob<GroundTile, GroundTile | PackedTile>['send']): TileStream<GroundTile, GroundTile | PackedTile> {
+export function createStreamedGround(world: World, scene: THREE.Scene, ground: THREE.Material, water: THREE.Material, shape = nearShape, send?: TileJob<GroundTile, GroundTile | PackedTile>['send']): TileStream<GroundTile, GroundTile | PackedTile> {
   const { half, road, make } = groundMaker(world, ground, water, shape);
   const materials: Record<string, THREE.Material> = { terrain: ground, lake: water, ...(road && { road }) };
   return new TileStream<GroundTile, GroundTile | PackedTile>({
