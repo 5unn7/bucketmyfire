@@ -23,6 +23,8 @@ import { MapContext } from '../src/three/missions/factory/MapContext';
 import './nodeMaps';
 import { World } from '../src/three/World';
 import { SIZE_CLASS } from '../src/three/missions/scenario';
+import { getProgress, importProgress, isUnlocked, recordWin } from '../src/three/missions/progress';
+import { resetStaleStorage } from '../src/three/storage/reset';
 import type { MissionDef, MissionSignals } from '../src/three/missions/types';
 import { WORLD3D, BUCKET3D, FIRE3D } from '../src/three/config';
 
@@ -275,6 +277,43 @@ console.log('\nMission factory archetypes\n');
   const coopRes = isCompletable(coopDef);
   ok('factory hold-the-line (MapContext town): completable', coopRes.win, `state=${coopRes.state} @${coopRes.elapsed.toFixed(0)}s`);
   console.log(`  ✓ MapContext: ${ctx.defensibleTowns().length} defensible towns; coop hold-the-line win=${coopRes.win}`);
+}
+
+console.log('\nUnlock order\n');
+{
+  const mem = new Map<string, string>();
+  (globalThis as unknown as { localStorage: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => void mem.set(k, v),
+    removeItem: (k: string) => void mem.delete(k),
+  };
+  const open = (): number => CAMPAIGN.filter((m) => isUnlocked(m, CAMPAIGN)).length;
+  const inOrder = CAMPAIGN.every((m, i) => {
+    const before = open();
+    recordWin(m.id, 100);
+    return before === i + 1;
+  });
+  ok('unlock: each win opens exactly the next mission', inOrder);
+
+  // A pilot back from the first campaign, which used two of today's ids.
+  const old = { completed: ['first-light', 'hover-training', 'hold-the-line', 'three-towns'], best: { 'hold-the-line': 900 }, completions: {} };
+  mem.clear();
+  mem.set('bmf.campaign.v1', JSON.stringify(old));
+  mem.set('bmf.epoch', '4');
+  resetStaleStorage();
+  const kept = getProgress();
+  ok('unlock: first-campaign wins open nothing today', open() === 1 && !CAMPAIGN.some((m) => kept.completed.includes(m.id)), `open=${open()}`);
+  ok('unlock: first-campaign wins keep their points and count', kept.completed.length === 4 && Object.values(kept.best).includes(900));
+  recordWin('first-bucket', 1);
+  recordWin('boots-on-the-ground', 1);
+  ok('unlock: clearing 2 opens 3 and not 4', open() === 3, `open=${open()}`);
+  resetStaleStorage();
+  importProgress(old);
+  ok('unlock: an old cloud save opens nothing extra', open() === 3 && getProgress().completed.length === 6, `open=${open()} n=${getProgress().completed.length}`);
+  recordWin('hold-the-line', 1);
+  importProgress(getProgress());
+  ok("unlock: today's win on a reused id stands", open() === 4);
+  console.log(`  ${failures.some((f) => f.startsWith('unlock')) ? '✗' : '✓'} missions open in order, old saves included`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

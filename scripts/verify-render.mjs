@@ -95,6 +95,43 @@ const ROUTES = [
     },
   },
   {
+    // NEXT and RETRY rebuild the Game in place, and a Game is built paused. Both must end in a running mission.
+    name: 'mission NEXT and RETRY',
+    url: `${BASE}/?m=first-bucket&qa`,
+    ready: () => window.__game && window.__game.debug,
+    settle: 0,
+    check: async (page) => {
+      const errs = [];
+      const running = async (what) => {
+        try {
+          await page.waitForFunction(() => window.__game.missionElapsed > 0.2 && !document.getElementById('bmf-loader'), null, { timeout: 45000 });
+        } catch {
+          errs.push(`${what}: the mission loaded but never started`);
+        }
+      };
+      await running('first launch');
+      await page.evaluate(() => {
+        window.__was = window.__game;
+        window.__switchMission('boots-on-the-ground', true);
+      });
+      await page.waitForFunction(() => window.__game !== window.__was, null, { timeout: 45000 });
+      const flown = await page.evaluate(() => {
+        const fly = [...document.querySelectorAll('button')].find((b) => /^fly/i.test(b.textContent || ''));
+        fly?.click();
+        return !!fly;
+      });
+      if (!flown) errs.push('NEXT: no briefing for the next mission');
+      await running('NEXT');
+      await page.evaluate(() => {
+        window.__was = window.__game;
+        window.__switchMission('boots-on-the-ground');
+      });
+      await page.waitForFunction(() => window.__game !== window.__was, null, { timeout: 45000 });
+      await running('RETRY');
+      return errs;
+    },
+  },
+  {
     name: 'mission (autostart + scoop→drop)',
     url: `${BASE}/?autostart&qa`,
     ready: () => window.__game && window.__game.debug,

@@ -446,7 +446,8 @@ seeds — never run the oracle on a phone. `missions/catalog.ts` exports `CAMPAI
 eight short missions in `maps/saskatchewan/missions.ts` (water, crew landings, low hovers, evacuation, backburn, a two-job
 finale), listed by `ui/missionList.ts` in the hub's Missions tab and on `/campaign/`. Place them by town id + unit offsets, never
 coordinates, so they survive map changes. `verify:campaign` flies each with a human-paced pilot (`oracle.runPaced`) and also
-fails if doing nothing wins. An unknown `?m=<id>` falls through to the province, so old bookmarks still land on a live game.
+fails if doing nothing wins. Missions open strictly in order. NEXT and RETRY rebuild the Game in place, and a Game is
+built paused: `switchMission` must end in `begin()`. Never reuse a retired mission id (saves remember it, see `retireOldWins`). An unknown `?m=<id>` falls through to the province, so old bookmarks still land on a live game.
 
 **3 helicopters are playable** (`meshes/heliModels.ts` registry + `ui/profile.ts` picker; physics is
 shared; unlock via career points OR spending wallet points). Audio is `audio/HeliAudio.ts` (a recorded

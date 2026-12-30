@@ -20,6 +20,7 @@ import { injectShellStyles, applyMotionPref, buildFooter, tabbarMarkup, openNoti
 import { esc } from '../site/siteNav.mjs';
 import { injectFrontShell, frontScene, frontAppbar, spawnFrontEmbers, wireFrontAppbar } from '../site/frontShell';
 import { pickCard, wireFlyPicker, injectFlyPickerStyles } from '../site/flyPicker';
+import { resetStaleStorage } from '../three/storage/reset';
 import { injectMissionListStyles, missionListHtml, missionsDone } from '../three/ui/missionList';
 import { MAPS, HELIS, isHeliUnlocked, firstAvailable, availablePoints, buyHeli } from '../three/ui/profile';
 
@@ -37,6 +38,7 @@ let mapId = firstAvailable(MAPS).id;
 
 const game = document.getElementById('game');
 if (game) {
+  resetStaleStorage(); // the list below reads the save, and this page can be the first one opened
   const app = document.createElement('div');
   app.className = 'bmf-app front';
   app.innerHTML = DEFS + campaignMarkup();
