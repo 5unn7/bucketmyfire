@@ -4061,7 +4061,7 @@ export class Game {
     t.heatRemoved += res.heatRemoved; // cumulative across the pour
     if (res.heatPresent > t.peakHeatPresent) t.peakHeatPresent = res.heatPresent; // peak (don't double-count cells)
     t.effSum += p.densityMul * released;
-    t.litreSum += released;
+    if (this.roam?.jobs.stop?.kind !== 'fill') t.litreSum += released; // water for the crew's tank is no miss: say nothing about it
     // Douse-confirm beat (once per pour): the drop just knocked REAL heat down → a warm-white lens
     // flash + a camera thump. The hit-confirm of the whole game, fired the frame the water bites.
     if (!this.dropFlashFired && t.heatRemoved >= GRADE.douseFlashHeat) {

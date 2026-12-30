@@ -1,13 +1,15 @@
 import * as THREE from 'three';
+import { calmGlint } from './heliModels';
 
 /** A four-engined air tanker in red and white, nose along +X, about 38 units long. Its load comes out under the wing. */
 export function createTanker(): { group: THREE.Group; spin(dt: number): void } {
   const group = new THREE.Group();
   group.name = 'tanker';
-  const white = new THREE.MeshStandardMaterial({ color: 0xe6e3da, roughness: 0.45, metalness: 0.1 });
-  const red = new THREE.MeshStandardMaterial({ color: 0xb3281e, roughness: 0.5, metalness: 0.1 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xbdb9ae, roughness: 0.75, metalness: 0 });
+  const red = new THREE.MeshStandardMaterial({ color: 0xa3261d, roughness: 0.75, metalness: 0 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x1d2226, roughness: 0.35, metalness: 0.2 });
   const disc = new THREE.MeshStandardMaterial({ color: 0x20242a, roughness: 0.9, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+  for (const m of [white, red, dark]) m.onBeforeCompile = calmGlint; // no glow in the low sun
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, shadow = true): THREE.Mesh => {
     const m = new THREE.Mesh(geo, mat);
     m.castShadow = shadow;

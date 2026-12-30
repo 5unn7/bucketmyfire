@@ -307,10 +307,10 @@ export class FireCalls {
     return this.land.places.filter((b) => b.base && far(b, p) > near).sort((a, b) => far(a, p) - far(b, p))[0] ?? null;
   }
 
-  /** The town a place out in the country is known by: never a city neighbourhood. */
+  /** What people would call it: the nearest town, or Vancouver rather than one of its neighbourhoods. */
   private nameFor(p: Pt): string {
-    const towns = this.land.places.filter((t) => !this.land.city?.(t.x, t.z));
-    return towns.reduce((a, b) => (far(b, p) < far(a, p) ? b : a), towns[0] ?? this.nearest(p)).name;
+    const t = this.nearest(p);
+    return this.land.city?.(t.x, t.z) ? 'Vancouver' : t.name;
   }
 
   private nearest(p: Pt): Place {
