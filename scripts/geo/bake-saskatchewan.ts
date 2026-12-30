@@ -263,11 +263,15 @@ const T = field((i) => {
     return clamp(f, -REACH, REACH);
   });
   for (const t of towns) {
-    const n = Math.ceil((t.r * 1.2) / CELL);
+    const n = Math.ceil((t.r * 1.75) / CELL);
     for (let dz = -n; dz <= n; dz++) for (let dx = -n; dx <= n; dx++) {
       const c = cellOf({ x: t.x + dx * CELL, z: t.z + dz * CELL });
-      d[c] = Math.max(d[c], t.r * 1.1 - dist(at(c), t));
+      d[c] = Math.max(d[c], t.r * 1.7 - dist(at(c), t));
     }
+  }
+  for (const b of reaches) for (let dz = -11; dz <= 11; dz++) for (let dx = -11; dx <= 11; dx++) {
+    const c = cellOf({ x: b.x + dx * CELL, z: b.z + dz * CELL });
+    d[c] = Math.max(d[c], 250 - dist(at(c), b)); // a bridge needs its banks
   }
   // One number per lake; puddles go, and lakes with hardly a strip between them share a level.
   const lake = new Int32Array(N * N);
@@ -338,8 +342,9 @@ for (const t of towns) {
   }
   for (const c of near) F[c] = Math.max(F[c], Math.min(80 - dist(at(c), t), 40));
   if (!near.some((c) => ID[c] && F[c] < -14)) {
-    const turn = rnd() * 6.283;
-    const c = { x: t.x + Math.cos(turn) * (t.r + 62), z: t.z + Math.sin(turn) * (t.r + 62) };
+    const from = rnd() * 6.283;
+    const spot = (k: number): P => ({ x: t.x + Math.cos(from + k * 0.4) * (t.r + 62), z: t.z + Math.sin(from + k * 0.4) * (t.r + 62) });
+    const c = Array.from({ length: 16 }, (_, k) => spot(k)).sort((a, b) => F[cellOf(b)] - F[cellOf(a)])[0]; // well clear of any river
     const water = waters.find((w) => !w.name && Math.abs(w.level - (level - 4)) < 2) ?? { name: '', level: Math.max(0, Math.round(level - 4)) };
     flood(water, (i) => dist(at(i), c) - 58 + shoreNoise(i), around([c]));
   }
