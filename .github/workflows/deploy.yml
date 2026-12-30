@@ -2,7 +2,7 @@ name: deploy
 
 # Auto-deploy the game to GitHub Pages on every push to main.
 #
-# Pipeline:  install -> lint (advisory) -> build (tsc gate + vite) -> verify:campaign
+# Pipeline:  install -> lint (advisory) -> build (tsc gate + vite) -> verify:sims
 # (prove every mission is still completable) -> publish dist/ to gh-pages WITH HISTORY
 # (so a bad deploy is one `git revert` + push away) -> post-deploy propagation smoke.
 #
@@ -81,7 +81,7 @@ jobs:
         run: npm run verify
 
       # Live render / shader smoke — the ONLY gate that catches GLSL-compile errors (they pass tsc +
-      # vite build + verify:campaign and only fail in a real WebGL context). Boots the built dist/ in
+      # vite build + verify:sims and only fail in a real WebGL context). Boots the built dist/ in
       # headless swiftshader Chromium across the title, a mission, and the ?kit gallery, failing on any
       # shader / page / console error. Serves dist/ via `vite preview`, so it needs the Build step above.
       # `--with-deps` pulls the apt libraries Chromium needs on the runner.
