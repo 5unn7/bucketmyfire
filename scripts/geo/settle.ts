@@ -17,6 +17,40 @@ export interface Reach extends RasterBridge {
   ends: [P, P]; // where the road meets the ground on either side
 }
 
+/** Find the reaches a bridge fits on, and pull the river straight there. Points are 10 units apart, downstream order. */
+export function straightReaches(rivers: readonly { pts: P[]; level: number[] }[], ok: (p: P) => boolean): Reach[] {
+  const reaches: Reach[] = [];
+  for (const r of rivers) {
+    const K = 10;
+    for (let from = K + 4; from < r.pts.length - K - 4; ) {
+      let best = -1;
+      let bestCost = 26;
+      for (let i = from; i < Math.min(from + 32, r.pts.length - K - 4); i++) {
+        const p = r.pts[i];
+        if (r.level[i - K - 4] !== r.level[i + K + 4]) continue;
+        const [a, b] = [r.pts[i - K], r.pts[i + K]];
+        const cost = Math.max(...r.pts.slice(i - K, i + K).map((q) => toSeg(q, a, b).d));
+        if (cost >= bestCost || !ok(p)) continue;
+        if (rivers.some((o) => o !== r && o.pts.some((q) => Math.abs(q.x - p.x) < 170 && dist(p, q) < 170))) continue;
+        [bestCost, best] = [cost, i];
+      }
+      if (best < 0) {
+        from += 32;
+        continue;
+      }
+      const [a, b] = [r.pts[best - K], r.pts[best + K]];
+      for (let i = best - K; i <= best + K; i++) r.pts[i] = { x: lerp(a.x, b.x, (i - best + K) / (2 * K)), z: lerp(a.z, b.z, (i - best + K) / (2 * K)) };
+      const len = dist(a, b);
+      const [ax, az] = [(b.x - a.x) / len, (b.z - a.z) / len];
+      const c = r.pts[best];
+      const end = (v: number): P => ({ x: c.x + az * v, z: c.z - ax * v });
+      reaches.push({ name: '', x: c.x, z: c.z, ax, az, surfaceY: r.level[best], ends: [end(78), end(-78)] });
+      from = best + 60;
+    }
+  }
+  return reaches;
+}
+
 export interface Site {
   region: Region;
   sizeX: number;
@@ -218,7 +252,7 @@ export function settle(ctx: Site): { roads: RasterRoad[]; buildings: RasterBuild
   const linked = new Set(REGION.highwayRoutes!.flatMap((h) => h.through));
   const spare = [...REGION.names.highways];
   for (const t of [...towns].sort((a, b) => latAt(b.z) - latAt(a.z)).reverse()) {
-    if (linked.has(t.id)) continue;
+    if (linked.has(t.id) || REGION.flyIn?.includes(t.id)) continue;
     for (const o of towns.filter((k) => linked.has(k.id)).sort((a, b) => dist(a, t) - dist(b, t)).slice(0, 3)) {
       if (!connect(t, o, spare[0] ?? '', 0)) continue;
       spare.shift();

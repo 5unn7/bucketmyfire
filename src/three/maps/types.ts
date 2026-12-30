@@ -222,7 +222,10 @@ export interface Region {
   terrain?: readonly TerrainDab[]; // hand-painted raise/lower brush dabs (map editor → World.baseHeight offset)
   foliage?: readonly FoliageDab[]; // hand-painted tree-density brush dabs (map editor → forest scatter bias)
   buildings?: readonly AuthoredBuilding[]; // hand-placed decorative structures (map editor → Game meshes)
-  prairie?: { north: number; south: number }; // latitudes over which forest gives way to open farmland (look + tree cover only)
+  /** Latitudes over which forest gives way to open farmland (look + tree cover only). They hold at longitude `about` and
+   *  move by `lean` degrees for every degree east of it; ground higher than `woods` keeps its trees. */
+  prairie?: { north: number; south: number; lean: number; about: number; woods: readonly [from: number, to: number] };
+  flyIn?: readonly string[]; // anchors no road reaches
   fireRadiusKm?: number; // keep outbreaks within this of home (maps too wide to cross for every call); omit = anywhere
   callPatience?: number; // multiplies how long a dispatch call may wait before it counts as missed
   geo?: GeoFrame; // real-world projection frame (bounding box + outline) for anchored maps

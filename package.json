@@ -32,7 +32,7 @@
     "format": "prettier --write \"src/**/*.{ts,html,css}\"",
     "meshy": "node scripts/meshy.mjs",
     "optimize:assets": "node scripts/optimize-assets.mjs",
-    "bake:saskatchewan": "esbuild scripts/geo/bake-province.ts --bundle --platform=node --format=esm --outfile=scripts/.bake-province.mjs --log-level=warning && node scripts/.bake-province.mjs",
+    "bake:saskatchewan": "esbuild scripts/geo/bake-saskatchewan.ts --bundle --platform=node --format=esm --external:sharp --outfile=scripts/.bake-saskatchewan.mjs --log-level=warning && node scripts/.bake-saskatchewan.mjs",
     "bake:heightmap": "node scripts/bake-heightmap.mjs",
     "bake:vancouver": "esbuild scripts/geo/bake-vancouver.ts --bundle --platform=node --format=esm --outfile=scripts/.bake-vancouver.mjs --log-level=warning && node scripts/.bake-vancouver.mjs",
     "bake:british-columbia": "esbuild scripts/geo/bake-bc.ts --bundle --platform=node --format=esm --outfile=scripts/.bake-bc.mjs --log-level=warning && node scripts/.bake-bc.mjs"
