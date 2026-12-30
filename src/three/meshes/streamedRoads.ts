@@ -9,6 +9,7 @@ import { deckTopAt } from './bridges';
  * changes detail in the same frame. Across a slope it stays nearly level on an earth bank, as a real road does.
  */
 export interface RoadLayer {
+  readonly material: THREE.Material;
   /** The roads of the tile centred here, or null. `drawn` is the height of that tile's own surface, `step` its triangle size. */
   make(cx: number, cz: number, step: number, drawn: (x: number, z: number) => number): Generator<void, THREE.Mesh | null, void>;
 }
@@ -34,6 +35,7 @@ export function createRoadLayer(world: World, size: number, half: number): RoadL
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   if (world.city) paintLanes(material);
   return {
+    material,
     *make(cx, cz, step, drawn) {
       const list = strips.get(cellOf(cx, cz));
       // Coarse ground bends less often, so its roads need fewer cross-sections.

@@ -1397,9 +1397,9 @@ export const HELIPAD = {
 export const STREAMED = {
   groundTile: 413.4375, // 500 m: side of a ground tile
   groundLods: [
-    { within: 330, segments: 64 }, // ~6.5u triangles under the helicopter
-    { within: 1000, segments: 32 },
-    { within: 2150, segments: 12 }, // out to the fog
+    { within: 620, segments: 64 }, // ~6.5u triangles under the helicopter
+    { within: 1400, segments: 32 },
+    { within: 2150, segments: 16 }, // out to the fog
   ],
   skirt: 5, // how far a tile's edge hangs down to hide seams between levels of detail
   waterSegments: 25, // lake cells per tile side (doubled close up)
@@ -1412,7 +1412,11 @@ export const STREAMED = {
   roadBank: { tilt: 0.22, spread: 0.55, earth: 0x565043, rock: 0x625d52, concrete: 0x86847d }, // steepest lean across a road; how far its bank reaches out per unit of height
   asphalt: 0x4c4c4e,
   firstLook: 900, // land and city stand at least this far out before the loading screen lifts
+  firstTrees: 300, // the forest at least this far
   firstRidges: 4500, // and the mountains behind them at least this far
+  solidWithin: 250, // trees can be hit this far ahead of the helicopter's own tile
+  asks: 3, // tiles each layer keeps on order with the background worker
+  sharpenAfter: 350, // a tile that only needs more detail waits for gaps up to this much further away
   budgetMs: 2.5, // building time per frame while flying, shared by land, town and trees
   fireWindow: 256, // cells of the fire field drawn around the helicopter (3.4k units)
   edgeSoft: 260, // past the border the air pushes back harder and harder over this distance
@@ -1422,7 +1426,7 @@ export const STREAMED = {
 /** Mountain maps (a baked map whose terrain profile has a treeline): how far you see, and what the cliffs are made of. */
 export const MOUNTAIN = {
   farTile: 1653.75, // 2 km: side of a distant tile (4 ground tiles)
-  farLods: [{ within: 9500, segments: 24 }], // ~69u triangles from the end of the near ground to the last ridge
+  farLods: [{ within: 4600, segments: 48 }, { within: 9500, segments: 24 }], // ~34u triangles on the next ridges, ~69u out to the last
   farSkirt: 60,
   skirt: 26, // near tiles hang down further than on the plains: neighbours differ more on a steep face
   farSink: 5, // distant ground sits this much lower, so it never shows through the near ground it overlaps
@@ -1439,6 +1443,10 @@ export const MOUNTAIN = {
   cragWave: [150, 58, 23], // …and how far apart they are
   cragSlope: [0.4, 1.05], // slope where they start / stand full height
   cliff: [1.2, 1.7], // slope where forest gives way to bare rock / where nothing grows
+  forest: 2.4, // spruce and fir stand this much closer than on the plains
+  forestReach: { low: 900, med: 1100, high: 1200 }, // how far trees are drawn, per quality tier
+  forestEase: { slowMs: 26, fastMs: 19, least: 0.45, perSec: 0.05 }, // a device slower than slowMs a frame draws them less far, a little at a time, and takes it back below fastMs
+  forestThin: 0.4, // from this share of that distance they grow sparser, and the ground takes over their look
   leafy: 0.12, // share of birch and aspen left on mountain maps: the slopes are spruce and fir
   warnSeconds: [1.2, 2.4], // call TERRAIN when the hill crosses the track this many seconds ahead
   ceiling: 2300, // highest the aircraft can climb (absolute height, over the highest summit)

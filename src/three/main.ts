@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { loadMapData } from './maps/loadMap';
+import { getRegion } from './maps/registry';
+import { LandCrew } from './render/landCrew';
 import { Game } from './Game';
 import { FramePacer } from './render/framePacer';
 import { FrameReadout } from './render/frameReadout';
@@ -323,7 +325,9 @@ function bootMission(mission: MissionDef): void {
     signalFirstFrame();
     requestAnimationFrame(async () => {
       try {
-        await loadMapData(mission.map ?? params.get('region') ?? defaultProfile().mapId); // surveyed maps ship their ground as a file
+        const map = mission.map ?? params.get('region') ?? defaultProfile().mapId;
+        // Surveyed maps ship their ground as a file, and a background worker that builds it.
+        await Promise.all([loadMapData(map), getRegion(map).geo?.raster && LandCrew.early(mission.seed, { regionId: map, pins: mission.places, homeBase: mission.homeBase })]);
       } catch (err) {
         console.error('[bmf:map]', err);
         showFatalMessage(container, 'MAP DID NOT LOAD', 'The land data for this map could not be downloaded. Check your connection and reload the page.');
@@ -450,7 +454,8 @@ function buildAndRunMission(mission: MissionDef): Game {
   let firstFrameLogged = false;
   let aroundLoaded = false; // the world waits, clock and all, behind the loading screen
   let buildComplete = false; // deferred (lakes/rivers/roads) scene build — pumped a few ms/frame after first frame
-  if (params.has('qa')) console.log('[boot] Game constructed in', Math.round(performance.now() - tBoot), 'ms');
+  const tBuilt = performance.now();
+  if (params.has('qa')) console.log('[boot] Game constructed in', Math.round(tBuilt - tBoot), 'ms');
 
   // Bloom post-process (B3) — fire/sun glow, render path chosen by tier at load. Re-aimed at the
   // new scene/camera on each in-place switch via composer.setScene (see switchMission).
@@ -535,7 +540,7 @@ function buildAndRunMission(mission: MissionDef): Game {
     // throwing, stop the loop and show a tap-to-reload screen (mirrors the context-loss recovery).
     try {
       if (!aroundLoaded) {
-        aroundLoaded = game.loadAround(40) || performance.now() - tBoot > 12000; // never hold a slow phone for good
+        aroundLoaded = game.loadAround(40) || performance.now() - tBuilt > 9000; // never hold a slow phone for good
         if (!aroundLoaded) return;
       }
       tier.sample(raw); // adaptive frame-time watchdog (scales DPR down under load, up under headroom)

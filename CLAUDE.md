@@ -253,6 +253,9 @@ the same locked World API (`world.raster` is set). A separate surveyed La Ronge 
 Nothing on a baked map is built whole: `render/TileStream.ts` loads land with its roads (`streamedGround`, `streamedRoads`: a road lies on the triangles its own tile draws, never on `groundHeightAt`), town (`surveyedTown`) and trees (`streamedTrees`)
 around the camera within `STREAMED.budgetMs` a frame, and the data runs 3 km past the border so no edge shows. Real-size trees and
 buildings (`render/realScale.ts`) are always on there. Gate: `npm run verify:area`. Every other map takes the old path unchanged.
+Land, roads and trees are worked out by a background worker (`render/landWorker.ts`, called through `render/landCrew.ts`) that grows its own copy of the `World` and runs the same `make` code; the
+game only places the finished arrays (`place`). So anything deciding ground colour, road shape or tree cover (`groundColour`, `biomes`, `streamedRoads`, `world/forest.ts`) must stay a pure function of `World` and `config`:
+no DOM, scene or `fxLevel`. Without a worker (`?nocrew`, or a browser that refuses) tiles are made between frames as before. `MOUNTAIN.forest*` sets how thick and far BC's forest is; slow devices draw it less far (`forestEase`).
 
 **British Columbia is the free-roam map** (`geo.mapKm: 36`, ~29768×27757 u, 32 u cells, same file size as Saskatchewan). `scripts/geo/bake-bc.ts`
 (`npm run bake:british-columbia`) downloads public elevation and coast data once (`scripts/geo/publicData.ts`, credited in `public/maps/ATTRIBUTION.txt`),

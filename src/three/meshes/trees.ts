@@ -49,8 +49,8 @@ export interface TreeSpecies {
   lodDist?: number; // where full trees swap to the cheap far version — defaults to LOD_DIST
 }
 
-export interface TreeFieldOptions {
-  candidates: number; // how many positions to TRY (each accepted with its biome density)
+/** What decides where trees stand and how big they are. */
+export interface ScatterOptions {
   size: number; // X area extent; scatter X in [-size/2, +size/2] (square maps: also the Z extent)
   sizeZ?: number; // optional Z extent for a rectangular (true-shape) world; defaults to `size` (square)
   heightAt: (x: number, z: number) => number; // terrain surface Y at an XZ — place each tree trunk-base on the ground
@@ -58,12 +58,17 @@ export interface TreeFieldOptions {
   drawOffsetAt?: (x: number, z: number) => number;
   sample: (x: number, z: number) => TreeSample; // biome density + foliage tint at an XZ (A2)
   rng: () => number; // seeded PRNG → deterministic forest for a given world seed
+  stature?: { height: number; girth: number }; // size multipliers (real-size mode) — defaults to 1
+}
+
+export type TreeFieldOptions = {
+  candidates: number; // how many positions to TRY (each accepted with its biome density)
   species?: TreeSpecies; // optional — defaults to the boreal conifer below
   burnable?: boolean; // if set, trees ignite + char + collapse when the fire field reaches them
   deferred?: boolean; // if set, return an EMPTY field + a `buildStep(budgetMs)` to mesh it across frames
-  stature?: { height: number; girth: number }; // size multipliers (real-size mode) — defaults to 1
   viewDist?: number; // chunk cull radius override (QUALITY.presets.treeViewDist) — defaults to VIEW_DIST
-}
+  thin?: number; // distant trees grow sparser from this share of the view distance on (left out: all or nothing per chunk)
+} & ((ScatterOptions & { stand?: undefined }) | { size: number; stand: PackedStand }); // `stand`: trees already scattered elsewhere, so only the meshing is left
 
 /**
  * One placed tree's collision proxy — a cone the slung bucket can catch on. Pure
@@ -77,6 +82,19 @@ export interface TreeCollider {
   baseY: number; // ground at the trunk base
   topY: number; // canopy apex (world Y)
   radius: number; // canopy footprint radius for collision
+}
+
+/** One chunk of a scattered forest as plain arrays, ready for the GPU (and cheap to hand over from a worker). */
+export interface PackedCell {
+  cx: number;
+  cz: number;
+  mats: Float32Array<ArrayBuffer>; // 16 per tree
+  cols: Float32Array<ArrayBuffer>; // 3 per tree
+  sphere: [x: number, y: number, z: number, r: number];
+}
+export interface PackedStand {
+  cells: PackedCell[];
+  colliders: TreeCollider[];
 }
 
 /** One burnable tree instance: which chunk meshes + index it lives in, its world XZ, and
@@ -107,11 +125,11 @@ export interface TreeField {
   /** Hide chunks beyond the view distance from (camX, camZ) so we only pay for the
    *  trees we can actually see. Frustum culling (free, per-chunk) handles off-screen
    *  ones; this removes the far ring hidden behind the fog. Call once per frame. */
-  cull: (camX: number, camZ: number) => void;
+  cull: (camX: number, camZ: number, share?: number) => void; // `share` of the view distance to use (a slow device draws fewer)
   /** Drive tree ignition + burn-down from the fire field (no-op unless `burnable`). A
    *  throttled scan lights trees whose cell is hot; lit trees char + collapse over
    *  `treeBurnTime` into black snags. Call once per frame with the field's `heatAt`. */
-  updateFire: (dt: number, heatAt: (x: number, z: number) => number) => void;
+  updateFire: (dt: number, heatAt: (x: number, z: number) => number, near?: (x: number, z: number, r: number) => boolean) => void; // `near`: is anything alight within r?
   /** Present only when `opts.deferred` is set. Advances the time-budgeted incremental
    *  build (phase-1 candidate scatter, then phase-2 chunk meshing) within `budgetMs`,
    *  and returns `true` once the field is FULLY built. Call once per frame until it
@@ -144,64 +162,29 @@ const RADIAL_SEGMENTS = 7; // low poly — cheap silhouette, reads fine at dista
 export const CANOPY_APEX = FOLIAGE_BOTTOM + (2 * FOLIAGE_HEIGHT) / 3 + (FOLIAGE_HEIGHT / 3) * 1.6;
 export const COLLIDE_RADIUS = 1.5 * 0.85; // widest foliage tier (1.5), trimmed so you can thread gaps
 
-export function createTreeField(opts: TreeFieldOptions): TreeField {
-  const { candidates, size, heightAt, sample, rng } = opts;
+/** The planting half of a tree field: which candidates take root, and where, in what size and colour. No scene, no materials. */
+export function scatterTrees(opts: ScatterOptions, sp: Pick<TreeSpecies, 'apex' | 'collideRadius'>): { plant(i: number): void; pack(): Generator<PackedCell, void, void>; colliders: TreeCollider[] } {
+  const { size, heightAt, sample, rng } = opts;
   const sizeZ = opts.sizeZ ?? size; // rectangular maps scatter Z over a different extent than X
-  const viewDist = opts.viewDist ?? VIEW_DIST; // per-tier cull radius (QUALITY.presets.treeViewDist)
-
-  const group = new THREE.Group();
-  group.name = 'TreeField';
-
-  // Geometry + materials come from the species (default: boreal conifer below). The
-  // foliage material is white + per-instance tinted, and shared by the full + LOD meshes
-  // so the B6 wind sway (which patches by 'TreeFoliage' name) covers both for free.
-  const sp = opts.species ?? defaultConiferSpecies();
-  const { trunkGeo, trunkMat, foliageGeo, foliageLodGeo, foliageMat } = sp;
-  const apex = sp.apex;
-  const collideR = sp.collideRadius;
-
+  const { apex, collideRadius: collideR } = sp;
   // Scatter into spatial chunks. Reused scratch objects so we don't allocate per
-  // instance (except the per-tree matrix/color we must keep for the chunked build).
+  // instance.
   const position = new THREE.Vector3();
   const quaternion = new THREE.Quaternion();
   const scale = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
-  const tint = new THREE.Color();
+  const matrix = new THREE.Matrix4();
   const colliders: TreeCollider[] = [];
 
-  interface Cell { mats: THREE.Matrix4[]; cols: THREE.Color[]; xs: number[]; zs: number[]; cx: number; cz: number; }
+  interface Cell { mats: number[]; cols: number[]; box: THREE.Box3; grow: number; cx: number; cz: number; }
   const cells = new Map<number, Cell>();
   const cellsPerSideX = Math.max(1, Math.ceil(size / CHUNK));
   const cellsPerSideZ = Math.max(1, Math.ceil(sizeZ / CHUNK));
 
-  // Per non-empty chunk: trunks + FULL foliage + a LOD (single-cone) foliage, all sharing
-  // geometry/material, each with a tight bounding sphere so Three frustum-culls off-screen
-  // cells. `cull()` then picks ONE LOD per chunk by distance so only its level draws.
-  const chunkList: {
-    trunks: THREE.InstancedMesh;
-    foliage: THREE.InstancedMesh;
-    foliageLod: THREE.InstancedMesh;
-    cx: number;
-    cz: number;
-  }[] = [];
-  // Per-tree burn handles (only when `burnable`): the foliage/LOD meshes + this tree's
-  // instance index + its world XZ, so the fire field can ignite it and we can char +
-  // collapse just that instance. Base transform/colour are captured lazily on ignition.
-  const burns: BurnTree[] = [];
-
-  // --- Incremental build state (hoisted so `buildStep` can pause/resume) ---------------
-  // Phase 1 scatters candidates 0..candidates-1 into `cells` (the rng-consuming +
-  // groundHeight-sampling phase); phase 2 meshes each cell into an InstancedMesh pair.
-  // Both run inline in the synchronous path (infinite budget) and across frames in the
-  // deferred path — the SAME stepper, so the rng stream is identical either way.
-  let phase1Cursor = 0; // next candidate index to scatter (strict order ⇒ stable rng draws)
-  let cellIter: IterableIterator<Cell> | null = null; // phase-2 cell cursor (lazily created)
-  let built = false; // whole field fully meshed
-
   // Scatter ONE candidate (index `i`) into `cells`/`colliders`. Consumes rng() in the
   // exact same order/count as the original inline loop, so pausing between candidates
   // never perturbs determinism.
-  const scatterCandidate = (i: number): void => {
+  const plant = (i: number): void => {
     const x = (rng() - 0.5) * size; // in [-sizeX/2, +sizeX/2]
     const z = (rng() - 0.5) * sizeZ; // in [-sizeZ/2, +sizeZ/2]
 
@@ -224,21 +207,20 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     const s = base * (opts.stature?.girth ?? 1);
     scale.set(s, sy, s);
 
-    const matrix = new THREE.Matrix4().compose(position, quaternion, scale);
-    tint.setRGB(biome.treeTint[0], biome.treeTint[1], biome.treeTint[2]);
+    matrix.compose(position, quaternion, scale);
 
     const ix = Math.min(cellsPerSideX - 1, Math.max(0, Math.floor((x + size / 2) / CHUNK)));
     const iz = Math.min(cellsPerSideZ - 1, Math.max(0, Math.floor((z + sizeZ / 2) / CHUNK)));
     const key = ix * 4096 + iz;
     let cell = cells.get(key);
     if (!cell) {
-      cell = { mats: [], cols: [], xs: [], zs: [], cx: (ix + 0.5) * CHUNK - size / 2, cz: (iz + 0.5) * CHUNK - sizeZ / 2 };
+      cell = { mats: [], cols: [], box: new THREE.Box3(), grow: 0, cx: (ix + 0.5) * CHUNK - size / 2, cz: (iz + 0.5) * CHUNK - sizeZ / 2 };
       cells.set(key, cell);
     }
-    cell.mats.push(matrix);
-    cell.cols.push(tint.clone());
-    cell.xs.push(x);
-    cell.zs.push(z);
+    cell.mats.push(...matrix.elements);
+    cell.cols.push(...biome.treeTint);
+    cell.box.expandByPoint(position);
+    cell.grow = Math.max(cell.grow, s, sy);
 
     // Collision proxy: a canopy cone from the ground up to the scaled apex, with a
     // footprint that scales with the trunk's girth. The bucket physics snags on these.
@@ -251,55 +233,95 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     });
   };
 
+  // Only once ALL candidates are planted: a cell's count isn't final before that.
+  function* pack(): Generator<PackedCell, void, void> {
+    for (const c of cells.values()) {
+      // One sphere around the whole stand, shared by its meshes (Three's own per-instance union costs a dropped frame).
+      const { center, radius } = c.box.getBoundingSphere(new THREE.Sphere());
+      yield { cx: c.cx, cz: c.cz, mats: new Float32Array(c.mats), cols: new Float32Array(c.cols), sphere: [center.x, center.y, center.z, radius + apex * c.grow] };
+    }
+  }
+  return { plant, pack, colliders };
+}
+
+export function createTreeField(opts: TreeFieldOptions): TreeField {
+  const { candidates } = opts;
+  const viewDist = opts.viewDist ?? VIEW_DIST; // per-tier cull radius (QUALITY.presets.treeViewDist)
+
+  const group = new THREE.Group();
+  group.name = 'TreeField';
+
+  // Geometry + materials come from the species (default: boreal conifer below). The
+  // foliage material is white + per-instance tinted, and shared by the full + LOD meshes
+  // so the B6 wind sway (which patches by 'TreeFoliage' name) covers both for free.
+  const sp = opts.species ?? defaultConiferSpecies();
+  const { trunkGeo, trunkMat, foliageGeo, foliageLodGeo, foliageMat } = sp;
+  // Per non-empty chunk: trunks + FULL foliage + a LOD (single-cone) foliage, all sharing
+  // geometry/material, each with a tight bounding sphere so Three frustum-culls off-screen
+  // cells. `cull()` then picks ONE LOD per chunk by distance so only its level draws.
+  const chunkList: {
+    trunks: THREE.InstancedMesh;
+    foliage: THREE.InstancedMesh;
+    foliageLod: THREE.InstancedMesh;
+    cx: number;
+    cz: number;
+    n: number; // trees in it
+  }[] = [];
+  // Per-tree burn handles (only when `burnable`): the foliage/LOD meshes + this tree's
+  // instance index + its world XZ, so the fire field can ignite it and we can char +
+  // collapse just that instance. Base transform/colour are captured lazily on ignition.
+  const burns: BurnTree[] = [];
+  const unlit: (typeof chunkList)[number][] = []; // chunks no fire has come near yet: their trees aren't in `burns`
+
+  // --- Incremental build state (hoisted so `buildStep` can pause/resume) ---------------
+  // Phase 1 scatters candidates 0..candidates-1 into `cells` (the rng-consuming +
+  // groundHeight-sampling phase); phase 2 meshes each cell into an InstancedMesh pair.
+  // Both run inline in the synchronous path (infinite budget) and across frames in the
+  // deferred path — the SAME stepper, so the rng stream is identical either way.
+  let phase1Cursor = 0; // next candidate index to scatter (strict order ⇒ stable rng draws)
+  let cellIter: Iterator<PackedCell> | null = null; // phase-2 cell cursor (lazily created)
+  let built = false; // whole field fully meshed
+
+  const scatter = opts.stand ? null : scatterTrees(opts, sp);
+  const colliders = opts.stand?.colliders ?? scatter!.colliders;
+
   // Mesh ONE cell into a trunks/foliage/LOD InstancedMesh trio and register it for
   // culling + burning. Only run after ALL candidates are scattered (a cell's instance
   // count isn't final until phase 1 completes).
-  const meshCell = (cell: Cell): void => {
-    const n = cell.mats.length;
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, n);
-    const foliage = new THREE.InstancedMesh(foliageGeo, foliageMat, n);
-    const foliageLod = new THREE.InstancedMesh(foliageLodGeo, foliageMat, n);
+  const meshCell = (cell: PackedCell): void => {
+    const n = cell.mats.length / 16;
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, 0);
+    const foliage = new THREE.InstancedMesh(foliageGeo, foliageMat, 0);
+    const foliageLod = new THREE.InstancedMesh(foliageLodGeo, foliageMat, 0);
     // Named so callers can find the (shared) materials, e.g. foliage wind. All chunks
     // share one foliageMat, so patching the first found mesh's material covers them all.
     trunks.name = 'TreeTrunks';
     foliage.name = 'TreeFoliage';
     foliageLod.name = 'TreeFoliageLod';
-    trunks.castShadow = true;
     trunks.receiveShadow = true;
-    foliage.castShadow = true;
     foliage.receiveShadow = true;
-    foliageLod.castShadow = true; // distant trees still read in the shadow pass
-    for (let k = 0; k < n; k++) {
-      foliage.setMatrixAt(k, cell.mats[k]);
-      foliage.setColorAt(k, cell.cols[k]);
+    // One buffer for all three, so a tree is sent to the graphics chip once.
+    trunks.instanceMatrix = foliage.instanceMatrix = foliageLod.instanceMatrix = new THREE.InstancedBufferAttribute(cell.mats, 16);
+    foliage.instanceColor = foliageLod.instanceColor = new THREE.InstancedBufferAttribute(cell.cols, 3);
+    const [x, y, z, r] = cell.sphere;
+    const sphere = new THREE.Sphere(new THREE.Vector3(x, y, z), r);
+    for (const m of [trunks, foliage, foliageLod]) {
+      m.count = n;
+      m.castShadow = true; // distant trees still read in the shadow pass
+      m.boundingSphere = sphere;
     }
-    trunks.instanceMatrix.array.set(foliage.instanceMatrix.array);
-    foliageLod.instanceMatrix.array.set(foliage.instanceMatrix.array);
-    if (foliage.instanceColor) foliageLod.instanceColor = new THREE.InstancedBufferAttribute(foliage.instanceColor.array.slice(), 3);
-    trunks.instanceMatrix.needsUpdate = true;
-    foliage.instanceMatrix.needsUpdate = true;
-    foliageLod.instanceMatrix.needsUpdate = true;
-    if (foliage.instanceColor) foliage.instanceColor.needsUpdate = true;
-    if (foliageLod.instanceColor) foliageLod.instanceColor.needsUpdate = true;
-    // One sphere around the whole stand, shared by all three (Three's own per-instance union costs a dropped frame).
-    const box = new THREE.Box3();
-    let grow = 0;
-    for (const m of cell.mats) {
-      box.expandByPoint(position.setFromMatrixPosition(m));
-      grow = Math.max(grow, m.getMaxScaleOnAxis());
-    }
-    const sphere = box.getBoundingSphere(new THREE.Sphere());
-    sphere.radius += apex * grow;
-    trunks.boundingSphere = foliage.boundingSphere = foliageLod.boundingSphere = sphere;
     foliageLod.visible = false; // near chunks start on the full LOD
     group.add(trunks, foliage, foliageLod);
-    chunkList.push({ trunks, foliage, foliageLod, cx: cell.cx, cz: cell.cz });
+    const chunk = { trunks, foliage, foliageLod, cx: cell.cx, cz: cell.cz, n };
+    chunkList.push(chunk);
+    if (opts.burnable) unlit.push(chunk);
+  };
 
-    if (opts.burnable) {
-      for (let k = 0; k < n; k++) {
-        burns.push({ foliage, lod: foliageLod, idx: k, x: cell.xs[k], z: cell.zs[k], state: 0, t: 0 });
-      }
-    }
+  /** Fire is close: this chunk's trees can catch from now on. */
+  const arm = ({ trunks, foliage, foliageLod, n }: (typeof chunkList)[number]): void => {
+    const mats = foliage.instanceMatrix.array;
+    trunks.instanceMatrix = new THREE.InstancedBufferAttribute(mats.slice(), 16); // a trunk outlives its burning crown
+    for (let k = 0; k < n; k++) burns.push({ foliage, lod: foliageLod, idx: k, x: mats[k * 16 + 12], z: mats[k * 16 + 14], state: 0, t: 0 });
   };
 
   // The shared stepper: scatter phase-1 candidates (strict index order) until done, THEN
@@ -312,13 +334,13 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     const start = performance.now();
 
     // Phase 1 — scatter candidates in strict 0..candidates-1 order.
-    while (phase1Cursor < candidates) {
-      scatterCandidate(phase1Cursor++);
+    while (scatter && phase1Cursor < candidates) {
+      scatter.plant(phase1Cursor++);
       if (performance.now() - start >= budgetMs) return false;
     }
 
     // Phase 2 — mesh cells (only reachable once phase 1 is complete).
-    if (!cellIter) cellIter = cells.values();
+    if (!cellIter) cellIter = scatter ? scatter.pack() : opts.stand!.cells.values();
     let next = cellIter.next();
     while (!next.done) {
       meshCell(next.value);
@@ -337,8 +359,9 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
     stepBuild(Infinity);
   }
 
-  const cull = (camX: number, camZ: number): void => {
-    const view2 = viewDist * viewDist;
+  const cull = (camX: number, camZ: number, share = 1): void => {
+    const view = viewDist * share;
+    const view2 = view * view;
     const near2 = (sp.lodDist ?? LOD_DIST) ** 2;
     for (const c of chunkList) {
       const dx = camX - c.cx;
@@ -349,6 +372,10 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
       c.trunks.visible = near; // trunks vanish first — invisible at range anyway
       c.foliage.visible = near;
       c.foliageLod.visible = mid;
+      if (opts.thin === undefined) continue;
+      // Trees thin out one by one towards the edge of the forest instead of arriving a stand at a time.
+      const out = Math.max(0, Math.sqrt(d2) / view - opts.thin) / (1 - opts.thin);
+      c.foliageLod.count = Math.ceil(c.n * Math.max(0, 1 - out) ** 1.5);
     }
   };
 
@@ -357,13 +384,14 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
   let burningCount = 0;
   const dirty = new Set<THREE.InstancedMesh>();
 
-  const updateFire = (dt: number, heatAt: (x: number, z: number) => number): void => {
-    if (burns.length === 0 || !Number.isFinite(dt) || dt <= 0) return;
+  const updateFire = (dt: number, heatAt: (x: number, z: number) => number, near?: (x: number, z: number, r: number) => boolean): void => {
+    if ((burns.length === 0 && unlit.length === 0) || !Number.isFinite(dt) || dt <= 0) return;
 
     // Throttled ignition scan: light any un-burnt tree whose cell is hot enough.
     scanTimer -= dt;
     if (scanTimer <= 0) {
       scanTimer = FIRE3D.treeScanInterval;
+      for (let i = unlit.length - 1; i >= 0; i--) if (!near || near(unlit[i].cx, unlit[i].cz, CHUNK * 0.75)) arm(unlit.splice(i, 1)[0]);
       for (const b of burns) {
         if (b.state !== 0) continue;
         if (heatAt(b.x, b.z) > FIRE3D.treeIgniteHeat) {

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { World } from '../World';
 import { MOUNTAIN, STREAMED } from '../config';
-import { TileStream } from '../render/TileStream';
+import { TileStream, type TileJob } from '../render/TileStream';
 import { createRoadLayer } from './streamedRoads';
 import { groundColour, reliefShadeGrid } from './terrain';
 
@@ -12,6 +12,46 @@ import { groundColour, reliefShadeGrid } from './terrain';
  */
 export interface GroundTile {
   meshes: THREE.Mesh[];
+}
+
+/** A finished tile as plain arrays: what the background worker hands over. */
+export interface PackedTile {
+  meshes: { name: string; at: [number, number, number]; order: number; shaded: boolean; attrs: { name: string; array: THREE.TypedArray; size: number; norm: boolean }[]; index: THREE.TypedArray; sphere: [number, number, number, number] }[];
+}
+
+export function packTile(t: GroundTile): PackedTile {
+  return {
+    meshes: t.meshes.map((m) => {
+      const { center: c, radius } = m.geometry.boundingSphere ?? (m.geometry.computeBoundingSphere(), m.geometry.boundingSphere!);
+      return {
+        name: m.name,
+        at: m.position.toArray(),
+        order: m.renderOrder,
+        shaded: m.receiveShadow,
+        attrs: Object.entries(m.geometry.attributes).map(([name, a]) => ({ name, array: a.array, size: a.itemSize, norm: a.normalized })),
+        index: m.geometry.index!.array,
+        sphere: [c.x, c.y, c.z, radius],
+      };
+    }),
+  };
+}
+
+function unpackTile(t: PackedTile, materials: Record<string, THREE.Material>): GroundTile {
+  return {
+    meshes: t.meshes.map((p) => {
+      const geo = new THREE.BufferGeometry();
+      for (const a of p.attrs) geo.setAttribute(a.name, new THREE.BufferAttribute(a.array, a.size, a.norm));
+      geo.setIndex(new THREE.BufferAttribute(p.index, 1));
+      const [x, y, z, r] = p.sphere;
+      geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, y, z), r);
+      const m = new THREE.Mesh(geo, materials[p.name]);
+      m.name = p.name;
+      m.position.fromArray(p.at);
+      m.renderOrder = p.order;
+      m.receiveShadow = p.shaded;
+      return m;
+    }),
+  };
 }
 
 /** How a layer of tiles is cut: by default the near ground; `farShape` is the ring of mountains beyond it. */
@@ -25,7 +65,8 @@ export interface GroundShape {
 export const nearShape = (mountains: boolean): GroundShape => ({ tile: STREAMED.groundTile, lods: STREAMED.groundLods, skirt: mountains ? MOUNTAIN.skirt : STREAMED.skirt, waterSegments: STREAMED.waterSegments });
 export const farShape: GroundShape = { tile: MOUNTAIN.farTile, lods: MOUNTAIN.farLods, skirt: MOUNTAIN.farSkirt, waterSegments: 24, far: true };
 
-export function createStreamedGround(world: World, scene: THREE.Scene, ground: THREE.Material, water: THREE.Material, shape = nearShape(false)): TileStream<GroundTile> {
+/** How one tile of this layer is worked out: a pure function of the world, so it can run in the worker (render/landWorker.ts). */
+export function groundMaker(world: World, ground: THREE.Material, water: THREE.Material, shape: GroundShape): { half: number; road: THREE.Material | null; make: TileJob<GroundTile>['make'] } {
   const raster = world.raster!;
   const cfg = shape;
   const bridges = shape.far ? [] : world.bridgeSites();
@@ -35,10 +76,9 @@ export function createStreamedGround(world: World, scene: THREE.Scene, ground: T
   const fold = (v: number): number => (Math.abs(v) <= edge ? v : Math.sign(v) * (2 * edge - Math.abs(v)));
   const heightAt = shape.far ? (x: number, z: number): number => raster.height(fold(x), fold(z)) - MOUNTAIN.farSink : (x: number, z: number): number => world.groundHeightAt(x, z);
   const roads = shape.far ? null : createRoadLayer(world, cfg.tile, half);
-  return new TileStream<GroundTile>({
-    size: cfg.tile,
+  return {
     half,
-    lodAt: (d) => cfg.lods.findIndex((l) => d < l.within),
+    road: roads?.material ?? null,
     *make(cx, cz, lod, size) {
       const bridged = bridges.some((b) => Math.abs(b.x - cx) < size / 2 + 60 && Math.abs(b.z - cz) < size / 2 + 60);
       const seg = cfg.lods[lod].segments * (bridged ? (lod ? 2 : 3) : 1); // the raised banks need finer ground
@@ -127,6 +167,22 @@ export function createStreamedGround(world: World, scene: THREE.Scene, ground: T
       };
       const road = roads ? yield* roads.make(cx, cz, step, drawn) : null;
       return { meshes: [land, lake, road].filter((m) => m !== null) };
+    },
+  };
+}
+
+export function createStreamedGround(world: World, scene: THREE.Scene, ground: THREE.Material, water: THREE.Material, shape = nearShape(false), send?: TileJob<GroundTile, GroundTile | PackedTile>['send']): TileStream<GroundTile, GroundTile | PackedTile> {
+  const { half, road, make } = groundMaker(world, ground, water, shape);
+  const materials: Record<string, THREE.Material> = { terrain: ground, lake: water, ...(road && { road }) };
+  return new TileStream<GroundTile, GroundTile | PackedTile>({
+    size: shape.tile,
+    half,
+    lodAt: (d) => shape.lods.findIndex((l) => d < l.within),
+    make,
+    send,
+    *place(t) {
+      yield;
+      return t.meshes.every((m) => m instanceof THREE.Mesh) ? (t as GroundTile) : unpackTile(t as PackedTile, materials);
     },
     show: (t) => t.meshes.forEach((m) => scene.add(m)),
     drop: (t) => t.meshes.forEach((m) => {
