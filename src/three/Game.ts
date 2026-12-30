@@ -336,7 +336,7 @@ export class Game {
   private readonly pilotName?: string; // callsign from onboarding (display only)
   // Aircraft whose campaign gate this win just crossed — computed once at latchOutcome, shown on the
   // end screen as a "NEW AIRCRAFT UNLOCKED" callout. Empty on a loss / replay / non-threshold win.
-  private newlyUnlocked: { name: string; tagline: string }[] = [];
+  private newlyUnlocked: { id: string; name: string; tagline: string }[] = [];
   private readonly mapId?: string; // selected map id (v1: nominal — one playable map)
   private readonly heliId?: string; // selected helicopter id (v1: nominal — one playable heli)
   private capacity: number; // this heli's bucket capacity (litres) — from HELI_CLASSES
@@ -3049,7 +3049,7 @@ export class Game {
       const clearedBefore = getProgress().completed.length;
       recordWin(this.mission.id, this.finalScore, this.runtime.completion());
       const clearedAfter = getProgress().completed.length;
-      this.newlyUnlocked = newlyUnlockedHelis(clearedBefore, clearedAfter).map((h) => ({ name: h.name, tagline: h.tagline }));
+      this.newlyUnlocked = newlyUnlockedHelis(clearedBefore, clearedAfter).map((h) => ({ id: h.id, name: h.name, tagline: h.tagline }));
       // Global leaderboard (optional): fire-and-forget — submitScore never throws and no-ops
       // when Supabase isn't configured, so the win flow is unaffected if the network/board is down.
       void submitScore({

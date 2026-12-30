@@ -1,33 +1,16 @@
 /**
- * Rail-menu overlays opened from the Home bottom rail. Shop opens the standalone bucketmyfire
- * storefront (shop.bucketmyfire.com) in the same tab (see ../storeLink); this file supplies the rest as focused,
- * branded full-screen panels on the shared `.bmf-app`
- * stylesheet:
- *   - Hangar   — aircraft picker (3 helis, specs, points-unlock gates), saves profile.heliId
- *   - Open Skies — the open-world dispatch shift (openCoop): routes to ?province, the live map you hold
- *   - Settings — sound + reduced-motion toggles, callsign, region, reset progress (off the rail
- *                now; opened from the Home profile card). Board (leaderboard) likewise.
- * Each is a back-to-Home overlay (Home stays mounted underneath). No-scroll / single-viewport.
+ * Full-screen panels the site pages open: the live fire map (`openLiveFires`), Settings and the leaderboard.
+ * Choosing what to fly lives on the Play page (src/campaign/main.ts), not here.
  */
 import type { MissionDef } from '../../missions/types';
-import {
-  HELIS, MAPS, isHeliUnlocked, missionsCleared, loadProfile, saveProfile,
-  availablePoints, heliCost, buyHeli, type Profile, type CatalogItem,
-} from '../profile';
-import { isConfigured, fetchMissionTop } from '../../leaderboard/client';
-import { ROAM_MAPS } from '../../roam/buildRoam';
-import { provinceSessionId } from '../../province/buildProvince';
-import { PROVINCE_COPY } from '../../province/strings';
+import { HELIS, loadProfile, saveProfile, type Profile } from '../profile';
+import { isConfigured } from '../../leaderboard/client';
 import { getCloudLink } from '../../leaderboard/cloudSave';
 import { openCloudSave } from '../CloudSave';
-import { openNotifyModal } from '../NotifyModal';
 import { resetProgress } from '../../missions/progress';
 import { openLeaderboard } from '../Leaderboard';
 import { injectHomeStyles, spawnEmbers } from './styles';
-import { posterCard } from './posterCard';
-import { railNav } from './rail';
-import { DEFS, FLAME, ic } from './icons';
-import { openStore } from '../storeLink';
+import { DEFS, ic } from './icons';
 import { validateCallsign, MAX_CALLSIGN } from '../callsign';
 import { fetchActiveFires, fetchSummary, fetchReportedFires, fetchBurnPerimeters, fetchFwiMeta, fetchFireHistory, fetchFireActivity, fwiForecastTime, getRegionPref, setRegionPref, isLiveFireEnabled, FWI_BANDS } from '../../livefire/client';
 import {
@@ -39,12 +22,11 @@ import {
 import { FIELD_GROUPS, REPORTED_FIELD_GROUPS, responseType, type FieldGroup } from '../../livefire/fields';
 import { filterReportedRegion, filterRegionHotspots, regionValue, parseRegion, regionOptions, deriveRegionStats, countryLabel, COUNTRIES, smokeForecastFrames, forecastLeadLabel } from '../../livefire/normalize';
 import { LIVEFIRE } from '../../config';
-import { injectMissionListStyles, missionListHtml } from '../missionList';
 import type { Hotspot, ReportedFire, ReportedFeed, FireHistoryPoint, FireActivity, FireStage, NationalSummary, BurnFeed, FeedMeta, LiveFireFeed, CountryFilter, RegionFilter, RegionStats } from '../../livefire/types';
 import type { LiveMapView, FireLayer, BasemapMode } from '../../livefire/view';
 import { BASEMAP_ORDER } from '../../livefire/view';
 import { rankThreats, type ThreatRow } from '../../livefire/triage';
-import { esc } from '../../../site/siteNav.mjs';
+import { esc, tabbarHtml } from '../../../site/siteNav.mjs';
 import { makeTabs } from '../components/Tabs';
 import { handlingTabs } from '../../handling';
 import { FX, clearFxLevels, fxLevel, setFxLevel, type FxLevel } from '../../render/fxSettings';
@@ -56,75 +38,35 @@ function currentProfile(): Profile {
   return loadProfile() ?? { name: '', mapId: 'saskatchewan', heliId: HELIS[0].id };
 }
 
-// — Rail context + router —————————————————————————————————————————————————————
-// The bottom rail now rides ON every menu overlay (not just the hub), so it must stay visible the
-// whole time you're "in the menus". The hub seeds the catalog (Board needs it) and tracks the one
-// open overlay so tapping another rail tab swaps panels in place instead of stacking them.
 let menuCatalog: MissionDef[] = [];
-let activeOverlay: { key: string; close: () => void } | null = null;
+let activeOverlay: { close: () => void } | null = null;
 
-/** HomeScreen seeds the catalog the Board reads. */
+/** The page seeds the catalog the leaderboard names its missions from. */
 export function setMenuCatalog(catalog: MissionDef[]): void {
   menuCatalog = catalog;
 }
 
-/** Route a rail tap: close the current panel (if any), then open the target. `home` just falls back
- *  to the hub mounted underneath. Shop opens the standalone storefront in the same tab. */
-export function navigateRail(key: string): void {
-  if (activeOverlay && activeOverlay.key === key) return; // tapping the active tab is a no-op
-  const prev = activeOverlay;
-  prev?.close();
-  switch (key) {
-    case 'home':
-      return; // hub is underneath
-    case 'hangar':
-      return openHangar();
-    case 'missions':
-      return openMissions();
-    case 'coop':
-      return openCoop();
-    case 'solo':
-      return openSolo();
-    case 'shop':
-      openStore('home-rail'); // navigates to the standalone bucketmyfire storefront in the same tab
-      return;
-  }
-}
-
-/** Board (leaderboard) — off the rail now; opened from the Home profile card. */
 export function openBoard(): void {
   activeOverlay?.close();
   openLeaderboard(menuCatalog);
 }
 
-/** Build a focused full-screen overlay WITH a persistent bottom nav. `key` is the overlay's identity
- *  (the active-overlay guard / no-op-on-same-tab check); `railActive` is which rail TAB lights up,
- *  defaulting to `key`. Sub-screens that aren't themselves a rail destination (the live-fire tracker,
- *  Settings) pass a real rail key — `home` — so the rail still shows an active tab like every sibling
- *  overlay, instead of rendering with nothing lit.
- *
- *  `navMarkup` swaps the WHOLE bottom nav: a surface reached from the FRONT DOOR (e.g. the live-fire
- *  tracker opened off the home bento) passes the front-door tabbar so it wears the SAME nav as the rest
- *  of the front-door site (Home / Campaign / Prepare / Shop), not the in-game mode rail. The root then
- *  gets `.front-nav` so the tabbar styling adapts (visible on desktop too, since the overlay has no top
- *  appbar). Navigation is the nav's job (no back button); Esc / the Home tab return to the hub. */
+/** A full-screen panel over the page, wearing the site's own tab bar so there is only ever one menu. Esc closes it. */
 function overlay(
-  key: string,
   title: string,
   body: string,
   onClose?: () => void,
-  railActive: string = key,
-  navMarkup?: string,
+  navMarkup: string = tabbarHtml(),
 ): { root: HTMLDivElement; close: () => void } {
   injectHomeStyles();
   const root = document.createElement('div');
-  root.className = navMarkup ? 'bmf-app front-nav' : 'bmf-app';
+  root.className = 'bmf-app front-nav';
   root.style.zIndex = '60';
   root.innerHTML =
     DEFS +
     `<div class="scene"></div><div class="embers"></div>` +
     `<div class="pad"><div class="appbar"><div class="ttl">${title}</div></div>${body}</div>` +
-    (navMarkup ?? railNav(railActive));
+    navMarkup;
   document.body.appendChild(root);
   const embers = root.querySelector<HTMLElement>('.embers');
   if (embers) spawnEmbers(embers, 10);
@@ -138,377 +80,10 @@ function overlay(
     if (e.key === 'Escape') close();
   }
   window.addEventListener('keydown', onKey);
-  root.querySelectorAll<HTMLElement>('.rail [data-rail]').forEach((b) =>
-    b.addEventListener('click', () => navigateRail(b.dataset.rail || 'home')),
-  );
-  activeOverlay = { key, close };
+  activeOverlay = { close };
   return { root, close };
 }
 
-// — Hero carousel (shared by Maps + Hangar) ——————————————————————————————————
-// One full-bleed, center-snap, one-card-at-a-time strip with chevrons + dots. Both pickers render
-// their items as poster `.cslide`s and wire this same controller so the two screens read
-// identically. Tapping an off-centre slide brings it to centre; the active slide's own CTA selects.
-function carousel(slides: string[]): string {
-  const n = slides.length;
-  return (
-    `<div class="carousel">` +
-    (n > 1 ? `<button class="cnav prev hide" data-cnav="-1" aria-label="Previous">${ic('back')}</button>` : '') +
-    `<div class="ctrack" data-ctrack>${slides.join('')}</div>` +
-    (n > 1 ? `<button class="cnav next" data-cnav="1" aria-label="Next">${ic('chevron-right')}</button>` : '') +
-    `</div>` +
-    (n > 1 ? `<div class="dots" data-cdots>${slides.map((_, i) => `<i class="${i === 0 ? 'on' : ''}"></i>`).join('')}</div>` : '')
-  );
-}
-
-/** Wire the carousel in `root`: scroll → active slide (scale-up + dots + chevron fade),
- *  chevrons + off-centre taps re-centre. `onActive(i)` fires on each settle. Returns a `center(i)`. */
-function wireCarousel(root: HTMLElement, initial: number, onActive?: (i: number) => void): (i: number) => void {
-  const track = root.querySelector<HTMLElement>('[data-ctrack]');
-  if (!track) return () => {};
-  const slides = Array.from(track.querySelectorAll<HTMLElement>('.cslide'));
-  const dots = root.querySelector<HTMLElement>('[data-cdots]');
-  const prev = root.querySelector<HTMLElement>('.cnav.prev');
-  const next = root.querySelector<HTMLElement>('.cnav.next');
-  let active = -1;
-
-  const center = (i: number): void => {
-    const s = slides[i];
-    if (!s) return;
-    track.scrollTo({ left: s.offsetLeft - (track.clientWidth - s.clientWidth) / 2, behavior: 'smooth' });
-  };
-  const setActive = (i: number): void => {
-    i = Math.max(0, Math.min(slides.length - 1, i));
-    if (i === active) return;
-    active = i;
-    slides.forEach((s, k) => s.classList.toggle('active', k === i));
-    dots && Array.from(dots.children).forEach((d, k) => d.classList.toggle('on', k === i));
-    prev?.classList.toggle('hide', i === 0);
-    next?.classList.toggle('hide', i === slides.length - 1);
-    onActive?.(i);
-  };
-  const nearest = (): number => {
-    const mid = track.scrollLeft + track.clientWidth / 2;
-    let best = 0;
-    let bd = Infinity;
-    slides.forEach((s, k) => {
-      const d = Math.abs(s.offsetLeft + s.clientWidth / 2 - mid);
-      if (d < bd) {
-        bd = d;
-        best = k;
-      }
-    });
-    return best;
-  };
-
-  let raf = 0;
-  track.addEventListener(
-    'scroll',
-    () => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        setActive(nearest());
-      });
-    },
-    { passive: true },
-  );
-  prev?.addEventListener('click', () => center(active - 1));
-  next?.addEventListener('click', () => center(active + 1));
-  // Tap an off-centre slide → bring it to centre (active slide keeps its own CTA clickable).
-  slides.forEach((s, k) =>
-    s.addEventListener('click', () => {
-      if (k !== active) center(k);
-    }),
-  );
-
-  // Jump to the initial pick without animation, then latch state.
-  const start = slides[initial] ? initial : 0;
-  track.scrollLeft = slides[start].offsetLeft - (track.clientWidth - slides[start].clientWidth) / 2;
-  setActive(start);
-  return center;
-}
-
-// ============================ MISSIONS ============================
-/** The mission list. Each row is a link that boots `?m=<id>`; missions unlock in order. */
-export function openMissions(): void {
-  injectMissionListStyles();
-  overlay('missions', 'Missions', missionListHtml());
-}
-
-// ============================ HANGAR ============================
-export function openHangar(): void {
-  const cleared = missionsCleared();
-  const slides = HELIS.map((h) => heliSlide(h, cleared));
-  const body = carousel(slides);
-
-  const initial = Math.max(0, HELIS.findIndex((h) => h.id === currentProfile().heliId));
-  const { root } = overlay('hangar', 'Hangar', body);
-
-  // Spendable-balance chip in the appbar (right of the title) — the wallet you unlock aircraft from.
-  // Repainted after every purchase so the player sees the points drain immediately.
-  const bal = document.createElement('div');
-  bal.className = 'pts-bal';
-  const paintBalance = (): void => {
-    bal.innerHTML = `${ic('spark')}<b>${availablePoints().toLocaleString()}</b><span>pts</span>`;
-  };
-  paintBalance();
-  root.querySelector('.appbar')?.appendChild(bal);
-
-  const refresh = (): void => {
-    const sel = currentProfile().heliId;
-    root.querySelectorAll<HTMLElement>('[data-heli]').forEach((el) => {
-      const id = el.dataset.heli!;
-      const h = HELIS.find((x) => x.id === id)!;
-      const unlocked = isHeliUnlocked(h, cleared);
-      const foot = el.querySelector('.heli-foot')!;
-      if (!unlocked) {
-        // Locked: with the campaign retired, aircraft unlock by POINTS only — show the buy path: an
-        // affordable button (Unlock · N pts) or a dimmed shortfall (Need N pts). (The trainer is free.)
-        const cost = heliCost(h);
-        const afford = availablePoints() >= cost;
-        foot.innerHTML = cost > 0
-          ? afford
-            ? `<button class="btn primary block" data-buy="${id}">${ic('spark')}Unlock · ${cost.toLocaleString()} pts</button>`
-            : `<button class="btn ghost block is-disabled">${ic('spark')}Need ${cost.toLocaleString()} pts</button>`
-          : `<button class="btn ghost block is-disabled">${ic('lock')}Locked</button>`;
-      } else if (id === sel) {
-        foot.innerHTML = `<button class="btn ghost block is-disabled">${ic('check')}Equipped</button>`;
-      } else {
-        foot.innerHTML = `<button class="btn primary block" data-pick="${id}">${ic('play')}Fly this</button>`;
-      }
-    });
-    root.querySelectorAll<HTMLElement>('[data-pick]').forEach((b) =>
-      b.addEventListener('click', (e) => {
-        e.stopPropagation();
-        saveProfile({ ...currentProfile(), heliId: b.dataset.pick! });
-        refresh();
-      }),
-    );
-    root.querySelectorAll<HTMLElement>('[data-buy]').forEach((b) =>
-      b.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const h = HELIS.find((x) => x.id === b.dataset.buy);
-        if (!h || !buyHeli(h).ok) return; // buyHeli enforces affordability; a blocked buy is a no-op
-        saveProfile({ ...currentProfile(), heliId: h.id }); // bought it → equip it (it's now flyable)
-        paintBalance(); // the spend just drained the wallet
-        refresh();
-      }),
-    );
-  };
-  refresh();
-  wireCarousel(root, initial);
-}
-
-function heliSlide(h: CatalogItem, cleared: number): string {
-  const unlocked = isHeliUnlocked(h, cleared);
-  const specs = (h.specs ?? [])
-    .map((s) => `<div class="spec"><span class="name">${s.label}</span><span class="track"><i style="width:${Math.round(s.value * 100)}%"></i></span></div>`)
-    .join('');
-  const badge = unlocked ? `<span class="badge ok">Flyable</span>` : `<span class="badge locked">Locked</span>`;
-  // Key-art render of the airframe over a boreal wildfire (profile.imageUrl) full-bleed behind the
-  // scrim; falls back to the procedural "hangar bay" art when a heli has no render yet.
-  const backdrop = h.imageUrl
-    ? `<img class="img" src="${h.imageUrl}" alt="">`
-    : `<div class="heli-art"><span class="grid"></span><span class="ring"></span><span class="mark">${ic('heli')}</span><span class="livery" aria-hidden="true">${FLAME}</span></div>`;
-  return posterCard({
-    locked: !unlocked,
-    cardClass: 'heli',
-    cardAttrs: `data-heli="${h.id}" style="--accent:${h.accent};"`,
-    backdrop,
-    tagline: h.tagline,
-    badge,
-    title: h.name,
-    body: `<div class="specgrid">${specs}</div>`,
-    footer: `<div class="heli-foot"></div>`,
-  });
-}
-
-// ===================== OPEN SKIES (the open-world dispatch shift) =====================
-/** Open Skies — the open-world shift: everyone flies the same daily-seeded province, dispatch calls as
- *  fires break out over a climbing fire-weather curve, and you hold the towns. Routes to `?province`
- *  (a reload boot owned by main.ts), mirroring the Daily Burn nav. (The flat `?ffa` free-for-all is
- *  superseded by this and stays reachable only by URL.) */
-export function openCoop(): void {
-  // You fly the airframes you've UNLOCKED (the trainer is free; the heavier ships cost points — the
-  // same gate as the Hangar). Default the pick to the pilot's saved heli (loadProfile already clamps a
-  // locked save back to the trainer), falling back to the first unlocked airframe so a ?heli= override
-  // or stale pick can never seed a locked selection.
-  const cleared = missionsCleared();
-  const unlocked = (h: CatalogItem): boolean => isHeliUnlocked(h, cleared);
-  let picked = currentProfile().heliId || HELIS[0].id;
-  if (!unlocked(HELIS.find((h) => h.id === picked) ?? HELIS[0])) picked = (HELIS.find(unlocked) ?? HELIS[0]).id;
-  // Each airframe is a compact card in a 3-up horizontal grid. An AFFORDABLE locked ship carries a real
-  // ember "Unlock" buy button (spend points right here, no trip to the Hangar); an unaffordable one
-  // renders dimmed with its price + a lock corner. Both carry data-locked so the SELECT handler skips
-  // them — only the inner Unlock button acts.
-  const heliCard = (h: (typeof HELIS)[number]): string => {
-    const ok = unlocked(h);
-    const sel = ok && h.id === picked;
-    const cost = heliCost(h);
-    const afford = !ok && cost > 0 && availablePoints() >= cost;
-    // Key-art render fills the tile when present; else the procedural ring + heli mark.
-    const art = h.imageUrl
-      ? `<img class="img" src="${h.imageUrl}" alt="">`
-      : `<span class="hc-ring"></span><span class="hc-mark">${ic('heli')}</span>`;
-    // Locked-but-affordable: a div (a buy <button> can't nest in a card-button), inert for SELECTION
-    // (data-locked) so only the Unlock button acts. The price stays as the caption; the button is the
-    // action. Bought → repaint flips it to the selected card.
-    if (afford) {
-      return `<div class="helicard buyable" style="--accent:${h.accent};" data-heli="${h.id}" data-locked>
-        <span class="hc-art">${art}</span>
-        <span class="hc-name">${h.name}</span>
-        <span class="hc-sub">${cost.toLocaleString()} pts</span>
-        <button class="btn ember sm block hc-buy" data-buy="${h.id}">${ic('spark')}Unlock</button>
-      </div>`;
-    }
-    // Selectable, or locked + unaffordable: the card-button. Locked shows its price + a lock corner.
-    const sub = ok ? h.tagline : `${cost.toLocaleString()} pts`;
-    const flag = sel ? `<span class="hc-flag">${ic('check')}</span>` : ok ? '' : `<span class="hc-flag">${ic('lock')}</span>`;
-    return `<button class="helicard${sel ? ' sel' : ''}${ok ? '' : ' locked'}" style="--accent:${h.accent};" data-heli="${h.id}"${ok ? '' : ' data-locked'}>
-      <span class="hc-art">${art}</span>
-      <span class="hc-name">${h.name}</span>
-      <span class="hc-sub">${sub}</span>${flag}
-    </button>`;
-  };
-  // Open Skies lobby. Two blocks: the PITCH (title · subtitle · what-it-is) and the PICK (aircraft +
-  // Join). On the phone they stack in a single no-scroll column (the aircraft grid is the flexible
-  // hero); on desktop styles.ts lays them out side-by-side as a 2-column lobby. The body owns the
-  // title + subtitle hero, so the overlay appbar is hidden for this screen (styles.ts).
-  const body = `<div class="osky">
-    <div class="osky-pitch">
-      <div class="ctx-row">
-        <span class="chip">${ic('fire')}${PROVINCE_COPY.chip}</span>
-        <span class="chip ghost osky-live-chip" data-osky-live><span class="osky-live-dot"></span>LIVE</span>
-      </div>
-      <h2 class="h-big osky-title">${PROVINCE_COPY.headline}</h2>
-      <p class="osky-sub">${PROVINCE_COPY.sub}</p>
-      <p class="osky-desc">${PROVINCE_COPY.what}</p>
-      <div class="osky-feats">
-        <div class="osky-feat">${ic('target')}<span>${PROVINCE_COPY.feat}</span></div>
-      </div>
-    </div>
-    <div class="osky-pick">
-      <div class="sec"><span class="tag">Your aircraft</span><span class="line"></span><span class="pts-bal">${ic('spark')}<b>${availablePoints().toLocaleString()}</b><span>pts</span></span></div>
-      <div class="heligrid">${HELIS.map(heliCard).join('')}</div>
-      <div class="osky-cta">
-        <button class="btn ember block" data-fly>${ic('play')}${PROVINCE_COPY.cta}</button>
-      </div>
-    </div>
-  </div>`;
-  const { root } = overlay('coop', 'Open Skies', body);
-  // Aircraft selection: one delegated handler repaints the grid so the chosen card lights up and the
-  // rest reset. Locked airframes are inert — you can't fly what you haven't earned, so they're skipped.
-  const grid = root.querySelector<HTMLElement>('.heligrid')!;
-  const bal = root.querySelector<HTMLElement>('.pts-bal');
-  const repaint = (): void => {
-    if (bal) bal.innerHTML = `${ic('spark')}<b>${availablePoints().toLocaleString()}</b><span>pts</span>`;
-    grid.innerHTML = HELIS.map(heliCard).join('');
-  };
-  grid.addEventListener('click', (e) => {
-    const target = e.target as HTMLElement;
-    // Spend points to unlock the ship right here in the lobby (buyHeli enforces affordability — a
-    // blocked buy is a no-op). Bought → equip it, drain the wallet chip, and repaint so the card flips
-    // to selected. Checked BEFORE the select branch because the Unlock button lives inside an inert
-    // (data-locked) card.
-    const buy = target.closest<HTMLElement>('[data-buy]');
-    if (buy) {
-      const h = HELIS.find((x) => x.id === buy.dataset.buy);
-      if (h && buyHeli(h).ok) {
-        picked = h.id;
-        repaint();
-      }
-      return;
-    }
-    const card = target.closest<HTMLElement>('.helicard');
-    if (!card || card.hasAttribute('data-locked')) return;
-    picked = card.dataset.heli || picked;
-    repaint();
-  });
-  root.querySelector('[data-fly]')?.addEventListener('click', () => {
-    const url = new URL(location.href);
-    url.searchParams.delete('m');
-    url.searchParams.delete('daily');
-    url.searchParams.delete('ffa');
-    url.searchParams.delete('solo'); // the live world is shared — never a solo round
-    url.searchParams.delete('region'); // everyone flies the same canonical map (no per-user region)
-    url.searchParams.set('province', '1');
-    url.searchParams.set('heli', picked); // fly the chosen airframe (main.ts honours ?heli=)
-    location.assign(url.toString());
-  });
-  // Best-effort: fetch today's province pilot count from the board and surface it as a chip.
-  // fetchMissionTop returns {total:0} when unconfigured, so the badge only appears when real.
-  fetchMissionTop(provinceSessionId(new Date()), 1).then((board) => {
-    if (board.total < 1) return;
-    const chip = root.querySelector<HTMLElement>('[data-osky-live]');
-    if (!chip) return;
-    const dot = chip.querySelector('.osky-live-dot');
-    chip.textContent = `${board.total} LIVE`;
-    if (dot) chip.prepend(dot);
-  }).catch(() => { /* best-effort */ });
-}
-
-// ============================ SOLO (pick a map, fly alone) ============================
-/** Solo — the manual "pick a map, fly alone" path. A map carousel; the chosen map boots a PRIVATE
- *  province round (`?province&region=&solo=1`): the SAME live dispatch + generated category missions +
- *  points, but no ghost pilots and off the shared board (your own pace). Future maps appear here as they
- *  ship — today only Saskatchewan is flyable, the rest are "coming soon" teasers. (The live, shared,
- *  rotating world is the Open Skies tab; this is the solo counterpart.) */
-export function openSolo(): void {
-  const pro = currentProfile();
-  const slides = MAPS.map((m) => {
-    const selected = m.id === pro.mapId && m.available;
-    const backdrop = m.imageUrl
-      ? `<img class="img" src="${m.imageUrl}" alt="">`
-      : `<div class="fallback"><b>${m.name.slice(0, 2).toUpperCase()}</b></div>`;
-    const badge = m.available
-      ? `<span class="badge ${selected ? 'ok' : ''}">${selected ? 'Selected' : 'Live'}</span>`
-      : `<span class="badge">Soon</span>`;
-    const body = m.available && m.stats
-      ? `<div class="ctx-row"><span class="ctx">${ic('map')}${m.stats.area}</span><span class="ctx">${ic('droplet')}${m.stats.lakes}</span></div>`
-      : '';
-    const footer = !m.available
-      ? `<button class="btn secondary block" data-notify-map="${m.id}" data-notify-name="${esc(m.name)}">${ic('bell')}Notify me</button>`
-      : `<button class="btn ember block" data-solo-map="${m.id}">${ic('play')}${ROAM_MAPS.includes(m.id) ? 'Free roam' : 'Fly solo'}</button>`;
-    return posterCard({ locked: !m.available, cardClass: 'map', backdrop, tagline: m.tagline, badge, title: m.name, body, footer });
-  });
-
-  const initial = Math.max(0, MAPS.findIndex((m) => m.id === pro.mapId && m.available));
-  const { root } = overlay('solo', 'Solo', carousel(slides));
-  wireCarousel(root, initial);
-  root.querySelectorAll<HTMLElement>('[data-solo-map]').forEach((b) =>
-    b.addEventListener('click', (e) => {
-      e.stopPropagation(); // don't let the slide's re-centre handler swallow the pick
-      const id = b.dataset.soloMap!;
-      saveProfile({ ...currentProfile(), mapId: id }); // remember the picked map
-      const url = new URL(location.href);
-      url.searchParams.delete('m');
-      url.searchParams.delete('daily');
-      url.searchParams.delete('ffa');
-      for (const mode of ['province', 'roam']) url.searchParams.delete(mode);
-      url.searchParams.set(ROAM_MAPS.includes(id) ? 'roam' : 'province', '1');
-      url.searchParams.set('region', id); // fly the chosen map
-      url.searchParams.set('solo', '1'); // private round — no ghosts, off the shared board
-      url.searchParams.set('heli', currentProfile().heliId); // fly the saved airframe (loadProfile clamps locked → trainer)
-      location.assign(url.toString());
-    }),
-  );
-  // Upcoming maps carry a "Notify me" CTA instead of a play button — capture an email for the launch
-  // (the lead is tied to the pilot's callsign, generating one if they never named themselves).
-  root.querySelectorAll<HTMLElement>('[data-notify-map]').forEach((b) =>
-    b.addEventListener('click', (e) => {
-      e.stopPropagation(); // don't let the slide's re-centre handler swallow the tap
-      openNotifyModal(b.dataset.notifyMap!, b.dataset.notifyName || 'This map');
-    }),
-  );
-}
-
-// ============================ LIVE WILDFIRES (the real-fire tracker) ============================
-// Server-provided strings (agency/fuel/ecozone) are escaped with the shared `esc` (siteNav.mjs)
-// before they reach innerHTML — the local copy here had drifted (it didn't escape single quotes).
-
-/** Render grouped detail fields from a record's property bag (empty fields dropped). Shared by the
- *  hotspot + reported-fire detail panels — same row markup, different field groups. */
 function fieldGroupsHtml(groups: FieldGroup[], props: Record<string, unknown>): string {
   return groups
     .map((g) => {
@@ -1111,13 +686,13 @@ export function openLiveFires(navMarkup?: string, topNav?: string): void {
   let map: LiveMapView | null = null;
   let closed = false;
   let smokeTimer: number | null = null; // the smoke-forecast playback interval (MUST be cleared on close)
-  const { root } = overlay('fires', C.overlayTitle, body, () => {
-    closed = true; // (railActive 'home' below — the tracker is a Home sub-screen, so the rail still lights a tab)
+  const { root } = overlay(C.overlayTitle, body, () => {
+    closed = true;
     delete (window as unknown as { __fireQA?: unknown }).__fireQA; // release the QA hook + its retained DOM
     if (smokeTimer !== null) { clearInterval(smokeTimer); smokeTimer = null; } // no orphaned interval (leak guard)
     map?.dispose();
     map = null;
-  }, 'home', navMarkup);
+  }, navMarkup);
 
   const tickerEl = root.querySelector<HTMLElement>('[data-lf-ticker]')!;
   const mapEl = root.querySelector<HTMLElement>('[data-lf-map]')!;
@@ -1727,10 +1302,8 @@ export function openSettings(): void {
       <button class="btn danger" data-reset>Reset…</button></div>
   </div>`;
 
-  const { root, close } = overlay('settings', 'Settings', body, undefined, 'home');
+  const { root, close } = overlay('Settings', body);
 
-  // Settings is opened off the rail (from the Home profile card), so give it an explicit exit:
-  // a close button beside the title (Esc / the Home rail tab still work too).
   const closeBtn = document.createElement('button');
   closeBtn.className = 'iconbtn';
   closeBtn.style.marginLeft = 'auto';

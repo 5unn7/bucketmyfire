@@ -249,6 +249,17 @@ export function newlyUnlockedHelis(before: number, after: number): CatalogItem[]
 
 const STORAGE_KEY = 'bmf.profile.v1';
 
+/** What a pilot with no saved choice flies. */
+export function defaultHeli(): string {
+  return firstAvailable(HELIS).id;
+}
+
+/** Fly this helicopter from now on. A pilot with no callsign yet has only the first one, so there is nothing to save. */
+export function saveHeli(heliId: string): void {
+  const p = loadProfile();
+  if (p) saveProfile({ ...p, heliId });
+}
+
 /**
  * Load a saved profile, or null if none / unusable. A stored map/heli that no
  * longer exists or is no longer available is dropped back to the default, so a

@@ -86,13 +86,15 @@ export interface HudState {
   // Aircraft whose campaign gate this WIN just crossed — drives the end-screen "NEW AIRCRAFT
   // UNLOCKED" callout (the progression payoff, otherwise invisible until the menu). Empty/undefined
   // when nothing new opened (a loss, a replay, or a mission that doesn't cross a threshold).
-  unlocked?: { name: string; tagline: string }[];
+  unlocked?: { id: string; name: string; tagline: string }[];
 }
 
 /** Campaign end-banner callbacks (set by Game from main's mission router). */
 export interface EndScreenHooks {
   hasNext: boolean; // is there a next mission to advance to?
+  nextLabel?: string; // the NEXT button's words when what follows isn't a mission
   onNext(): void; // ▶ Next mission
+  onHeli?(id: string): void; // fly the helicopter this win opened from now on
   onMenu(): void; // ◂ Mission menu
   onRetry(): void; // ↻ Retry this mission
   noRetry?: boolean; // suppress the RETRY button entirely (Daily Burn — one play per day, no replay)

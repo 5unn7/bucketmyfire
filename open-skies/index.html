@@ -20,7 +20,7 @@
     <meta property="og:image" content="https://bucketmyfire.com/og-image.jpg" />
 
     <!-- Critical paint: the cockpit backdrop, so the FIRST frame is the ember-lit glass scene before
-         src/openskies/main.ts injects the REAL theme.ts tokens + the in-game component vocabulary
+         src/campaign/main.ts injects the REAL theme.ts tokens + the in-game component vocabulary
          (injectHomeStyles) + the front-door chrome (frontShell). Same boot-backdrop pattern as
          index.html / campaign/index.html / fireline/index.html. This page SCROLLS (a marketing content
          page), so the body clips only the horizontal axis — never the vertical. -->
@@ -47,7 +47,7 @@
           with <a style="color:#ffc24a" href="/?province=1">Open Skies</a>.</p>
         <p>
           <a style="color:#ffc24a" href="/">Home</a> ·
-          <a style="color:#ffc24a" href="/campaign/">Solo</a> ·
+          <a style="color:#ffc24a" href="/campaign/">Missions</a> ·
           <a style="color:#ffc24a" href="/fireline/">The Fireline</a> ·
           <a style="color:#ffc24a" href="/shop/">Shop</a>
         </p>
@@ -58,6 +58,6 @@
     <!-- The Open Skies controller mounts the glass-cockpit aircraft picker here (no Three, no game bundle). -->
     <div id="game"></div>
 
-    <script type="module" src="/src/openskies/main.ts"></script>
+    <script type="module" src="/src/campaign/main.ts"></script>
   </body>
 </html>

@@ -76,6 +76,26 @@ const ROUTES = [
       const errs = [];
       if (r.buttons === 0) errs.push('home rendered no interactive controls');
       if (r.text < 20) errs.push('home rendered no text content');
+      if (!(await page.$('.fhome-play a[href="/?m=first-bucket"]'))) errs.push('home does not lead a new visitor into mission 1');
+      return errs;
+    },
+  },
+  {
+    // The Play page: MENU lands here, so a broken one strands every pilot.
+    name: 'play page',
+    url: `${BASE}/campaign/`,
+    ready: () => document.querySelectorAll('.ml-row').length > 0,
+    settle: 500,
+    check: async (page) => {
+      const errs = [];
+      const open = (tab) => page.evaluate((t) => [...document.querySelectorAll('.pl-tabs button')].find((b) => b.textContent.startsWith(t))?.click(), tab);
+      const has = async (sel, what) => { if (!(await page.$(sel))) errs.push(`play page: no ${what}`); };
+      await has('a.ml-row.next[href="/?m=first-bucket"]', 'link into mission 1');
+      await has('.helicard.sel', 'chosen helicopter');
+      await open('Open world');
+      await has('a.flight[href^="/?roam=1"]', 'link into free roam');
+      await open('Open Skies');
+      await has('a.flight[href="/?province=1"]', 'link into the shared shift');
       return errs;
     },
   },

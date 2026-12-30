@@ -193,9 +193,8 @@ export default defineConfig({
     sourcemap: false, // don't ship 3.9 MB of source maps (or full source) to prod
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
-      // Multi-page front door (clean URLs): the home (index.html → src/hub.ts), Open Skies — the shared
-      // live shift (open-skies/index.html → src/openskies/main.ts), the Campaign/Solo picker
-      // (campaign/index.html → src/campaign/main.ts), and the Hall of Fame tribute
+      // Multi-page front door (clean URLs): the home (index.html → src/hub.ts), the Play page (campaign/index.html, and
+      // open-skies/index.html for the shared shift, both → src/campaign/main.ts), and the Hall of Fame tribute
       // (fireline/index.html → src/halloffame/main.ts).
       // Each is a light, crawlable static page that lazy-loads the ~1 MB game only on a play link. The
       // merch store will be a standalone site at shop.bucketmyfire.com — until that domain is live,

@@ -223,14 +223,14 @@ export class EndScreen {
 
     // Progression payoff: a win that just crossed a heli's campaign gate celebrates it here, so the
     // reward isn't invisible until the player wanders back to the aircraft carousel.
-    if (s.won && s.unlocked && s.unlocked.length) card.appendChild(unlockCallout(s.unlocked));
+    if (s.won && s.unlocked && s.unlocked.length) card.appendChild(unlockCallout(s.unlocked, this.end?.onHeli));
     }
 
     const scoreEnd = card.childElementCount;
     if (this.end) {
       // Primary action row — the obvious next move (advance / retry) + back to the menu.
       const row = el('div', { display: 'flex', gap: '10px', justifyContent: 'center', marginTop: shortVp ? '12px' : '20px', flexWrap: 'wrap' });
-      if (s.won && this.end.hasNext) row.appendChild(bannerButton('NEXT ▸', 'primary', this.end.onNext));
+      if (s.won && this.end.hasNext) row.appendChild(bannerButton(this.end.nextLabel ?? 'NEXT ▸', 'primary', this.end.onNext));
       if (!s.won && !this.end.noRetry) row.appendChild(bannerButton('↻ RETRY', 'primary', this.end.onRetry));
       row.appendChild(bannerButton('MENU', 'ghost', this.end.onMenu));
       // Short viewports (a phone on its side) can't fit the breakdown: pin the next move so it never needs a scroll.
@@ -446,7 +446,7 @@ function bestBar(score: number, prevBest: number): HTMLDivElement {
 
 /** The "NEW AIRCRAFT UNLOCKED" celebration strip on the end screen — one gold-framed (warm "fight"
  *  register) panel listing each airframe whose campaign gate this win just crossed (name + tagline). */
-function unlockCallout(items: { name: string; tagline: string }[]): HTMLDivElement {
+function unlockCallout(items: { id: string; name: string; tagline: string }[], onHeli?: (id: string) => void): HTMLDivElement {
   const box = el('div', {
     marginTop: '16px',
     padding: '12px 16px',
@@ -463,9 +463,16 @@ function unlockCallout(items: { name: string; tagline: string }[]): HTMLDivEleme
     box.appendChild(el('div', { fontSize: FS.title, fontWeight: FW.bold, marginTop: '6px' }, `🚁 ${it.name}`));
     box.appendChild(el('div', { fontSize: FS.meta, color: UI.textCool, marginTop: '1px' }, it.tagline));
   }
-  box.appendChild(
-    el('div', { fontSize: FS.meta, color: UI.dim, marginTop: '8px' }, 'Choose it from the aircraft carousel on the menu.'),
-  );
+  if (onHeli) {
+    const { id } = items[items.length - 1];
+    const fly = bannerButton('FLY IT FROM NOW ON', 'secondary', () => {
+      onHeli(id);
+      fly.textContent = "✓ IT'S YOURS";
+      fly.disabled = true;
+    });
+    fly.style.marginTop = '10px';
+    box.appendChild(fly);
+  }
   return box;
 }
 

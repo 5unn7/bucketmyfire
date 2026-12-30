@@ -9,6 +9,9 @@ import { dailySeed } from '../missions/daily';
 /** The maps built for roaming: their picker cards open this mode instead of a solo shift. */
 export const ROAM_MAPS: readonly string[] = ['british-columbia'];
 
+/** The link that starts free roam. */
+export const ROAM_HREF = `/?roam=1&region=${ROAM_MAPS[0]}`;
+
 export function isRoamId(id: string): boolean {
   return id.startsWith('roam-');
 }
