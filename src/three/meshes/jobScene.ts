@@ -74,6 +74,7 @@ export class JobScene {
   private readonly trail: THREE.Vector3[] = []; // where the pilot has flown, for the tanker to follow
   private flying = false;
   private flown = 0; // units along the trail
+  private alone = false; // it caught up with a slow pilot, and flies the rest of the gates by itself
   private readonly nose = new THREE.Vector3(1, 0, 0);
   private linger = 0;
   private wetClock = 0;
@@ -217,6 +218,7 @@ export class JobScene {
     const p = this.plane.group;
     if (lead && at >= 1 && !this.flying) {
       this.flying = true;
+      this.alone = false;
       this.flown = Math.max(0, (this.trail.length - 1) * 10 - 420);
       const from = this.trail[Math.floor(this.flown / 10)] ?? e.heli;
       const next = this.trail[Math.floor(this.flown / 10) + 3] ?? e.heli;
@@ -227,9 +229,11 @@ export class JobScene {
     }
     if (!this.flying) return;
     const gap = (this.trail.length - 1) * 10 - this.flown;
-    const speed = lead ? THREE.MathUtils.clamp(gap * 0.32, 40, 66) : 62;
+    const speed = lead ? THREE.MathUtils.clamp(this.alone ? 40 : gap * 0.32, 26, 66) : 62;
     this.flown += speed * dt;
-    const aim = lead ? this.trail[Math.floor(this.flown / 10) + 5] : undefined;
+    const behind = this.trail[Math.floor(this.flown / 10) + 5];
+    this.alone ||= lead && !behind;
+    const aim = !lead ? undefined : this.alone ? this.gateAhead(job!, p.position) : behind;
     // Past the end of the line, or once the job is over, it holds its heading and climbs away.
     _want.copy(this.nose);
     if (aim) _want.copy(aim).addScaledVector(UP, 16).sub(p.position).normalize();
@@ -256,6 +260,13 @@ export class JobScene {
 
   private run: { ax: number; az: number; ux: number; uz: number; len: number } | null = null;
 
+  /** The first gate still in front of it, some way off; none once it is through the last. */
+  private gateAhead(job: Job, p: THREE.Vector3): THREE.Vector3 | undefined {
+    const [a, b] = [job.stops[0], job.stops[job.stops.length - 1]];
+    const s = job.stops.find((q) => (q.x - p.x) * (b.x - a.x) + (q.z - p.z) * (b.z - a.z) > 30 * Math.hypot(b.x - a.x, b.z - a.z));
+    return s && _gate.set(s.x, s.y ?? p.y, s.z);
+  }
+
   /** Is the tanker over the stretch between the second gate and the last? */
   private dropping(p: THREE.Vector3): boolean {
     const s = this.job?.blaze?.kind === 'tanker' ? this.job.stops : null;
@@ -272,3 +283,4 @@ export class JobScene {
 }
 
 const _want = new THREE.Vector3();
+const _gate = new THREE.Vector3();
