@@ -335,8 +335,8 @@ export function groundBody(level: GroundLevel): string {
   vec3 surf = mix(mix(veg, beach, sand), stone, rock);
   if (uSnowOn > 0.5) {
     // Lakeshores up here are cobbles, dark where the water has just been.
-    vec4 r4 = ${high ? `texture2D(uBedrock, turn * gp * ${f(4.6 / TILE_SPAN)})` : 'r1'};
-    vec3 cobble = uCobble * mix(0.4, 1.3, smoothstep(0.2, 0.75, r4.b * 0.65 + b2.b * 0.35)) * mix(0.75, 1.15, macro) * mix(1.0, clamp(grain, 0.5, 1.5), 0.5) * mix(0.85, 1.15, r1.a);
+    vec4 r4 = ${high ? `texture2D(uBedrock, turn * gp * ${f(9.5 / TILE_SPAN)})` : 'r1'};
+    vec3 cobble = uCobble * mix(0.6, 1.2, smoothstep(0.15, 0.8, r4.b * 0.6 + b2.b * 0.4)) * mix(0.75, 1.15, macro) * mix(1.0, clamp(grain, 0.5, 1.5), 0.5) * mix(0.85, 1.15, r1.a);
     float shoreline = smoothstep(0.26, 0.42, vCover.y + (ragged - 0.5) * 0.5 + (r4.b - bh) * 0.25);
     surf = mix(surf, cobble * mix(1.0, 0.55, smoothstep(0.5, 0.6, vCover.y + (ragged - 0.5) * 0.08)), shoreline);
     // Fallen stone: grey rubble in tongues, finer and greener toward its edges.
@@ -344,7 +344,7 @@ export function groundBody(level: GroundLevel): string {
     rock = max(rock, max(shoreline, scree) * 0.6);
   }
   // Snow (alpine maps only) keeps the biome's own white, lying in the hollows first.
-  float snow = smoothstep(0.62, 0.8, biomeL + (0.5 - rh) * 0.25) * uSnowOn;
+  float snow = smoothstep(0.62, 0.8, biomeL + (0.5 - rh) * 0.25) * uSnowOn * (1.0 - smoothstep(0.08, 0.25, vCover.y)); // pale sand is as bright as snow
   surf = mix(surf, uSnow, snow);
   surf *= 1.0 - 0.5 * shade * (1.0 - rock); // contact shade under crowns
 

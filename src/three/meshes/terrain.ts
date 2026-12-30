@@ -668,5 +668,5 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
     }
   };
   material.customProgramCacheKey = () =>
-    `bmf-terrain-detail-v9${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}${mountains ? '-ridge' : ''}`;
+    `bmf-terrain-detail-v10${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}${mountains ? '-ridge' : ''}`;
 }

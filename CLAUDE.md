@@ -393,6 +393,9 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
   stone below cliffs shares the paving channel of `cover` (`TALUS_SHARE`). `Game.fillShadows` lights the ground from the drawn sky at dusk (`DUSKLIGHT`): glow from the
   sun's side, blue from the other; nothing in shadow goes black. Lakes mirror the land around them from eight skyline heights per vertex (`water/banks.ts`), not a second render;
   the mirror is added as light, so never light it again. `aDepth` below 0 means dry land under an overhanging lake edge: draws nothing.
+- **Roads:** map data turns corners at a single point, so `world/roadCurves.ts` rounds them (not junctions, bridges or city streets). A road's height comes from `gradeLine`, which looks
+  past the tile's edge so neighbouring tiles agree. `Banks` in `streamedRoads.ts` is the land beside it: drawn with the ground's own material, coloured from the ground at both its ends (`ROADBANK`).
+  Very bright ground is drawn as snow, so anything pale that isn't snow must say so in `cover` (sand does).
 - `meshes/groundSurface.ts` (fx `ground`) — height-blended splatting over tiles painted at load (`world/groundTiles.ts`:
   brush, bedrock). `meshes/foliageCards.ts` (fx `trees`) — alpha-tested branch cards with the cone trees' exact collision.
 

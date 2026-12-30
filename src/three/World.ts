@@ -1,3 +1,4 @@
+import { roundCorners } from './world/roadCurves';
 import { getCity } from './maps/cityData';
 import { WORLD3D, FLIGHT, LAKES3D, LAKE_SHAPE, STREAM, COMMUNITIES, ROADS, MAPGEO, BRIDGE, HELIPAD, MOUNTAIN } from './config';
 import { Noise2D, FbmParams } from './world/noise';
@@ -1490,10 +1491,16 @@ export class World {
   private makeRoads(): RoadRuntime[] {
     if (this.raster) {
       const inside = (v: number): boolean => Math.abs(v) < this.raster!.half - 40;
+      // Corners stay where they are in the city, where roads meet, and where one is carried over water.
+      const ends = new Set<string>();
+      const cell = (x: number, z: number): string => `${Math.round(x / 12)},${Math.round(z / 12)}`;
+      for (const r of this.raster.roads) for (const i of [0, r.pts.length - 2]) ends.add(cell(r.pts[i], r.pts[i + 1]));
+      const nearEnd = (p: { x: number; z: number }): boolean => [-6, 6].some((dx) => [-6, 6].some((dz) => ends.has(cell(p.x + dx, p.z + dz))));
+      const fixed = (p: { x: number; z: number }): boolean => this.cityAt(p.x, p.z) > 0 || nearEnd(p) || this.waterLevelAt(p.x, p.z) !== null;
       return this.raster.roads.map((r) => {
         const pts: { x: number; z: number }[] = [];
         for (let i = 0; i < r.pts.length; i += 2) if (inside(r.pts[i]) && inside(r.pts[i + 1])) pts.push({ x: r.pts[i], z: r.pts[i + 1] });
-        return { name: r.n, pts, width: r.w, paved: r.p === 1 };
+        return { name: r.n, pts: roundCorners(pts, fixed), width: r.w, paved: r.p === 1 };
       }).filter((r) => r.pts.length > 1);
     }
     if (!ROADS.enabled) return []; // roads are off — roadless bush (no grid, no A*, no meshes, no authored roads)
@@ -2372,7 +2379,7 @@ export class World {
         for (let i = 1; i < road.pts.length; i++) {
           const [a, b] = [road.pts[i - 1], road.pts[i]];
           const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 4) || 1;
-          for (let k = 0; k <= steps; k++) stamp(a.x + ((b.x - a.x) * k) / steps, a.z + ((b.z - a.z) * k) / steps, road.width + 1.5);
+          for (let k = 0; k <= steps; k++) stamp(a.x + ((b.x - a.x) * k) / steps, a.z + ((b.z - a.z) * k) / steps, road.width + 2.5);
         }
       }
       for (const [bx, bz, len] of raster.buildings) stamp(bx, bz, len / 2 + 3);
