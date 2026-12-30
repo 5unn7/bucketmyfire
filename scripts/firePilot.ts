@@ -2,7 +2,7 @@
  * An unhurried pilot for the fire jobs: flies straight at a cruise, takes real time to scoop, aim and land, and fights
  * the game's own fire. Says whether a job can be finished, and with how much time to spare.
  */
-import { FIRE3D, MISSIONS, ROAM } from '../src/three/config';
+import { BUCKET3D, FIRE3D, MISSIONS, ROAM } from '../src/three/config';
 import type { World } from '../src/three/World';
 import { FireSystem } from '../src/three/sim/FireSystem';
 import { Wind } from '../src/three/sim/Wind';
@@ -59,7 +59,7 @@ export function flyFireJob(w: World, land: JobLand, job: Job, from: { x: number;
   const nearestWater = (c: { x: number; z: number }): { x: number; z: number } | null => {
     for (let r = 20; r < 1600; r += 20) for (let a = 0; a < 6.28; a += 20 / r) {
       const q = { x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r };
-      if (w.scoopWaterAt(q.x, q.z, 0) !== null) return q;
+      if (w.scoopWaterAt(q.x, q.z, BUCKET3D.dipReach) !== null) return q;
     }
     return null;
   };

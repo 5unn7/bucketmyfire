@@ -9,10 +9,11 @@ import { createLandingZone, type LandingZoneMesh } from './landingZone';
 import { createTanker } from './tanker';
 
 const F = ROAM.fires;
-const RED = new THREE.Color(0xb8301c); // retardant
+const RED = new THREE.Color(0x9c3322); // retardant
 const FLAME = new THREE.Color(0xff9a3a); // burning fuel from the torch
 const CABIN_OFF = 25; // units from the middle of the landing spot to the cabin: rotor clear of the wall
 const LEAVE = 25; // s people stay standing where they were set down
+const PUFF = 0.05; // s
 const UP = new THREE.Vector3(0, 1, 0);
 
 export interface JobGround {
@@ -67,6 +68,8 @@ export class JobScene {
   private readonly crew: CrewFigures;
   private readonly spray = new WaterSpray(); // retardant, or burning fuel
   private readonly mist = new WaterSpray(); // the sprinklers
+  private spraying = false;
+  private misting = false;
   private readonly plane = createTanker();
   private readonly trail: THREE.Vector3[] = []; // where the pilot has flown, for the tanker to follow
   private flying = false;
@@ -74,6 +77,7 @@ export class JobScene {
   private readonly nose = new THREE.Vector3(1, 0, 0);
   private linger = 0;
   private wetClock = 0;
+  private puff = 0; // s until the next puff: the pools are small, so what comes out is timed rather than drawn every frame
   private job: Job | null = null;
   private stop: Stop | null = null;
   private clear: (() => void)[] = [];
@@ -86,7 +90,7 @@ export class JobScene {
     this.group.add(this.tank.group, this.crew.group, this.plane.group, ...this.line.map((z) => z.group), ...this.cabins.map((c) => c.mesh.group));
     for (const o of this.group.children) o.visible = false;
     scene.add(this.group, this.spray.points, this.mist.points);
-    this.spray.points.visible = this.mist.points.visible = false;
+    this.spray.points.visible = this.mist.points.visible = false; // each shows itself while anything is in the air
   }
 
   setLight(sun: THREE.DirectionalLight, sky: THREE.HemisphereLight): void {
@@ -98,6 +102,7 @@ export class JobScene {
   /** `at` is the stop being flown to; the job is null when nothing is on. */
   update(dt: number, job: Job | null, at: number, e: JobEyes): void {
     if (job !== this.job) this.setUp(job);
+    this.puff = this.puff > 0 ? this.puff - dt : PUFF;
     const stop = job?.stops[at] ?? null;
     if (stop !== this.stop) this.arrive(stop);
     if (this.tank.group.visible && stop?.kind === 'fill') this.tank.fill(e.hold);
@@ -110,12 +115,12 @@ export class JobScene {
         z.setState(i < at ? 'done' : i === at ? 'active' : 'inactive');
         z.setViewDistance(z.group.position.distanceTo(e.eye));
       });
-      if (e.torch) this.spray.emit(e.torch.x, e.torch.y, e.torch.z, e.velX, e.velZ, 6);
+      if (e.torch && this.puff <= 0) this.spray.emit(e.torch.x, e.torch.y, e.torch.z, e.velX, e.velZ, 16);
     }
     if (job?.blaze?.kind === 'sprinklers') this.sprinkle(dt, at, e);
     this.fly(dt, job, at, e);
-    if (this.spray.points.visible) this.spray.update(dt, this.ground.groundAt);
-    if (this.mist.points.visible) this.mist.update(dt, this.ground.groundAt);
+    if (this.spraying) this.spray.update(dt, this.ground.groundAt);
+    if (this.misting) this.mist.update(dt, this.ground.groundAt);
   }
 
   private setUp(job: Job | null): void {
@@ -129,8 +134,9 @@ export class JobScene {
     this.clear = [];
     this.trail.length = 0;
     this.tank.group.visible = false;
-    this.mist.points.visible = kind === 'sprinklers';
-    if (kind) this.spray.points.visible = kind === 'burnout' || kind === 'tanker' || this.flying;
+    this.mist.points.visible = false;
+    this.misting = kind === 'sprinklers';
+    if (kind) this.spraying = kind === 'burnout' || kind === 'tanker' || this.flying;
     if (kind === 'burnout') this.spray.setColor(FLAME);
     if (kind === 'tanker') this.spray.setColor(RED);
     const fill = job.stops.find((s) => s.kind === 'fill');
@@ -193,9 +199,9 @@ export class JobScene {
     this.cabins.forEach((c, i) => {
       if (at <= i + 1) return; // the first stop is the loading
       if (soak) e.soak(c.at.x, c.at.z, 50);
-      if (c.at.distanceTo(e.eye) > 900) return;
+      if (this.puff > 0 || c.at.distanceTo(e.eye) > 900) return;
       const a = this.wetClock * 9 + i * 2.1;
-      for (const s of [0, Math.PI]) this.mist.emit(c.at.x + Math.cos(a + s) * 0.8, c.at.y + 5.5, c.at.z + Math.sin(a + s) * 0.8, Math.cos(a + s) * 14, Math.sin(a + s) * 14, 3, 7);
+      for (const s of [0, Math.PI]) this.mist.emit(c.at.x + Math.cos(a + s) * 0.8, c.at.y + 5.5, c.at.z + Math.sin(a + s) * 0.8, Math.cos(a + s) * 14, Math.sin(a + s) * 14, 6, 7);
     });
     if (soak) this.wetClock %= 0.5;
   }
@@ -239,12 +245,12 @@ export class JobScene {
     p.rotation.set(THREE.MathUtils.lerp(p.rotation.x, THREE.MathUtils.clamp(-turn * 1.4, -0.6, 0.6), 1 - Math.exp(-2 * dt)), yaw, Math.asin(this.nose.y), 'YZX');
     const gates = this.dropping(p.position);
     if (gates) {
-      this.spray.emit(p.position.x, p.position.y - 1.6, p.position.z, this.nose.x * speed, this.nose.z * speed, 34, 0, 2.4);
-      e.soak(p.position.x + this.nose.x * 18, p.position.z + this.nose.z * 18, 52);
+      if (this.puff <= 0) for (const back of [0, 1, 2]) this.spray.emit(p.position.x - this.nose.x * back, p.position.y - 2.6, p.position.z - this.nose.z * back, this.nose.x * speed, this.nose.z * speed, 9, 0, 2.6, 2);
+      e.soak(p.position.x + this.nose.x * 18, p.position.z + this.nose.z * 18, 66);
     }
     if (p.position.distanceTo(e.eye) > 2200) {
       this.flying = p.visible = false;
-      if (this.job?.blaze?.kind !== 'burnout') this.spray.points.visible = false;
+      if (this.job?.blaze?.kind !== 'burnout') this.spraying = this.spray.points.visible = false;
     }
   }
 

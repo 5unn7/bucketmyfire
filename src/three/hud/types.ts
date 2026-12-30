@@ -50,7 +50,7 @@ export interface HudState {
   live?: { pilots: number; points: number };
   /** Free roam: money, the current call or job, the stunt pot. Takes the live panel's place. */
   roam?: RoamHud;
-  atBase?: boolean; // free roam: set down at a base, so the workshop is open
+  landed?: boolean; // free roam: standing on its skids, so the workshop is open
   townPins?: { x: number; z: number; status: 'standing' | 'threatened' | 'damaged' }[];
   // Living Province end-of-shift DEBRIEF (the achievement payoff). Present only when a province shift has
   // ended (won = rode out the quota; lost = overrun) → the end screen renders the SHIFT REPORT (grade,

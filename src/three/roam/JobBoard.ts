@@ -51,12 +51,16 @@ export interface JobLand {
   roofs?: readonly { x: number; y: number; z: number }[]; // towers with room to land
   roads: readonly { name: string; pts: readonly { x: number; z: number }[] }[];
   groundAt(x: number, z: number): number;
-  landable(x: number, z: number): boolean; // dry, and level enough for the skids
+  landable(x: number, z: number): boolean; // dry, level enough for the skids, and clear of traffic
+  steep?(x: number, z: number): number; // slope of the ground
+  clearable?(x: number, z: number): boolean; // the same, once its trees are cut
   burnable(x: number, z: number): boolean;
   waterNear(x: number, z: number): boolean; // enough to scoop, within reach
   inside(x: number, z: number): boolean;
+  wind?(): { x: number; z: number }; // which way it blows now
   prairie?(x: number, z: number): number; // 0 in forest .. 1 on open farmland
   built?(x: number, z: number): boolean; // streets and houses
+  city?(x: number, z: number): boolean; // inside Vancouver
 }
 
 export interface JobFrame {
@@ -75,6 +79,7 @@ export interface JobFrame {
 export type JobEvent =
   | { is: 'offer'; job: Job }
   | { is: 'missed'; job: Job }
+  | { is: 'declined'; job: Job }
   | { is: 'ignite'; x: number; z: number; r?: number }
   | { is: 'mop'; x: number; z: number; r: number } // ground crews finish off what is left
   | { is: 'stop'; job: Job; next: Stop }
@@ -137,6 +142,15 @@ export class JobBoard {
     this.left = job.limit;
     this.watch = job.blaze ? new FireWatch(job) : null;
     return [...(job.blaze?.sparks ?? []).map((p) => ({ is: 'ignite' as const, ...p })), { is: 'stop', job, next: job.stops[0] }];
+  }
+
+  /** Not this one: it goes to someone else, and another kind of job comes up shortly. */
+  decline(): JobEvent[] {
+    const job = this.offer;
+    if (!job) return [];
+    this.offer = null;
+    this.wait = J.declinedSec;
+    return [{ is: 'declined', job }];
   }
 
   end(why: 'time' | 'dropped' | 'crash' | 'lost'): JobEvent[] {
@@ -304,12 +318,24 @@ export class JobBoard {
     return null;
   }
 
+  /** Beside the highway, never on it: the traffic keeps moving. The levellest open ground within a short carry of the road. */
   private roadside(f: { x: number; z: number }): { x: number; z: number; title: string; call: string } | null {
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 60; i++) {
       const road = this.land.roads[Math.floor(this.rng() * this.land.roads.length)];
-      const p = road?.pts[Math.floor(this.rng() * road.pts.length)];
-      if (!p || far(p, f) < J.near * 0.6 || far(p, f) > J.far || !this.land.landable(p.x, p.z)) continue;
-      return { x: p.x, z: p.z, title: `Crash on ${road.name}`, call: `Crash on ${road.name}, near ${this.nearest(p)}. The ambulance can't get through.` };
+      if (!road) return null;
+      const k = Math.floor(this.rng() * road.pts.length);
+      const p = road.pts[k];
+      if (far(p, f) < J.near * 0.6 || far(p, f) > J.far) continue;
+      const [a, b] = [road.pts[Math.max(0, k - 1)], road.pts[Math.min(road.pts.length - 1, k + 1)]];
+      const len = far(a, b) || 1;
+      let best: { x: number; z: number } | null = null;
+      let least = Infinity;
+      for (const off of J.verge) for (const side of [-1, 1]) {
+        const q = { x: p.x - ((b.z - a.z) / len) * off * side, z: p.z + ((b.x - a.x) / len) * off * side };
+        const cost = (this.land.steep?.(q.x, q.z) ?? 0) + off * 0.004;
+        if (cost < least && this.land.landable(q.x, q.z)) [best, least] = [q, cost];
+      }
+      if (best) return { ...best, title: `Crash on ${road.name}`, call: `Crash on ${road.name}, near ${this.nearest(p)}. The ambulance can't get through.` };
     }
     return null;
   }

@@ -139,6 +139,22 @@ export interface TreeField {
   buildStep?: (budgetMs: number) => boolean;
 }
 
+/** Take the trees within `r` of a point (in the field's own frame) out of sight. Sunk, not scaled to nothing: a burning one is still taken apart. */
+export function fellTrees(field: TreeField, x: number, z: number, r: number): void {
+  field.object.traverse((m) => {
+    if (!(m instanceof THREE.InstancedMesh)) return;
+    const a = m.instanceMatrix.array;
+    let any = false;
+    for (let i = 0; i < a.length; i += 16) {
+      if (a[i + 13] < SUNK / 2 || Math.hypot(a[i + 12] - x, a[i + 14] - z) > r) continue;
+      a[i + 13] += SUNK;
+      any = true;
+    }
+    if (any) m.instanceMatrix.needsUpdate = true;
+  });
+}
+const SUNK = -4000;
+
 // Spatial chunking for culling. The forest is bucketed into CHUNK-sized cells, each
 // its own InstancedMesh pair with a TIGHT bounding sphere — so Three frustum-culls
 // the cells you aren't looking at, and `cull()` drops the ones past VIEW_DIST.

@@ -54,7 +54,7 @@ export class FireCalls {
 
   /** A line of fire running at a town, a step at a time, until its head is put out. */
   private town(f: Pt): Job | null {
-    const towns = this.land.places.filter((p) => far(p, f) < J.far).sort(() => this.rng() - 0.5);
+    const towns = this.land.places.filter((p) => far(p, f) < J.far && !this.land.city?.(p.x, p.z)).sort(() => this.rng() - 0.5);
     for (const t of towns) {
       const path = this.approach(t, F.townSteps, F.step);
       if (!path || !this.land.waterNear(path[0].x, path[0].z)) continue;
@@ -108,9 +108,9 @@ export class FireCalls {
 
   /** A crew with fire coming at them and no road out. */
   private cutoff(f: Pt): Job | null {
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 80; i++) {
       const at = this.around(f, J.near * 0.7, J.far * 0.5);
-      if (!this.land.inside(at.x, at.z) || !this.land.landable(at.x, at.z)) continue;
+      if (!this.site(at)) continue;
       const to = this.haven(at, 200);
       const path = this.line(at, F.crewGap, F.crewSteps, F.crewStep);
       if (!path || !to) continue;
@@ -129,9 +129,9 @@ export class FireCalls {
 
   /** Crews on a dry hill pump from a folding tank. Keep it full. */
   private tank(f: Pt): Job | null {
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 100; i++) {
       const at = this.around(f, J.near, J.far * 0.6);
-      if (!this.land.inside(at.x, at.z) || !this.land.landable(at.x, at.z) || !this.land.waterNear(at.x, at.z)) continue;
+      if (!this.site(at, F.flat) || !this.land.waterNear(at.x, at.z)) continue;
       const fire = this.ring(at, F.tankGap, (q) => this.land.burnable(q.x, q.z));
       if (!fire) continue;
       const near = this.nearest(at).name;
@@ -143,12 +143,12 @@ export class FireCalls {
 
   /** Burn the ground ahead of the fire so there is nothing left when it arrives. */
   private burnout(f: Pt): Job | null {
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 120; i++) {
       const c = this.around(f, J.near, J.far * 0.6);
       const a = this.rng() * 6.28;
       const n = F.linePoints;
       const pts = Array.from({ length: n }, (_, k) => along(c, a, (k - (n - 1) / 2) * F.lineStep));
-      if (!pts.every((p) => this.land.inside(p.x, p.z) && this.land.burnable(p.x, p.z))) continue;
+      if (!pts.every((p) => this.wild(p) && this.land.burnable(p.x, p.z))) continue;
       const path = this.line(c, F.lineGap, F.lineRunSteps, F.lineRunStep, [a + Math.PI / 2, a - Math.PI / 2]);
       if (!path) continue;
       if (far(f, pts[n - 1]) < far(f, pts[0])) pts.reverse(); // start from the near end
@@ -165,7 +165,7 @@ export class FireCalls {
   private sprinklers(f: Pt): Job | null {
     const from = this.haven(f, 0);
     if (!from || far(from, f) > J.far) return null;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 80; i++) {
       const first = this.around(from, J.near, J.far * 0.5);
       if (!this.camp(first)) continue;
       const sites = [first];
@@ -175,7 +175,7 @@ export class FireCalls {
       }
       if (sites.length < F.cabins) continue;
       const path = this.line(first, F.cabinGap, F.cabinSteps, F.cabinStep);
-      if (!path || path.some((p) => sites.some((s) => far(p, s) < 60))) continue;
+      if (!path || path.some((p) => sites.some((s) => far(p, s) < 45))) continue;
       const near = this.nearest(first).name;
       const travel = this.travel(f, from) + this.travel(from, first);
       const lead = travel + F.cabinLead;
@@ -193,12 +193,14 @@ export class FireCalls {
 
   /** Fly the tanker's run ahead of it: it follows your line exactly and drops where you flew. */
   private tanker(f: Pt): Job | null {
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 80; i++) {
       const c = this.around(f, J.near * 1.2, J.far * 0.6);
       const a = Math.atan2(c.z - f.z, c.x - f.x) + (this.rng() - 0.5) * 0.8; // more or less straight on, so it is joined and not chased
       const gates = Array.from({ length: F.leadGates }, (_, k) => along(c, a, (k - (F.leadGates - 1) / 2) * F.leadStep));
-      if (!gates.every((p) => this.land.inside(p.x, p.z))) continue;
-      const side = along(c, a + Math.PI / 2, F.leadOff);
+      if (!this.wild(c) || !gates.every((p) => this.land.inside(p.x, p.z))) continue;
+      const wind = this.land.wind?.() ?? { x: 0, z: 0 };
+      const lee = Math.cos(a + Math.PI / 2) * wind.x + Math.sin(a + Math.PI / 2) * wind.z < 0 ? -1 : 1; // the fire on the side its smoke blows away from the line
+      const side = along(c, a + (lee * Math.PI) / 2, F.leadOff);
       const sparks = [-1, 0, 1].map((k) => along(side, a, k * 60)).filter((p) => this.land.burnable(p.x, p.z));
       if (sparks.length < 2) continue;
       const ys = gates.map((p, k) => {
@@ -207,8 +209,12 @@ export class FireCalls {
         for (let s = 1; s < 6; s++) top = Math.max(top, this.land.groundAt(p.x + ((q.x - p.x) * s) / 6, p.z + ((q.z - p.z) * s) / 6));
         return top + F.leadHeight;
       });
-      // A loaded tanker neither dives nor climbs hard, so the ground under the run has to be kind.
-      if (ys.some((y, k) => k > 0 && Math.abs(y - ys[k - 1]) > F.leadStep * 0.16)) continue;
+      // A loaded tanker neither dives nor climbs hard: ease the line over the bumps, and give up on ground that takes it too high to hit anything.
+      const low = [...ys];
+      const slope = F.leadStep * F.leadSlope;
+      for (let k = 1; k < ys.length; k++) ys[k] = Math.max(ys[k], ys[k - 1] - slope);
+      for (let k = ys.length - 2; k >= 0; k--) ys[k] = Math.max(ys[k], ys[k + 1] - slope);
+      if (ys.some((y, k) => y - low[k] > F.leadHigh)) continue;
       const near = this.nearest(c).name;
       const stops = gates.map((p, k): Stop => ({ kind: 'gate', ...p, y: ys[k], facing: -a, label: k < F.leadGates - 1 ? `Lead the tanker, gate ${k + 1} of ${F.leadGates}` : 'Last gate, then break off' }));
       return this.job('tanker', f, `Lead a tanker near ${near}`, `Air tanker inbound for the fire near ${near}. Fly the line low ahead of it. It drops where you flew.`, stops, sparks, this.travel(f, gates[0]) + J.slackSec + (F.leadStep * F.leadGates) / F.leadPace, { area: { ...c, r: 260 } });
@@ -229,12 +235,24 @@ export class FireCalls {
     return far(a, b) / J.pace;
   }
 
-  private fightable(p: Pt): boolean {
-    return this.land.inside(p.x, p.z) && this.land.burnable(p.x, p.z) && this.land.waterNear(p.x, p.z);
+  /** Room for a fire: no streets or houses within reach of it. */
+  private wild(p: Pt): boolean {
+    if (!this.land.inside(p.x, p.z) || this.land.city?.(p.x, p.z)) return false;
+    return !this.land.built || [0, 1.57, 3.14, 4.71].every((a) => !this.land.built!(p.x + Math.cos(a) * 110, p.z + Math.sin(a) * 110));
   }
 
+  private fightable(p: Pt): boolean {
+    return this.wild(p) && this.land.burnable(p.x, p.z) && this.land.waterNear(p.x, p.z);
+  }
+
+  /** Somewhere to set down once the trees round it are cut, which `Game` does when the job is taken. */
+  private site(p: Pt, tilt = 0.35): boolean {
+    return this.wild(p) && (this.land.steep?.(p.x, p.z) ?? 0) < tilt && (this.land.clearable ?? this.land.landable)(p.x, p.z);
+  }
+
+  /** Out in the woods, away from any town. */
   private camp(p: Pt): boolean {
-    return this.land.inside(p.x, p.z) && this.land.landable(p.x, p.z) && !this.open(p);
+    return this.site(p, F.flat) && this.land.burnable(p.x, p.z) && !this.open(p) && far(this.nearest(p), p) > 450;
   }
 
   private open(p: Pt): boolean {
@@ -331,7 +349,7 @@ export class FireWatch {
       this.clock -= dt;
       if (asked || this.clock <= 0) {
         let head = run.path.length - 2;
-        while (head >= 0 && !f.burning(run.path[head].x, run.path[head].z, F.spotRadius)) head--;
+        while (head >= 0 && !f.burning(run.path[head].x, run.path[head].z, F.headRadius)) head--;
         this.ahead = head < 0 ? null : far(run.path[head], run.path[run.path.length - 1]);
         if (this.clock <= 0) {
           this.clock = run.every;

@@ -728,6 +728,7 @@ export const CRASH = {
   follow: 7, // per s: how closely the camera keeps up with the falling airframe
   standBack: [8, 4.5], // extra distance and height of the camera through a crash
   holdAfter: 2.6, // s to watch it burn before the game moves on (respawn, or the end card)
+  giveUp: 7, // s after the impact it moves on whatever the wreck is doing
   // --- GPWS-style descent warnings (the "proper warning" before you break the airframe) ---
   // Surfaced as a flashing centre caption (HUD.setAlert) so a player gets honest notice before a slam:
   // a SINK RATE caution while descending fast and low, escalating to PULL UP when the arrival would be
@@ -1498,6 +1499,7 @@ export const CITY = {
   traffic: {
     cars: { low: 260, med: 440, high: 620 },
     reach: 430, // kept within this of the helicopter
+    gap: [14, 55], // street length per car, in the city and out on the highway: few roads means few cars
     minWidth: 3, // half-width of the narrowest street that gets cars
     speed: [8, 13],
     paint: [0xaeaeac, 0x1c1d20, 0x6f7378, 0x9ea3a8, 0x243a5e, 0x7c1f1c, 0xbcbbb6, 0x33403a, 0xc9a227],
@@ -2290,9 +2292,12 @@ export const ROAM = {
     firstSec: 14,
     everySec: 22, // quiet between one job (or a missed call) and the next call
     offerSec: 28, // how long a call stays open
+    declinedSec: 10, // turned one down: the next call comes sooner
     near: 900, // sites are picked this far from the pilot...
     far: 5200, // ...to this far
     landRadius: 16,
+    verge: [20, 26, 34, 44, 56], // a road rescue is met this far from the middle of the road
+    glade: 20, // trees are felled this far round a place a job asks you to land
     cargoLoad: 0.45, // slung supplies weigh this share of a full bucket
     roofHeight: 45, // towers at least this tall get rooftop rescues
     gateRadius: 26,
@@ -2317,11 +2322,12 @@ export const ROAM = {
     pay: { spot: 1500, town: 2400, strikes: 2000, hidden: 1700, cutoff: 1900, tank: 1600, burnout: 1900, sprinklers: 1700, tanker: 1600 },
     settle: 3, // s before a new fire is asked whether it is out
     spotRadius: 62, // a spot is out when nothing burns within this
-    mopSec: 240, // time allowed for the last of it once the run would have ended
+    headRadius: 28, // a step of the run counts as burning only when fire is this near it, or it would skip steps
+    mopSec: 300, // time allowed for the last of it once the run would have ended
     step: 78, // town: units the front moves at a time...
     townSteps: 6,
-    townEvery: 48, // ...this often in forest...
-    grassEvery: 40, // ...and on open farmland
+    townEvery: 40, // ...this often in forest...
+    grassEvery: 28, // ...and on open farmland
     townEdge: 90, // no closer to the middle of a town than this, however small it is
     lead: 60, // s to fill a bucket before it starts to move
     front: 42, // spacing of the fires that make a front
@@ -2337,8 +2343,9 @@ export const ROAM = {
     crewGap: 70, // cut-off crew: the last step of the fire before their landing spot
     crewSteps: 4,
     crewStep: 70,
-    crewEvery: 26,
+    crewEvery: 20,
     crewLead: 12,
+    flat: 0.14, // steepest ground a tank or a cabin stands on
     tankLitres: 250,
     tankSec: 330,
     tankGap: 170, // how far off the fire they are fighting is
@@ -2349,7 +2356,7 @@ export const ROAM = {
     lineGap: 90,
     lineRunSteps: 4,
     lineRunStep: 60,
-    lineEvery: 24,
+    lineEvery: 18,
     lineLead: 15,
     torchAgl: 42,
     torchReach: 20,
@@ -2357,13 +2364,15 @@ export const ROAM = {
     cabinGap: 90,
     cabinSteps: 4,
     cabinStep: 70,
-    cabinEvery: 34,
+    cabinEvery: 30,
     cabinLead: 40,
     cabinSec: 60,
     leadGates: 6,
     leadStep: 170,
     leadHeight: 34, // above the highest ground on the way
-    leadOff: 30, // the fire burns this far to the side of the line
+    leadSlope: 0.2, // steepest the line goes, up or down
+    leadHigh: 60, // and the most that may lift it off the ground
+    leadOff: 42, // the fire burns this far to the side of the line
     leadPace: 24,
     mopUpSec: 14, // ground crews take this long to put out what a job leaves behind
   },

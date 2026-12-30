@@ -86,6 +86,12 @@ export class RoamMode {
     return cues;
   }
 
+  decline(): RoamCue[] {
+    const cues: RoamCue[] = [];
+    this.tell(this.jobs.decline(), cues);
+    return cues;
+  }
+
   drop(): RoamCue[] {
     const cues: RoamCue[] = [];
     this.tell(this.jobs.end('dropped'), cues);
@@ -145,7 +151,8 @@ export class RoamMode {
       else if (e.is === 'mop') cues.push({ do: 'mop', x: e.x, z: e.z, r: e.r });
       else if (e.is === 'stop' && e.next.kind === 'torch' && e.job.stops[0] !== e.next) cues.push({ do: 'pop', text: 'Lit', good: true });
       else if (e.is === 'stop' && e.next.kind === 'fire' && e.next.spark) cues.push({ do: 'pop', text: 'Hot spot found', sub: 'Drop on the smoke', good: true });
-      else if (e.is === 'stop' && e.next.kind !== 'gate') cues.push({ do: 'say', text: `${e.next.label}.`, tone: 'info' });
+      else if (e.is === 'declined') cues.push({ do: 'say', text: "Copy. We'll give that one to someone else.", tone: 'info' });
+      else if (e.is === 'stop' && e.next.kind !== 'gate') cues.push({ do: 'say', text: e.next.label.endsWith('.') ? e.next.label : `${e.next.label}.`, tone: 'info' });
       else if (e.is === 'stop' && e.job.stops[0] !== e.next) cues.push({ do: 'pop', text: e.next.label, good: true });
       else if (e.is === 'paid') {
         this.pay(e.pay);

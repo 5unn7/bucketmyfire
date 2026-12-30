@@ -107,9 +107,9 @@ export class WaterSpray {
   /**
    * Spawn a burst of droplets from world (x, y, z), inheriting some horizontal heli
    * velocity so the column smears in the direction of travel. Recycles the oldest
-   * slots via the ring buffer. `up` throws it upwards instead, `big` makes bigger drops.
+   * slots via the ring buffer. `up` throws it upwards instead, `big` makes bigger drops, `last` longer-lived ones.
    */
-  emit(x: number, y: number, z: number, heliVx: number, heliVz: number, count: number = SPRAY.perEmit, up = 0, big = 1): void {
+  emit(x: number, y: number, z: number, heliVx: number, heliVz: number, count: number = SPRAY.perEmit, up = 0, big = 1, last = 1): void {
     for (let k = 0; k < count; k++) {
       const i = this.cursor;
       this.cursor = (this.cursor + 1) % SPRAY.max;
@@ -120,7 +120,7 @@ export class WaterSpray {
       this.velocities[p] = heliVx * SPRAY.inherit + (Math.random() - 0.5) * SPRAY.spread;
       this.velocities[p + 1] = up || -SPRAY.speedDown * (0.6 + Math.random() * 0.6);
       this.velocities[p + 2] = heliVz * SPRAY.inherit + (Math.random() - 0.5) * SPRAY.spread;
-      this.life[i] = SPRAY.life * (0.8 + Math.random() * 0.4);
+      this.life[i] = last * SPRAY.life * (0.8 + Math.random() * 0.4);
       this.aSize[i] = big * SPRAY.size * (0.7 + Math.random() * 0.6);
       this.aMist[i] = 0;
     }
