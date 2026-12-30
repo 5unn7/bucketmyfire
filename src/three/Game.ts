@@ -177,7 +177,6 @@ export class Game {
   // them off the construction critical path shaves the first-frame freeze with no visible cost. Null
   // until that deferred build runs (and again after dispose), so the per-frame use sites guard with `?.`.
   private groves: TreeField | null = null; // deciduous (birch/aspen) accent trees
-  private readonly glades: { x: number; z: number; r: number }[] = []; // landing spots cut out of the forest for a job
   private readonly fellers: StreamedTrees[] = [];
   private snags: TreeField | null = null; // burnt dead-standing snags
   private accentFoliageTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1455,7 +1454,7 @@ export class Game {
       viewDist: this.treeViewDist,
       thin: this.mountains ? MOUNTAIN.forestThin : undefined,
       sun,
-      burnt: (x, z) => this.fireSystem.scorchedAt(x, z) || this.glades.some((g) => Math.hypot(g.x - x, g.z - z) < g.r),
+      burnt: (x, z) => this.fireSystem.scorchedAt(x, z),
       send: (cx, cz, _lod, done) => this.landCrew!.send({ what: kind, cx, cz, seed: at, sun: { x: sun.x, y: sun.y, z: sun.z }, crown }, done),
       onPlant: (c) => this.obstacles.add(c),
       onClear: (c) => this.obstacles.remove(c),
@@ -2785,7 +2784,6 @@ export class Game {
   }
 
   private cutGlade(x: number, z: number, r: number): void {
-    this.glades.push({ x, z, r });
     for (const f of this.fellers) f.fell(x, z, r);
     const patch = this.forestNear.object.position;
     fellTrees(this.forestNear, x - patch.x, z - patch.z, r);
