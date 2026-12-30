@@ -1,4 +1,4 @@
-import{a as d,i as f,b as h,c as k,d as m,e as u,D as b,s as v,w as y,h as g,j as S,l as E,F as H,n as L,H as r,p as j,r as w,u as F}from"./frontShell-Jxk84imV.js";import{i as x,p as c,w as $}from"./flyPicker-ByzXiG2b.js";d();f();h();k();m();u();x();I();const i=document.getElementById("game");if(i){const e=document.createElement("div");e.className="bmf-app front",e.innerHTML=b+C(),i.innerHTML="",i.appendChild(e),document.getElementById("fd-boot")?.remove(),v(e,13),y(e),l(e)}function C(){return`
+import{a as d,i as f,b as h,c as k,d as m,e as u,D as b,s as v,w as y,h as g,j as S,l as E,F as H,n as L,H as r,p as j,r as w,u as F}from"./frontShell-D1YES3EH.js";import{i as x,p as c,w as $}from"./flyPicker-wPRd2_O5.js";d();f();h();k();m();u();x();I();const i=document.getElementById("game");if(i){const e=document.createElement("div");e.className="bmf-app front",e.innerHTML=b+C(),i.innerHTML="",i.appendChild(e),document.getElementById("fd-boot")?.remove(),v(e,13),y(e),l(e)}function C(){return`
 ${g()}
 ${S("open-skies")}
 <div class="pad fhome">
