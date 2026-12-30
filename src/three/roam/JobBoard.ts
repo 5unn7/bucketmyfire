@@ -317,7 +317,7 @@ export class JobBoard {
       const p = this.spot(f, J.near, J.far * 0.7);
       const lake = this.land.shore?.(p.x, p.z);
       if (i < 50 && !!lake !== wanted) continue;
-      if (!this.land.inside(p.x, p.z) || (this.land.steep?.(p.x, p.z) ?? 0) > 0.25 || !this.land.landable(p.x, p.z)) continue;
+      if (!this.land.inside(p.x, p.z) || (this.land.steep?.(p.x, p.z) ?? 0) > 0.25 || !(this.land.clearable ?? this.land.landable)(p.x, p.z)) continue; // taking the job clears its trees
       const near = this.nearest(p);
       const who = this.rng();
       if ((this.land.prairie?.(p.x, p.z) ?? 0) > 0.6 && !lake) return { ...p, title: `Farmer hurt near ${near}`, call: `Farm accident in a field near ${near}. The ambulance is an hour out.` };
