@@ -102,6 +102,7 @@ export class Input {
 
   // Element refs (the controls themselves are CSS-sized via the `.bmf-hud` clamp vars). Only the stick
   // BASES are kept — the coach spotlights them; the knobs + ticks live under each base and need no ref.
+  private rightRow?: HTMLDivElement;
   private leftBase!: HTMLDivElement;
   private collBase!: HTMLDivElement; // the collective slider track (the coach spotlights it for climb/descend)
   private dropBtn!: HTMLDivElement;
@@ -343,6 +344,12 @@ export class Input {
     return this.helpBtn;
   }
 
+  /** Speed beside the left stick, height beside the right pad: each next to the hand that changes it, clear of the aircraft. */
+  mountReadouts(speed: HTMLElement, height: HTMLElement): void {
+    this.leftBase.parentElement?.parentElement?.appendChild(speed) /* the corner, not the dish: the dish follows the thumb */;
+    this.rightRow?.appendChild(height);
+  }
+
   // --- Touch UI -------------------------------------------------------------
   // Sizing is CSS now (the --stick / --drop / --detach / --help clamp vars on `.bmf-hud`, hud/styles.ts):
   // the sticks, DROP hero, RELEASE button and "?" help scale fluidly with the viewport and reflow on resize
@@ -435,26 +442,8 @@ export class Input {
     setBlur(base);
     // Inner guide ring.
     base.appendChild(
-      div({ position: 'absolute', inset: '20px', borderRadius: R.round, border: '1px solid rgba(255,255,255,0.08)' }),
+      div({ position: 'absolute', inset: '30%', borderRadius: R.round, border: `1px solid ${UI.hair}` }),
     );
-
-    // Four faint axis ticks (N/E/S/W) → "this stick moves in every direction". The CSS `.stick-tick` sets
-    // the transform-origin (the stick centre) off the --stick var; the per-tick rotate stays inline.
-    for (let i = 0; i < 4; i++) {
-      const tick = div({
-        position: 'absolute',
-        left: '50%',
-        top: '6px',
-        width: '2px',
-        height: '8px',
-        marginLeft: '-1px',
-        borderRadius: R.xs,
-        background: accentAlpha(0.35),
-        transform: `rotate(${i * 90}deg)`,
-      });
-      tick.className = 'stick-tick';
-      base.appendChild(tick);
-    }
 
     const thumb = div({
       position: 'absolute',
@@ -462,7 +451,7 @@ export class Input {
       top: '50%',
       borderRadius: R.round,
       background: UI.knob,
-      border: `1.5px solid ${UI.accentSoft}`,
+      border: `1.5px solid ${UI.strokeStrong}`,
       boxShadow: '0 3px 10px rgba(0,0,0,0.45)',
       transition: 'box-shadow 0.12s ease, border-color 0.12s ease',
       pointerEvents: 'none',
@@ -474,7 +463,7 @@ export class Input {
       thumb.style.boxShadow = on
         ? `0 0 16px ${UI.accentSoft}, 0 3px 10px rgba(0,0,0,0.45)`
         : '0 3px 10px rgba(0,0,0,0.45)';
-      thumb.style.borderColor = on ? UI.accent : UI.accentSoft;
+      thumb.style.borderColor = on ? UI.accent : UI.strokeStrong;
     };
 
     // The dish floats: it slides to wherever the thumb comes down inside the catch zone, then stays put until release.
@@ -562,6 +551,8 @@ export class Input {
       alignItems: 'flex-end',
       gap: 'calc(var(--bmf-gap) * 1.9)',
     });
+    row.style.position = 'relative';
+    this.rightRow = row;
     row.append(cluster, collective); // [DROP + RELEASE] [collective] — DROP inboard (fill stays in view), lever toward the corner
 
     const a = anchor('bottom-right');
@@ -585,11 +576,10 @@ export class Input {
     base.className = 'coll-slider'; // width/height from CSS (--coll / --coll-h)
     setBlur(base);
     // Centre detent (the HOLD notch) + faint ▲ climb / ▼ descend markers so "up = climb" reads at a glance.
-    base.appendChild(div({ position: 'absolute', left: '20%', right: '20%', top: '50%', height: '1px', marginTop: '-0.5px', background: accentAlpha(0.3) }));
-    base.appendChild(div({ position: 'absolute', top: '6%', left: '0', right: '0', textAlign: 'center', fontSize: 'calc(var(--coll) * 0.32)', lineHeight: '1', color: accentAlpha(0.5), pointerEvents: 'none' }, '▲'));
-    base.appendChild(div({ position: 'absolute', bottom: '6%', left: '0', right: '0', textAlign: 'center', fontSize: 'calc(var(--coll) * 0.32)', lineHeight: '1', color: accentAlpha(0.5), pointerEvents: 'none' }, '▼'));
+    base.appendChild(div({ position: 'absolute', top: '6%', left: '0', right: '0', textAlign: 'center', fontSize: 'calc(var(--coll) * 0.32)', lineHeight: '1', color: UI.dim, pointerEvents: 'none' }, '▲'));
+    base.appendChild(div({ position: 'absolute', bottom: '6%', left: '0', right: '0', textAlign: 'center', fontSize: 'calc(var(--coll) * 0.32)', lineHeight: '1', color: UI.dim, pointerEvents: 'none' }, '▼'));
     for (const [edge, mark] of [['left', '◀'], ['right', '▶']] as const) {
-      const arrow = div({ position: 'absolute', top: '50%', transform: 'translateY(-50%)', fontSize: 'calc(var(--coll) * 0.24)', lineHeight: '1', color: accentAlpha(0.4), pointerEvents: 'none' }, mark);
+      const arrow = div({ position: 'absolute', top: '50%', transform: 'translateY(-50%)', fontSize: 'calc(var(--coll) * 0.24)', lineHeight: '1', color: UI.dim, pointerEvents: 'none' }, mark);
       arrow.style[edge] = '6%';
       base.appendChild(arrow);
     }
@@ -600,7 +590,7 @@ export class Input {
       top: '50%',
       borderRadius: R.round,
       background: UI.knob,
-      border: `1.5px solid ${UI.accentSoft}`,
+      border: `1.5px solid ${UI.strokeStrong}`,
       boxShadow: '0 3px 10px rgba(0,0,0,0.45)',
       transform: 'translate(-50%, -50%)',
       pointerEvents: 'none',
@@ -611,7 +601,7 @@ export class Input {
 
     const setActive = (on: boolean): void => {
       knob.style.boxShadow = on ? `0 0 16px ${UI.accentSoft}, 0 3px 10px rgba(0,0,0,0.45)` : '0 3px 10px rgba(0,0,0,0.45)';
-      knob.style.borderColor = on ? UI.accent : UI.accentSoft;
+      knob.style.borderColor = on ? UI.accent : UI.strokeStrong;
     };
 
     let pid = -1;
@@ -665,8 +655,8 @@ export class Input {
       background: UI.warmGlass,
       borderColor: UI.warmStroke,
       color: UI.warmText,
+      fontFamily: UI.fontRead,
       fontWeight: FW.bold,
-      letterSpacing: '1.5px',
       boxShadow: `${UI.emberGlow}, ${UI.shadowBtn}`,
     });
     drop.className = 'drop'; // diameter from CSS (--drop)

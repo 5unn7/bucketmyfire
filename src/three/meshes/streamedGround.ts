@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bankLines } from '../water/banks';
 import type { World } from '../World';
 import { MOUNTAIN, STREAMED } from '../config';
 import { TileStream, type TileJob } from '../render/TileStream';
@@ -198,6 +199,8 @@ function* waterTile(world: World, cx: number, cz: number, size: number, detail: 
   const step = size / seg;
   const pos: number[] = [];
   const depth: number[] = [];
+  const banks: number[] = [];
+  const bankAt = bankLines(world, cx, cz, size);
   const index: number[] = [];
   const seen = new Map<number, number>();
   const vertex = (k: number, j: number, level: number, lake: number): number => {
@@ -209,7 +212,12 @@ function* waterTile(world: World, cx: number, cz: number, size: number, detail: 
       const x = k * step - size / 2;
       const z = j * step - size / 2;
       pos.push(x, detail ? level : level - MOUNTAIN.farSink, z);
-      depth.push(Math.max(0, level - raster.height(fold(cx + x), fold(cz + z))));
+      bankAt(k / seg, j / seg, level, banks);
+      const [wx, wz] = [fold(cx + x), fold(cz + z)];
+      // Past the shore the ground may fall away below the lake: that is a dry hillside, and the sheet over it must not show.
+      const deep = level - raster.height(wx, wz);
+      const shore = raster.shore(wx, wz);
+      depth.push(deep > 0.5 && (shore > 10 || deep > 12 + Math.max(0, -shore) * 0.6) ? -1 : Math.max(0, deep));
     }
     return v;
   };
@@ -234,6 +242,9 @@ function* waterTile(world: World, cx: number, cz: number, size: number, detail: 
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(pos.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
   geo.setAttribute('aDepth', new THREE.Float32BufferAttribute(depth, 1));
+  const around = new THREE.InterleavedBuffer(new Float32Array(banks), 8);
+  geo.setAttribute('aBankA', new THREE.InterleavedBufferAttribute(around, 4, 0));
+  geo.setAttribute('aBankB', new THREE.InterleavedBufferAttribute(around, 4, 4));
   geo.setIndex(index);
   geo.computeBoundingSphere();
   const mesh = new THREE.Mesh(geo, material);

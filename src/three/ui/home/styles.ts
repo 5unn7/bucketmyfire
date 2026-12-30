@@ -1062,6 +1062,7 @@ const CSS = `
 /* a phone has no room for the hint beside three levels: names only, so every effect fits without scrolling */
 @media (max-width:480px){ .bmf-app .fxrow{ padding:5px 2px; } .bmf-app .fxrow .s,.bmf-app .fxrow .ic{ display:none; } }
 @media (min-width:760px){ .bmf-app .modal-card:has(.fxgrid){ max-width:760px; } .bmf-app .fxgrid{ display:grid; grid-template-columns:1fr 1fr; column-gap:28px; } }
+@media (max-height:480px){ .bmf-app .fxrow{ padding:3px 2px; } .bmf-app .fxrow .s,.bmf-app .fxrow .ic{ display:none; } .bmf-app .modal-card:has(.fxgrid){ padding-block:10px; } .bmf-app .modal-card:has(.fxgrid) .modal-head{ margin-bottom:4px; } .bmf-app .modal-card:has(.fxgrid) .modal-actions{ display:none; } .bmf-app .fxrow button{ padding-block:5px !important; } }
 .bmf-app .modal-head{ display:flex; align-items:flex-start; gap:11px; margin-bottom:13px; }
 .bmf-app .modal-head .mglyph{ width:34px; height:34px; flex:0 0 auto; display:grid; place-items:center; border-radius:var(--r-sm); border:1px solid var(--warm-stroke);
   background:radial-gradient(circle at 40% 30%, var(--warm-38), rgba(10,12,14,0.9)); color:var(--ember-hi); }

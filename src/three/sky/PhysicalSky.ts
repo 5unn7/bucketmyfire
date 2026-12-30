@@ -42,6 +42,9 @@ export class PhysicalSky {
   readonly mesh: THREE.Mesh;
   /** Shared by every material that reflects the sky. */
   readonly uniforms: Record<'uSkyTable' | 'uSkyExposure' | 'uSkyNight' | 'uSkySun', THREE.IUniform>;
+  /** The sky's light from the sun's side and from the other, brightest channel at 1. */
+  readonly glow = new THREE.Color();
+  readonly shade = new THREE.Color();
   private readonly air = new Atmosphere();
   private readonly tex: THREE.DataTexture;
   private readonly half = new Uint16Array(this.air.table.length);
@@ -150,6 +153,8 @@ export class PhysicalSky {
     this.uniforms.uSkyExposure.value = this.air.exposure;
     // Brightest channel to 1: the scene's own sun light already carries the dimming.
     const top = Math.max(sunlight[0], sunlight[1], sunlight[2], 1e-3);
+    this.air.wash(0, this.glow);
+    this.air.wash(Math.PI, this.shade);
     this.sunlight.setRGB(sunlight[0] / top, sunlight[1] / top, sunlight[2] / top);
   }
 }

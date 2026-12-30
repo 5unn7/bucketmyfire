@@ -44,7 +44,7 @@ The keystone splits the UI into two registers. Holding both is the job.
 | Register | Where | Feel | Hero colour |
 |---|---|---|---|
 | **The fight** (warm) | title screen, ember logo, briefing, mission-end + share/score card, menu hero moments, OG/social, merch | warm, ember, alive, threatening | **fire / ember** |
-| **The instrument** (cool) | the in-flight HUD — instrument strip, flight tapes, radar, gauges | calm, dark, legible over a burning world | **cyan accent** |
+| **The instrument** (cool) | the in-flight HUD — instrument strip, speed and height, radar, gauges | calm, dark, legible over a burning world | **cyan accent** |
 
 The hot→cool handoff is intentional, not drift: you leave the briefing and strap into the
 aircraft. Brand surfaces run warm; the cockpit stays cool so a digit never gets lost in the fire.
@@ -261,7 +261,7 @@ an inline `px`.
 Convention: **uppercase + wide letter-spacing for labels (FW.bold/heavy); bold + tight for
 values.** Mono is not used in the DOM UI.
 
-**What stays inline (by design):** the flight tapes and radar draw their own numerals on **canvas**
+**What stays inline (by design):** the radar draws its own numerals on **canvas**
 (their own px); the leaderboard **podium** uses bespoke oversize emphasis (26/22 medal, 21/17 avatar)
 deliberately off the scale so first place reads bigger; and injected-CSS-string stops (scrollbar
 thumb, skeleton-shimmer gradient) keep their tuned alphas. Those are rendering details, not tokens.
@@ -343,6 +343,7 @@ only adaptive runtime lever.
 | 2026-06-04 | DESIGN.md created; `theme.ts` made the single token source | The glass-cockpit system already shipped but was undocumented and duplicated across four `UI` objects (theme + MissionSelect + Leaderboard + CloudSave) that had drifted. Folded the three copies into `theme.ts` (HUD values kept canonical, so the in-flight HUD is byte-identical; overlays shifted sub-perceptually). Added `shadowCard` (overlay vs HUD shadow) and unified the two menu success-greens into `ok`. |
 | 2026-06-04 | Spec-meter fills use `accent`, not vehicle colour | Per-aircraft red/clay meters read as "warning." Vehicle identity now stays on the icon halo + tagline; data bars are system cyan. |
 | 2026-06-04 | Leaderboard overlay made opaque + blurred | The old `0.9/0.96` gradient with no backdrop-blur let the mission grid bleed through behind an empty board. |
+| 2026-12-30 | In-flight display: no tapes, no nested boxes, reading face | Sunny: the display "doesn't look good". The centre of the picture belongs to the aircraft, so speed stands beside the left stick and height beside the right pad as big plain numbers. A readout with nothing to say (no fire, no threat, no job) is not drawn. In flight the type is `fontRead`; menus keep the brand face. |
 | 2026-06-04 | Keep the system font stack (no display face) | Honors the zero-binary-asset ethos and mobile perf; the cockpit's character is instrument/number-driven, not type-personality-driven. |
 | 2026-06-04 | Tokenized type / weight / radius (`FS`/`FW`/`R`) + `track` fill | Swept ~150 inline `px` across theme/HUD/Input/MissionSelect/Leaderboard/CloudSave onto role-named scales; normalized a few odd steps (12.5/11.5→12, 19→18px; radii 7→8, 10/11→12, 16/20→18). Canvas numerals, the podium's off-scale emphasis, and injected-CSS-string stops stay inline by design. |
 | 2026-06-07 | Single token source: `theme.ts` → `tokens.ts` → generated `mockups/tokens.css` | `mockups/kit.css` hand-mirrored the tokens and drifted silently (its own README admitted it). Now mockups `@import` a generated file; `gen:tokens` writes it and `verify:tokens` (in the deploy gate) fails on drift. `verify:ui` now also scans `.css` so styling moved out of `.ts` can't hide. Added `textSubtle` for the ~0.82 body whites that had no token. (107a7f3, 1e05d7b) |

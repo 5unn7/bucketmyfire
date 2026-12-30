@@ -273,7 +273,7 @@ credits in `ATTRIBUTION.txt` and the Credits card. Drawn by `meshes/city.ts` (ti
 (walls, roofs, decks, sight line for the camera). Anything new that stands up must also be given to `CitySolids`. The sky clock runs day to night (`TOD_ARC.citySec`, `NIGHTFALL`).
 
 **Frame hitches:** `?fps` prints frame rate, longest gap, script time and draw counts on a real phone. Tile `make` generators must `yield` often (one step is one unbreakable stall),
-and per-frame work must skip what hasn't changed (fire texture, radar, tapes). Use squared distances in anything `groundHeightAt` calls.
+and per-frame work must skip what hasn't changed (fire texture, radar). Use squared distances in anything `groundHeightAt` calls.
 
 ### The sim boundary (architecture invariant — hold it)
 
@@ -358,13 +358,12 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
 
 ### Rendering performance system
 
-- `render/QualityTier.ts` — auto-detects a low/med/high preset that fixes **scene complexity**
-  at load (shadows, tessellation, post-fx). Render **resolution (DPR)** is a separate,
-  **recompile-free** lever: an **adaptive frame-time watchdog** scales DPR DOWN under sustained
-  load and back UP under headroom (within `[QUALITY.dpr.floor .. dprCap]`), so a transient stall
-  can't strand the device at a permanently blurry resolution. `main.ts` re-applies each DPR change
-  to the renderer + composer; load-time fields (shadow-map size, water tessellation) are read once
-  at construction.
+- `render/quality.ts` — the picture level (low/med/high). **High is the default on every device** (Sunny, 2026-12-30). Never guess it from the
+  GPU's name: Brave hides it, which kept strong phones on the plainest picture. A phone that stays under 28fps at its lowest sharpness, loses its
+  graphics context or dies while starting takes one level less next flight; a level picked in Settings is only lowered by a crash. `?quality=` overrides.
+- `render/QualityTier.ts` — turns the level into scene complexity, fixed at load (shadows, tessellation, post-fx; phones on high skip MSAA:
+  `QUALITY.phoneHigh`). Render **resolution (DPR)** is the one lever that moves in flight, recompile-free: a frame-time watchdog steps it down under
+  sustained load and up when the screen's own pace is held. `main.ts` re-applies each change to the renderer + composer.
 - `render/FrameContext.ts` — a shared uniform bus (`uTime`, `uWind`, `uSunDir`, `uWash`). Every
   animated material grabs the **same `{ value }` references** in its `onBeforeCompile`,
   so one `update()` per frame propagates to all of them with no per-material plumbing.
@@ -376,8 +375,7 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
 
 - `render/fxSettings.ts` — the pilot's **off / low / high per visual effect** (Settings → Visual effects;
   tier default until they choose; `?fx=<id>:<level>` overrides for QA). Add an effect to `FX` and its row appears.
-  Every tier shows the realistic look now; `low` is most Android phones, so judge changes there too. A low-tier phone that stays
-  under 28fps (`QUALITY.struggleMs`) starts its next flight without `ground`, `trees` and `sheen`.
+  Every level shows the realistic look, so judge changes on `low` too.
 - Draw order saves fill: land has `renderOrder` 2 and the sky dome 1000 (on the far plane), so neither shades pixels something else covers.
   `GROUND.canopy` turns land beyond the planted trees into forest. HUD panels never use backdrop blur on touch devices (it is redone every frame).
 - `world/erosion.ts` — hydraulic erosion of the **drawn** terrain only. Sims keep reading `World.groundHeightAt`;
@@ -391,6 +389,10 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
   (`BRIDGE.valley`), and `terrain.ts` splits its grid finer around each site.
 - `World.prairieAt` / `world/prairie.ts` — southern SK is farmland: field ground, thinner trees, grain elevators. Look + tree cover
   only; `fuelAt` and heights ignore it.
+- **Mountain look:** rock comes from the slope of the whole mountainside (`MOUNTAIN.face`, `Biomes.surveyed`), then ribs drawn down the face in the shader; loose
+  stone below cliffs shares the paving channel of `cover` (`TALUS_SHARE`). `Game.fillShadows` lights the ground from the drawn sky at dusk (`DUSKLIGHT`): glow from the
+  sun's side, blue from the other; nothing in shadow goes black. Lakes mirror the land around them from eight skyline heights per vertex (`water/banks.ts`), not a second render;
+  the mirror is added as light, so never light it again. `aDepth` below 0 means dry land under an overhanging lake edge: draws nothing.
 - `meshes/groundSurface.ts` (fx `ground`) — height-blended splatting over tiles painted at load (`world/groundTiles.ts`:
   brush, bedrock). `meshes/foliageCards.ts` (fx `trees`) — alpha-tested branch cards with the cone trees' exact collision.
 

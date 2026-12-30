@@ -1,5 +1,6 @@
 import { FS, FW, UI, el } from '../ui/theme';
 import { makeButton } from '../ui/components/Button';
+import { makeIconButton } from '../ui/components/IconButton';
 import { openModal } from '../ui/components/Modal';
 import { sectionHeading } from '../ui/components/headers';
 import { PARTS, nextCost, type Part, type Savings } from '../roam/wallet';
@@ -16,10 +17,11 @@ export interface RoamHooks {
 
 /** Free roam's corner of the cockpit: money, the call on the radio or the job being flown, the stunt pot, and the workshop at a base. */
 export class RoamPanel {
-  private readonly cash = el('div', { fontSize: FS.title, fontWeight: FW.heavy, color: UI.menu, lineHeight: '1' });
   private readonly pot = el('div', { fontSize: FS.sm, fontWeight: FW.bold, color: UI.emberHi, marginTop: '5px' });
-  private readonly title = el('div', { fontSize: FS.sm, fontWeight: FW.bold, color: UI.text, marginTop: '8px', lineHeight: '1.25' });
-  private readonly step = el('div', { fontSize: FS.meta, color: UI.textCool, marginTop: '2px', lineHeight: '1.3' });
+  private readonly title = el('div', { fontSize: FS.md, fontWeight: FW.bold, color: UI.text, lineHeight: '1.25' });
+  private readonly step = el('div', { fontSize: FS.sm, color: UI.textCool, marginTop: '2px', lineHeight: '1.3' });
+  private readonly head = el('div', {});
+  private readonly far = el('div', {}); // how far, how long
   private readonly bar = el('div', { height: '3px', marginTop: '6px', background: UI.track, overflow: 'hidden' });
   private readonly fill = el('div', { height: '100%', background: UI.accent, transformOrigin: 'left center' });
   private readonly row = el('div', { display: 'flex', gap: '6px', marginTop: '7px', pointerEvents: 'auto' });
@@ -35,15 +37,18 @@ export class RoamPanel {
     if (e.code === 'KeyJ' && !e.repeat) this.hooks.accept();
   };
 
-  constructor(host: HTMLElement, root: HTMLElement, private readonly hooks: RoamHooks) {
-    this.cash.style.setProperty('font-variant-numeric', 'tabular-nums');
+  constructor(private readonly host: HTMLElement, private readonly cash: HTMLElement, root: HTMLElement, private readonly hooks: RoamHooks) {
+    cash.className = 'purse';
     this.take = makeButton({ label: 'Take it', size: 'sm', title: 'Take the job (J)', onClick: () => hooks.accept() });
-    this.drop = makeButton({ label: 'Drop job', size: 'sm', variant: 'secondary', onClick: () => hooks.drop() });
+    this.drop = makeIconButton({ glyph: '×', size: 32, title: 'Drop this job', onClick: () => hooks.drop() });
     this.shop = makeButton({ label: 'Workshop', size: 'sm', onClick: () => this.workshop() });
     this.bar.appendChild(this.fill);
-    this.row.append(this.take.el, this.drop.el, this.shop.el);
-    host.classList.add('show', 'slim');
-    host.replaceChildren(this.cash, this.pot, this.title, this.step, this.bar, this.row);
+    this.row.append(this.take.el, this.shop.el);
+    host.classList.add('slim', 'job');
+    this.far.className = 'far';
+    this.head.className = 'head';
+    this.head.append(this.title, this.drop.el);
+    host.replaceChildren(this.head, this.step, this.far, this.pot, this.bar, this.row);
     this.pop.append(this.popText, this.popSub);
     root.appendChild(this.pop);
     window.addEventListener('keydown', this.onKey);
@@ -54,16 +59,18 @@ export class RoamPanel {
     text(this.pot, s.pot > 0 ? `${s.running ?? 'Stunts'} ${dollars(s.pot)}${s.chain > 1 ? ` x${Math.min(s.chain, ROAM.stunts.comboMax)}` : ''}` : '');
     const { offer, job } = s;
     text(this.title, job?.title ?? offer?.title ?? '');
-    text(this.step, job ? `${job.step}\n${job.km.toFixed(1)} km · ${clock(job.left)}` : offer ? `${offer.km.toFixed(1)} km · ${dollars(offer.pay)}` : '');
-    this.step.style.whiteSpace = 'pre-line';
-    this.step.style.color = job && job.left < 20 ? UI.warn : UI.textCool;
+    text(this.step, job?.step ?? '');
+    text(this.far, job ? `${job.km.toFixed(1)} km   ${clock(job.left)}` : offer ? `${offer.km.toFixed(1)} km   ${dollars(offer.pay)}` : '');
+    this.far.style.color = job && job.left < 20 ? UI.warn : UI.text;
     const share = job ? job.hold : (offer?.left ?? 0);
     show(this.bar, share > 0);
     this.fill.style.transform = `scaleX(${Math.min(1, share).toFixed(3)})`;
     show(this.take.el, !!offer);
     show(this.drop.el, !!job);
-    show(this.shop.el, atBase && !offer);
-    show(this.row, !!offer || !!job || atBase);
+    show(this.shop.el, atBase && !offer && !job);
+    show(this.head, !!offer || !!job);
+    show(this.row, !!offer || (atBase && !job));
+    this.host.classList.toggle('show', !!offer || !!job || s.pot > 0 || atBase);
     if (!atBase) this.open?.close();
   }
 

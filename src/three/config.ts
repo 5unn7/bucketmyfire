@@ -1324,17 +1324,19 @@ export const QUALITY = {
     med: { name: 'med', dprCap: 2, shadows: true, shadowMapSize: 1024, waterSegments: 128, terrainSegments: 168, bloom: 1, msaa: 0, treeViewDist: 720, fill: 1.2 },
     high: { name: 'high', dprCap: 2, shadows: true, shadowMapSize: 2048, waterSegments: 160, terrainSegments: 208, bloom: 1, msaa: 4, treeViewDist: 860, fill: 1.2 },
   },
+  phoneHigh: { shadowMapSize: 1024, msaa: 0 }, // what the high picture gives up on a phone (its small pixels hide both)
   // Adaptive render-resolution watchdog (the only runtime lever — recompile-free).
   dpr: {
     floor: 1.0, // never render below this DPR (the pixelation guard); also capped by the device DPR
+    phoneStart: 1.5, // a phone starts here and climbs
     step: 0.25, // DPR nudge per adjustment — [1.0 .. 2.0] resolves in 4 steps
     upWindowSec: 4, // sustained headroom (EMA < upgradeMs) before stepping DPR back UP
   },
   downgradeMs: 22, // EMA frame-time (≈45fps) above which we're "over budget" → step DPR down
-  upgradeMs: 15, // EMA frame-time (≈66fps) below which there's headroom → step DPR up
+  upgradeMs: 17.6, // steady at a 60 Hz screen's own pace (16.7) → step DPR up; one level too many is taken back and never retried
   downgradeWindowSec: 2.5, // sustained over-budget time before stepping DPR down
-  struggleMs: 36, // a low-tier phone slower than this (≈28fps)…
-  struggleSec: 12, // …for this long flies with the plain ground and trees from the next flight on
+  struggleMs: 36, // a phone still slower than this (≈28fps) at its lowest sharpness…
+  struggleSec: 12, // …for this long takes one picture level less from the next flight on
   emaAlpha: 0.08, // smoothing on the frame-time average
 } as const;
 
@@ -1436,12 +1438,17 @@ export const MOUNTAIN = {
   shadeSteps: [45, 90, 150, 230, 340, 490, 700, 980, 1350, 1850], // how far along it to look for a higher ridge
   shadeTop: 2, // steepest ridge line stored (rise over run)
   shadeTree: 0.55, // brightness of trees planted in shadow
-  haze: 0.0002, // blue air per unit of distance at valley-floor height…
-  hazeThin: 0.0011, // …thinning this fast with height, so peaks stand clear above it
+  haze: 0.00029, // blue air per unit of distance at valley-floor height…
+  hazeThin: 0.0014, // …thinning this fast with height, so peaks stand clear above it
   fog: [7200, 9600], // the last of the land fades out over this range
   crag: [26, 11, 4.5], // height of the ribs and gullies on steep ground (units), big to small…
   cragWave: [150, 58, 23], // …and how far apart they are
   cragSlope: [0.4, 1.05], // slope where they start / stand full height
+  face: [0.95, 1.35], // slope of a whole mountainside where rock starts to show / is all there is
+  talus: [1.15, 1.6], // slope of the face above where loose stone starts / lies thick below it
+  openShade: 1.5, // light from the sky on ground the sun can't reach (a wall of rock across the valley sends some back too)
+  wallLight: 0.4, // how much of it reaches ground that leans away from the open sky
+  bank: { cobble: 0x8d877c, moss: 0x4a5234 }, // lakeshore stones; green creeping up a road bank
   cliff: [1.2, 1.7], // slope where forest gives way to bare rock / where nothing grows
   forest: 2.4, // spruce and fir stand this much closer than on the plains
   forestReach: { low: 900, med: 1100, high: 1200 }, // how far trees are drawn, per quality tier
@@ -1493,7 +1500,7 @@ export const CITY = {
     reach: 430, // kept within this of the helicopter
     minWidth: 3, // half-width of the narrowest street that gets cars
     speed: [8, 13],
-    paint: [0xd8d8d6, 0x1c1d20, 0x6f7378, 0x9ea3a8, 0x243a5e, 0x7c1f1c, 0xf0efe9, 0x33403a, 0xc9a227],
+    paint: [0xaeaeac, 0x1c1d20, 0x6f7378, 0x9ea3a8, 0x243a5e, 0x7c1f1c, 0xbcbbb6, 0x33403a, 0xc9a227],
   },
   streetTrees: 1.5, // broadleaf trees along the streets, against the firs of the parks and mountains
   deckRoad: 0x4a4b4d,
@@ -1516,7 +1523,7 @@ export const GROUND = {
   rockB: 0x75685c, // iron-stained granite
   lichen: 0xa5a68f, // pale crust on exposed tops
   sand: 0xa8926a,
-  snow: 0xe9eef5,
+  snow: 0xd3d9e2, // not pure white: bright snow in full sun would glare like a lamp
 } as const;
 
 // Southern Saskatchewan as farmland (world/prairie.ts, the field pass in groundSurface.ts, meshes/elevator.ts).
@@ -1687,6 +1694,15 @@ export const TOD_ARC = {
 } as const;
 
 // Realistic sky (sky/atmosphere.ts + PhysicalSky.ts, fx `sky`): Rayleigh, haze, smoke and ozone scattering.
+/** The light of a low sun's sky on the ground (Game.fillShadows). */
+export const DUSKLIGHT = {
+  tip: 0.75, // how far the sky's light leans toward the sunset
+  glow: 0.75, // how much of the lit side takes the glow's own colour
+  shade: 0.7, // and the far side the blue of the opposite sky
+  lift: 2.3, // brighter by this much: eyes and cameras open up as the sun goes
+  nightDrop: 0.75, // most of that is gone by nightfall
+} as const;
+
 export const SKY = {
   smoke: 4, // fire-season smoke in the air (0 = clean air: bluer sky, paler horizon)
   smokeScatter: 0.006, // per km at ground level, per unit of smoke
@@ -1802,6 +1818,7 @@ export const WATER = {
   foamStrength: 0.45, // MAX foam blend at the waterline (0..1) — shore stays watery, not a white rim
   depthRange: 7.0, // water depth (units) over which shallow→deep blends (gradual fade)
   foamWidth: 0.7, // shore band (units of depth) that foams — thin so it hugs the very edge
+  clearDepth: 2.2, // water depth where the bed is lost from sight, looking straight down
   waveAmp: 0.08, // vertical surface ripple amplitude (units) — tiny, keeps it reading flat
   waveScale: 0.12, // spatial frequency of the surface swell
   waveSpeed: 1.3, // swell scroll speed
