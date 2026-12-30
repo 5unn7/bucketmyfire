@@ -82,6 +82,12 @@ export class RoamMode {
     return cues;
   }
 
+  decline(): RoamCue[] {
+    const cues: RoamCue[] = [];
+    this.tell(this.jobs.decline(), cues);
+    return cues;
+  }
+
   drop(): RoamCue[] {
     const cues: RoamCue[] = [];
     this.tell(this.jobs.end('dropped'), cues);
@@ -125,6 +131,7 @@ export class RoamMode {
     for (const e of events) {
       if (e.is === 'offer') cues.push({ do: 'say', text: `${e.job.call} Pays ${dollars(e.job.pay)}.`, tone: 'info' });
       else if (e.is === 'ignite') cues.push({ do: 'ignite', x: e.x, z: e.z });
+      else if (e.is === 'declined') cues.push({ do: 'say', text: "Copy. We'll give that one to someone else.", tone: 'info' });
       else if (e.is === 'stop' && e.next.kind !== 'gate') cues.push({ do: 'say', text: `${e.next.label}.`, tone: 'info' });
       else if (e.is === 'stop' && e.job.stops[0] !== e.next) cues.push({ do: 'pop', text: e.next.label, good: true });
       else if (e.is === 'paid') {
