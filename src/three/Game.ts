@@ -2842,7 +2842,11 @@ export class Game {
         this.audio.playSquelch(c.tone);
       } else if (c.do === 'pop') this.roamPanel!.say(c.text, c.sub, c.good);
       else if (c.do === 'ignite') this.fireSystem.igniteAt(c.x, c.z, this.fireSystem.cellsFromU(ROAM.jobs.fireStart));
-      else saveSavings(this.roam!.savings);
+      else {
+        const flown = loadSavings().jobs;
+        saveSavings(this.roam!.savings);
+        if (this.roam!.savings.jobs > flown) void cloudAutoSave();
+      }
     }
   }
 
