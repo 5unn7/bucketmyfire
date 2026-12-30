@@ -128,12 +128,15 @@ Keep this layer Three-free: the ~1 MB game bundle must download **only** on a pl
 - **`src/hub.ts`** — the front-door controller `index.html` boots. A bare URL builds the
   glass-cockpit **marketing bento** (positioning hero over the *live* national fire data, an Open
   Skies play tile, the Map card, the "Wear the fight." merch banner, and a Fireline promo).
-  It **reuses the in-game home's component system** (`injectKitStyles` /
-  `injectHomeStyles` / `home/menus.ts` builders) so the front door and the in-game hub are one
-  visual language. Any `GAME_PARAMS` (`?m`,`autostart`,`qa`,`ffa`,`province`,`daily`,`editor`,`dev`,
+  It uses the kit + `injectHomeStyles` components, one visual language with the game. Any `GAME_PARAMS` (`?m`,`autostart`,`qa`,`ffa`,`province`,`daily`,`editor`,`dev`,
   `heliview`,`kit`,`tune`) hand straight off to `import('./three/main')`.
+- **One place to choose** (Sunny, 2026-12-30: "Dont change site, but only game page and selections", so leave the front page and other site pages alone;
+  then "Remove 8 mission. Lets just keep open world with random missions popping"). The Play page (`src/campaign/main.ts`, served at `/campaign/` and
+  `/open-skies/`; the site's nav calls it Campaign) offers the maps in `src/site/flights.ts` as free roam, the helicopter picker (`ui/home/heliGrid.ts`,
+  saved for every mode) and Open Skies. Helicopters open after `unlockJobs` radio jobs. There is **no in-game hub**: MENU returns to this page
+  (`goToMenu`). Only a shared shift asks for a callsign first (`bootNamed`). An old `?m=` link lands in free roam over Saskatchewan.
 - **Multi-page static site** (`vite.config.ts` `rollupOptions.input`): `index.html → src/hub.ts`,
-  `campaign/index.html → src/campaign/main.ts`, `open-skies/index.html → src/openskies/main.ts`,
+  `campaign/index.html → src/campaign/main.ts`, `open-skies/index.html → src/campaign/main.ts`,
   `fireline/index.html → src/halloffame/main.ts`, `fireline/story/index.html → src/halloffame/story.ts`. Plus the generated legal pages
   (`public/privacy.html`, `public/terms.html`, via `npm run build:legal`). Each page is light +
   crawlable and lazy-loads the game only on a play link.
@@ -192,7 +195,7 @@ main.ts (renderer + loop + QualityTier + Composer + campaign router)
        ├─ missions/ .......... scenario plumbing (types/scenario/runtime/director) + freeforall + factory/ + oracle; catalog assembles the 8 Saskatchewan missions
        ├─ livefire/ .......... CIFFC+CWFIS real-data layer (client/normalize/fields) + the Leaflet FireMap (shared with the front door)
        ├─ leaderboard/ ....... env-gated Supabase client (plain fetch) + cloudSave; Open Skies adds a realtime shared lobby
-       ├─ ui/ ................ HUD, home hub, onboarding/coach, leaderboard, profile/picker (the same builders the front door reuses)
+       ├─ ui/ ................ HUD, site panels (settings, fire map), onboarding/coach, leaderboard, profile/picker
        ├─ audio/ ............. HeliAudio (recorded rotor loop + procedural SFX)
        ├─ ChaseCamera.ts ..... trailing follow-cam with ground-clearance guard + free-look
        ├─ Input.ts ........... keyboard + touch merged behind read(): ControlState
@@ -435,8 +438,7 @@ RETRY rebuilds a Game in place, no full reload):
   score, re-enterable anytime, always boots in flight.
 - **`?solo=1`** — a PRIVATE round of the dispatch (no ghosts, no shared board) for a picked map.
 
-A nameless pilot hitting any of these deep links registers a callsign first (`bootNamed`) — it's what
-the board flies under. `missions/progress.ts` persists best score to localStorage.
+A nameless pilot opening a shared shift registers a callsign first (`bootNamed`): it's what the board flies under. `missions/progress.ts` persists best score to localStorage.
 
 **`missions/` is the shared scenario engine the province builds on.** A `MissionDef`
 (`missions/types.ts`) is **pure SCENARIO data** (seed + placements + win/lose; `config.ts` `MISSIONS`
@@ -447,7 +449,7 @@ a per-frame `MissionSignals` snapshot to `missions/MissionRuntime.ts` (latches o
 produces `MissionDef`s; `verify:campaign` + `verify:province` prove completability OFFLINE across
 seeds — never run the oracle on a phone. `missions/catalog.ts` exports `CAMPAIGN = allMissions()`:
 eight short missions in `maps/saskatchewan/missions.ts` (water, crew landings, low hovers, evacuation, backburn, a two-job
-finale), listed by `ui/missionList.ts` in the hub's Missions tab and on `/campaign/`. Place them by town id + unit offsets, never
+finale), listed by `ui/missionList.ts` on the Play page. Place them by town id + unit offsets, never
 coordinates, so they survive map changes. `verify:campaign` flies each with a human-paced pilot (`oracle.runPaced`) and also
 fails if doing nothing wins. Missions open strictly in order. NEXT and RETRY rebuild the Game in place, and a Game is
 built paused: `switchMission` must end in `begin()`. Never reuse a retired mission id (saves remember it, see `retireOldWins`). An unknown `?m=<id>` falls through to the province, so old bookmarks still land on a live game.

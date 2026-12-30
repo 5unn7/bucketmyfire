@@ -11,38 +11,27 @@ import { Composer } from './postfx/Composer';
 import { loadEnvironment, applyEnvironment } from './render/Environment';
 import { ENV, GRADE } from './config';
 import { shouldAutostart, defaultProfile } from './ui/Onboarding';
-import { HomeScreen } from './ui/home/HomeScreen';
 import { NewPilotScreen } from './ui/home/NewPilot';
-import { TitleScreen } from './ui/title/TitleScreen';
-import { CAMPAIGN, missionById } from './missions/catalog';
 import { buildFreeForAll, isFfaId } from './missions/freeforall';
 import { buildRoam, isRoamId } from './roam/buildRoam';
-import { buildProvince, isProvinceId } from './province/buildProvince';
+import { buildProvince } from './province/buildProvince';
 import { isOnboarded } from './province/career';
 import { HELI_MODELS } from './meshes/heliModels';
-import { coldStartSeen, hasNamedProfile } from './ui/profile';
+import { coldStartSeen, hasNamedProfile, type Profile } from './ui/profile';
 import { openLeaderboard } from './ui/Leaderboard';
 import { resetStaleStorage } from './storage/reset';
 import { installErrorBeacon } from './telemetry/errorBeacon';
 import { signalFirstFrame } from './splashSignal';
-import { showLoading, hideLoading } from './ui/LoadingOverlay';
 import { showBriefing } from './ui/Briefing';
 import { injectFonts } from './ui/fonts';
 import type { MissionDef } from './missions/types';
 import type { EndScreenHooks } from './HUD';
 
 /**
- * 3D entry point + campaign router. The home screen (the HomeScreen hub) is the DEFAULT landing for
- * RETURNING pilots (a saved callsign skips the title cinematic and lands on the hub); a brand-new
- * pilot still gets the cinematic TitleScreen → registration gate, which lands on the SAME hub once a
- * callsign is set. A mission runs only when the URL carries `?m=<id>`: picking a
- * mission, advancing (next), and retrying all navigate via `?m=` and reload, so a refresh resumes
- * the current mission with no Three.js teardown, while a fresh visit to the bare URL always lands
- * on the home screen (we deliberately do NOT persist a "resume into last mission" across sessions —
- * returning pilots see their record on the menu and pick from there).
+ * 3D entry point + router. Loaded only by a play link (src/hub.ts); choosing what to fly happens on the site's Play page
+ * (src/campaign/main.ts), and MENU goes back there. `?roam&region=<id>` flies free roam, `?province` / `?ffa` the shared shift.
  *
- * `?autostart` boots straight into the first mission (so the headless QA harness can drive
- * `window.__game`); `?m=<id>` deep-links a specific mission.
+ * `?autostart` boots straight into a shift, so the headless QA harness can drive `window.__game`.
  */
 const container = document.getElementById('game') as HTMLDivElement;
 
@@ -120,24 +109,12 @@ function routeMission(): void {
     return;
   }
 
-  // No `?m=` → TitleScreen is the first screen; PLAY mounts this hub. Returning pilot → HomeScreen;
-  // new pilot → the registration gate.
-  const openHome = (): void => {
-    new HomeScreen(container, CAMPAIGN);
-    // The hub is pure DOM with no render loop, so nothing else fires the cold-start splash teardown
-    // — without this the splash lingers over the ready hub until the 12s safety net. On a warm-cache
-    // reload (the in-game ☰ HOME nav) the splash paints straight into the ~1MB JS-parse stall, which
-    // freezes its CSS embers mid-rise — reading as a "broken" frozen spinner. Hand off to the painted
-    // hub after two frames, exactly like the TitleScreen reveal.
-    requestAnimationFrame(() => requestAnimationFrame(() => signalFirstFrame()));
-  };
-
   // Open Skies (?ffa): the endless FREE-FOR-ALL — the same daily-seeded Saskatchewan for everyone, fires
   // never stop, rack up a personal score. Bypasses the campaign router. No once-per-day lock (unlike the
   // daily): it's a sandbox you can re-enter anytime. Name-gated: a new pilot landing on this deep link
   // registers a callsign first (it's what the board flies under) — see bootNamed.
   if (params.has('ffa')) {
-    bootNamed(() => buildFreeForAll(new Date()));
+    bootNamed(() => buildFreeForAll(new Date()), true);
     return;
   }
 
@@ -151,30 +128,16 @@ function routeMission(): void {
   }
 
   if (params.has('province')) {
-    bootNamed(() => buildProvince(new Date(), params.get('region') ?? undefined));
+    bootNamed(() => buildProvince(new Date(), params.get('region') ?? undefined), params.get('solo') !== '1');
     return;
   }
 
-  // `?m=<id>` flies a mission (maps/<region>/missions.ts), name-gated like the open-world modes. Headless QA
-  // (`?autostart`) and links to missions that no longer exist boot the province, so they land on a live game.
-  const selectedId = params.get('m');
-  const selected = selectedId ? missionById(selectedId) : undefined;
-
-  if (selected) {
-    bootNamed(() => selected);
-  } else if (shouldAutostart() || selectedId) {
+  if (params.has('m')) {
+    location.replace('/?roam=1&region=saskatchewan'); // an old link to one of the retired missions
+  } else if (shouldAutostart()) {
     bootMission(buildProvince(new Date(), params.get('region') ?? undefined));
-  } else if (hasNamedProfile()) {
-    // Returning pilot (saved callsign) → straight to the HomeScreen hub, no title cinematic in the way.
-    // The home hub is the DEFAULT landing for everyone who's already played.
-    // Headless/deep-link (?m= / ?autostart / ?qa) bypasses this branch and boots the game directly.
-    openHome();
   } else {
-    // New pilot → the cinematic TitleScreen first; PLAY routes into the branded registration gate
-    // (NewPilotScreen), which lands on the SAME hub once a callsign is set.
-    new TitleScreen(container, CAMPAIGN, () => {
-      new NewPilotScreen(container, openHome);
-    });
+    location.replace(PLAY_PAGE); // nothing asked for: go and choose
   }
 }
 
@@ -224,31 +187,19 @@ function showFatalMessage(host: HTMLElement, title: string, body: string): void 
   signalFirstFrame(); // no canvas will render on this path — clear the splash so the message shows
 }
 
-/**
- * Navigate the campaign by URL, making the `m` deep-link param AUTHORITATIVE while preserving
- * incidental params (e.g. `qa`). Pass a mission id to boot it, or `null` to return to the menu.
- *
- * Why not a bare `location.reload()`: `routeMission()` reads `?m=<id>` with precedence over the
- * localStorage handoff, and a reload keeps the current URL — so when the game was opened via a
- * `?m=` deep link, the in-game MENU button (and NEXT) just re-booted the SAME mission and never
- * reached the menu / advanced. Rewriting the URL here fixes both. (`autostart` is also dropped on
- * the way to the menu so "menu" actually lands on the menu rather than auto-booting mission 0.)
- */
-function gotoCampaign(missionId: string | null): void {
-  const url = new URL(location.href);
-  url.searchParams.delete('daily'); // leaving Daily Burn → never carry ?daily into a campaign/menu nav
-  url.searchParams.delete('ffa'); // leaving Open Skies → never carry ?ffa into a campaign/menu nav
-  url.searchParams.delete('roam');
-  url.searchParams.delete('province'); // leaving the Living Province → never carry ?province into a campaign/menu nav
-  url.searchParams.delete('solo'); // a solo flag is per-session — never leak it onto the menu/home URL
-  url.searchParams.delete('region'); // drop the picked map too; the home/menu is map-agnostic
-  if (missionId) {
-    url.searchParams.set('m', missionId);
-  } else {
-    url.searchParams.delete('m');
-    url.searchParams.delete('autostart');
-  }
-  location.assign(url.toString());
+const PLAY_PAGE = '/campaign/';
+
+/** Leave the flight for the Play page. `replace`, so Back doesn't restart the flight. */
+function goToMenu(m: MissionDef): void {
+  location.replace(isRoamId(m.id) ? PLAY_PAGE : '/open-skies/');
+}
+
+/** The profile to fly with. */
+function pilot(): Profile {
+  const p = defaultProfile();
+  const heli = params.get('heli'); // QA: any airframe, unlocked or not
+  const map = params.get('region');
+  return { ...p, heliId: heli && HELI_MODELS[heli] ? heli : p.heliId, mapId: map || p.mapId };
 }
 
 /** Boot (or re-boot) Open Skies via `?ffa`, dropping any campaign params. A reload is fine here —
@@ -278,25 +229,12 @@ function gotoProvince(): void {
   location.assign(url.toString());
 }
 
-/**
- * Boot a live mode (Open Skies / Solo / province) but gate a NAMELESS new pilot behind the registration
- * screen first — you can't fly Open Skies or Solo without a callsign (it's what the leaderboard flies
- * under, and an un-named score posts as a generic "Pilot"). Reached on a DEEP LINK: opening
- * `?province` / `?province&solo=1` / `?ffa` directly (a shared/bookmarked link) skips the TitleScreen →
- * New Pilot flow that named users go through, so we re-assert it here. The mission is built via a thunk
- * AFTER registration so its daily seed reflects the actual boot moment. Headless/QA boots (?qa /
- * ?autostart) skip the gate so the verify:render harness still reaches the game unattended.
- */
-function bootNamed(make: () => MissionDef): void {
-  if (!hasNamedProfile() && !params.has('qa') && !params.has('autostart')) {
-    new NewPilotScreen(container, () => bootMission(make()));
-    // The New Pilot screen is pure DOM (no render loop), and on a deep link it mounts WITHOUT the
-    // TitleScreen that normally clears the cold-start splash — so hand the splash off here after two
-    // frames (the openHome pattern), else it lingers over the registration card until the 12s net.
-    requestAnimationFrame(() => requestAnimationFrame(() => signalFirstFrame()));
-    return;
-  }
-  bootMission(make());
+/** Boot a flight. A shared shift posts to the board, so a pilot without a callsign is asked for one first. */
+function bootNamed(make: () => MissionDef, shared = false): void {
+  if (!shared || hasNamedProfile()) return bootMission(make());
+  new NewPilotScreen(container, () => bootMission(make()));
+  // The callsign screen has no render loop to clear the cold-start splash.
+  requestAnimationFrame(() => requestAnimationFrame(() => signalFirstFrame()));
 }
 
 /**
@@ -349,8 +287,7 @@ function bootMission(mission: MissionDef): void {
 
 /** Build the renderer + Game + composer + render loop for `mission` and return the freshly built Game.
  *  Split out of `bootMission` so the pre-flight briefing can paint before this heavy synchronous work
- *  (World gen + terrain mesh + minimap) runs. The returned Game is the FIRST one built — RETRY/NEXT
- *  rebuild a new Game in place via `switchMission` below, which the render loop picks up live. */
+ *  (World gen + terrain mesh + minimap) runs. Every restart is a page reload. */
 function buildAndRunMission(mission: MissionDef): Game {
   // Tier FIRST: it decides whether the post-fx composer runs, which decides whether the renderer's own
   // MSAA backbuffer is worth paying for. With the composer on (med/high) the scene is drawn into the
@@ -429,13 +366,6 @@ function buildAndRunMission(mission: MissionDef): Game {
   // verify:render scoop→drop autopilot (a hard CI deploy gate). Real boots leave it on; the Game
   // gates it further to a new pilot's first campaign mission.
   const disableCoach = params.has('qa') || params.has('autostart');
-  // QA / dev: fly ANY airframe regardless of unlock progress with ?heli=<id> (bell-205a1 | bell-212 |
-  // uh-60), e.g. ?m=first-light&autostart&heli=uh-60. Unknown ids fall back to the saved default.
-  const heliOverride = params.get('heli');
-  // QA / dev: force the world MAP regardless of the saved pick with ?region=<id> (e.g.
-  // ?region=british-columbia). Unknown ids fall back to the default map (saskatchewan, now the
-  // true-shape rectangular playfield) inside World.getRegion, so a typo can't crash the boot.
-  const regionOverride = params.get('region');
   // QA / dev: force the Living Province ONBOARDING arc on (`?onboard=1`) or off (`?onboard=0`) regardless of
   // career.onboarded — so a dogfood can re-see (or skip) a new pilot's guided first shift without wiping
   // localStorage. Absent → the real rule (off under headless qa; else on until the pilot's first shift).
@@ -443,25 +373,16 @@ function buildAndRunMission(mission: MissionDef): Game {
   // Solo session (the map-pick "fly alone" path): `?solo=1` runs the province dispatch PRIVATELY — no
   // ghost pilots, no shared board. Read once and passed to every (re)built Game so a retry stays solo.
   const soloParam = params.get('solo') === '1' || isRoamId(mission.id); // free roam is private too
-  let profile = defaultProfile();
-  if (heliOverride && HELI_MODELS[heliOverride]) profile = { ...profile, heliId: heliOverride };
-  if (regionOverride) profile = { ...profile, mapId: regionOverride };
 
-  // The live Game. `let`, because RETRY and NEXT now rebuild it IN PLACE (no page reload): the
-  // renderer, composer, window listeners, and the render loop below are created ONCE and reused, and
-  // only the Game (scene graph + sims + HUD) is torn down and rebuilt. Every closure below reads
-  // `game` from this scope, so a reassignment is picked up transparently on the next frame.
-  let tBoot = performance.now(); // restarted by switchMission: the loading grace below is per mission
-  let game = buildGame(mission);
+  const tBoot = performance.now();
+  const game = buildGame(mission);
   let firstFrameLogged = false;
   let aroundLoaded = false; // the world waits, clock and all, behind the loading screen
-  let switching = false; // a RETRY/NEXT is being built
   let buildComplete = false; // deferred (lakes/rivers/roads) scene build — pumped a few ms/frame after first frame
-  let tBuilt = performance.now(); // also restarted by switchMission: how long the land around you may hold the loader
+  const tBuilt = performance.now(); // how long the land around you may hold the first frame
   if (params.has('qa')) console.log('[boot] Game constructed in', Math.round(tBuilt - tBoot), 'ms');
 
-  // Bloom post-process (B3) — fire/sun glow, render path chosen by tier at load. Re-aimed at the
-  // new scene/camera on each in-place switch via composer.setScene (see switchMission).
+  // Bloom post-process (B3) — fire/sun glow, render path chosen by tier at load.
   const composer = new Composer(renderer, game.scene, game.camera, tier);
 
   // Adaptive resolution: the watchdog scales DPR up/down within the device range under
@@ -475,12 +396,10 @@ function buildAndRunMission(mission: MissionDef): Game {
   // Image-based environment lighting (downloaded CC0 HDRI). Loaded + PMREM-prefiltered ONCE
   // (cached in the module), applied as `scene.environment` for specular reflections + soft ambient
   // on the heli body and lake water — the procedural sky dome stays the visible background. Gated
-  // OFF on the low tier. Re-applied to each new scene on the in-place mission switch below.
-  let envTex: THREE.Texture | null = null;
+  // OFF on the low tier.
   if (ENV.enabled && tier.current.name !== 'low') {
     void loadEnvironment(renderer).then((tex) => {
-      envTex = tex;
-      applyEnvironment(game.scene, tex); // the scene live at resolve time (first mission, or a later one)
+      applyEnvironment(game.scene, tex);
     });
   }
 
@@ -545,7 +464,6 @@ function buildAndRunMission(mission: MissionDef): Game {
       if (!aroundLoaded) {
         aroundLoaded = game.loadAround(40) || performance.now() - tBuilt > 9000; // never hold a slow phone for good
         if (!aroundLoaded) return;
-        hideLoading(); // a RETRY waits behind the loader; no-op otherwise
       }
       tier.sample(raw); // adaptive frame-time watchdog (scales DPR down under load, up under headroom)
       const t0 = performance.now();
@@ -595,7 +513,7 @@ function buildAndRunMission(mission: MissionDef): Game {
         : onboardParam === '0'
           ? false
           : !params.has('qa') && !isOnboarded();
-    const g = new Game(container, tier, m, profile, makeEndHooks(m), { skipColdStart, disableCoach, onboarding, solo: soloParam });
+    const g = new Game(container, tier, m, pilot(), makeEndHooks(m), { skipColdStart, disableCoach, onboarding, solo: soloParam });
     // Debug/QA hook: lets a test harness read flight/game/mission state. On in dev always; in a prod
     // build only when `?qa` is present — re-pointed so a switched-to mission stays inspectable.
     if (import.meta.env.DEV || params.has('qa')) {
@@ -604,90 +522,12 @@ function buildAndRunMission(mission: MissionDef): Game {
     return g;
   }
 
-  /** Switch missions WITHOUT a page reload: dispose the old Game (closes its audio context, detaches
-   *  its listeners + DOM overlays, frees its GPU resources), build the new one, re-aim the composer
-   *  at its scene/camera, and rewrite the `?m=` deep link so a refresh resumes the right mission. This
-   *  is the Phase-2 win — it removes a full bundle re-parse + renderer rebuild from every retry/advance. */
-  function switchMission(m: MissionDef, brief: boolean): void {
-    if (switching) return; // a double tap must not build two games
-    switching = true;
-    // Every Game is built PAUSED and stays so until begin(), so each switch has to call it: from the briefing's
-    // Fly button on a new mission, by itself on a retry. A switch that never does leaves a frozen picture.
-    let built: Game | null = null;
-    let flyNow = !brief;
-    let dismissBriefing: () => void = () => {};
-    const start = (): void => {
-      flyNow = true;
-      if (!built || !aroundLoaded) showLoading(); // tapped before the land is in: the loop hides it again
-      built?.begin();
-      dismissBriefing();
-    };
-    if (brief) dismissBriefing = showBriefing(container, m, defaultProfile().name, start);
-    else showLoading();
-    // Two frames so the briefing or loader paints before the constructor blocks the thread.
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        game.dispose();
-        game = built = buildGame(m);
-        buildComplete = false; // the new Game has its own deferred queue to pump
-        aroundLoaded = false; // and its own land to load before the first frame
-        tBoot = tBuilt = performance.now();
-        composer.setScene(game.scene, game.camera);
-        applyEnvironment(game.scene, envTex); // re-point the cached env map at the freshly built scene
-        const url = new URL(location.href);
-        url.searchParams.delete('daily'); // a campaign switch never carries a stale ?daily
-        url.searchParams.set('m', m.id);
-        history.replaceState(null, '', url.toString());
-        switching = false;
-        if (flyNow) game.begin();
-      }),
-    );
-  }
-
-  // Dev/QA hook (gated exactly like __game): drive an in-place mission switch headlessly, e.g.
-  // `window.__switchMission('three-towns', true)` (true = with its briefing, as NEXT does), so the dispose→rebuild path can be exercised without
-  // playing a mission to its end screen. Never present in a normal player's prod bundle.
-  if (import.meta.env.DEV || params.has('qa')) {
-    (window as unknown as Record<string, unknown>).__switchMission = (id: string, brief = false): void =>
-      switchMission(missionById(id) ?? mission, brief);
-  }
-
-  /** End-banner + in-game buttons. RETRY and NEXT rebuild in place (instant — no reload); MENU still
-   *  navigates back to the home screen via a reload (it crosses into the TitleScreen's own renderer). */
+  /** End-banner + in-game buttons. A shift starts over with a reload; free roam never ends, so it only uses MENU. */
   function makeEndHooks(m: MissionDef): EndScreenHooks {
-    // Open Skies (free-for-all): the run is endless, so the end screen is only ever reached by a CRASH.
-    // RETRY restarts a fresh Open Skies (recovers from the wreck); MENU returns to the hub; the board is
-    // this session's per-day FFA board. No campaign NEXT.
-    if (isFfaId(m.id)) {
-      return {
-        hasNext: false,
-        onNext: () => gotoCampaign(null),
-        onRetry: () => gotoFfa(), // restart the free-for-all
-        onMenu: () => gotoCampaign(null),
-        onLeaderboard: () => openLeaderboard([...CAMPAIGN, m], m.id),
-      };
-    }
-    // Living Province: the end screen is reached when the province is overrun (stood down). RETRY re-opens
-    // a fresh shift on today's province; MENU returns to the hub; the board is this province's per-day board.
-    if (isProvinceId(m.id)) {
-      return {
-        hasNext: false,
-        onNext: () => gotoCampaign(null),
-        onRetry: () => gotoProvince(), // fly the province again after a stand-down
-        onMenu: () => gotoCampaign(null),
-        onLeaderboard: () => openLeaderboard([...CAMPAIGN, m], m.id),
-      };
-    }
-    // Advance stays within the SAME map (each map owns its own campaign), so per-map indices are honoured.
-    const next = CAMPAIGN.find((c) => (c.map ?? '') === (m.map ?? '') && c.index === m.index + 1);
     return {
-      hasNext: !!next,
-      onNext: () => {
-        if (next) switchMission(next, true); // in-place advance, briefing first
-      },
-      onRetry: () => switchMission(m, false), // in-place restart, straight back into flight
-      onMenu: () => gotoCampaign(null), // drop ?m= (+ autostart) so the router lands on the home screen
-      onLeaderboard: () => openLeaderboard(CAMPAIGN, m.id),
+      onRetry: isFfaId(m.id) ? gotoFfa : gotoProvince,
+      onMenu: () => goToMenu(m),
+      onLeaderboard: () => openLeaderboard([m], m.id),
     };
   }
 

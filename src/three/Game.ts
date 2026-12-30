@@ -86,8 +86,8 @@ import { FuelSim } from './sim/FuelSim';
 import { HealthSim } from './sim/HealthSim';
 import { MissionRuntime } from './missions/MissionRuntime';
 import { MissionDirector } from './missions/MissionDirector';
-import { recordWin, recordScore, getProgress } from './missions/progress';
-import { newlyUnlockedHelis, markColdStartSeen } from './ui/profile';
+import { recordWin, recordScore } from './missions/progress';
+import { markColdStartSeen } from './ui/profile';
 import { submitScore, getClientId } from './leaderboard/client';
 import type { OpenSkiesNet, DouseEvent } from './net/openSkies';
 import type { RemotePilots } from './net/RemotePilots';
@@ -334,9 +334,6 @@ export class Game {
   private hazeCount = 0;
 
   private readonly pilotName?: string; // callsign from onboarding (display only)
-  // Aircraft whose campaign gate this win just crossed — computed once at latchOutcome, shown on the
-  // end screen as a "NEW AIRCRAFT UNLOCKED" callout. Empty on a loss / replay / non-threshold win.
-  private newlyUnlocked: { name: string; tagline: string }[] = [];
   private readonly mapId?: string; // selected map id (v1: nominal — one playable map)
   private readonly heliId?: string; // selected helicopter id (v1: nominal — one playable heli)
   private capacity: number; // this heli's bucket capacity (litres) — from HELI_CLASSES
@@ -2510,8 +2507,6 @@ export class Game {
               cause: this.lost ? this.failCause() : undefined, // drives the blunt cause-aware loss sub-line
             }
           : undefined,
-      // Aircraft just unlocked by this win → the end screen's celebratory callout (empty otherwise).
-      unlocked: this.won && this.newlyUnlocked.length ? this.newlyUnlocked : undefined,
     });
 
     // --- Audio: constant rotor drone whose blade-slap swells with effort, plus
@@ -3043,13 +3038,7 @@ export class Game {
     this.lost = this.runtime.state === 'lost';
     this.finalScore = this.runtime.score;
     if (this.won) {
-      // Heli unlocks gate on the COUNT of cleared missions, so sample it either side of recording the
-      // win: an airframe whose `unlockAfter` lands in that gap just opened → celebrate it on the end
-      // screen. (recordWin only grows the count on a FIRST clear, so a replay announces nothing.)
-      const clearedBefore = getProgress().completed.length;
       recordWin(this.mission.id, this.finalScore, this.runtime.completion());
-      const clearedAfter = getProgress().completed.length;
-      this.newlyUnlocked = newlyUnlockedHelis(clearedBefore, clearedAfter).map((h) => ({ name: h.name, tagline: h.tagline }));
       // Global leaderboard (optional): fire-and-forget — submitScore never throws and no-ops
       // when Supabase isn't configured, so the win flow is unaffected if the network/board is down.
       void submitScore({

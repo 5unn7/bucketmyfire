@@ -1,9 +1,6 @@
 /**
- * NewPilotScreen — the first-run registration gate, rebuilt in the warm "dispatch" register that the
- * Home hub uses (the `.bmf-app` stylesheet) instead of the old cyan wizard. A new pilot MUST name a
- * callsign (mandatory — there is no skip) plus an optional cloud-save email, then drops straight onto
- * the Home hub — the same place returning pilots land. Aircraft / Map are chosen later from the rail,
- * so onboarding and the returning-pilot flow are one consistent surface.
+ * NewPilotScreen — asks a pilot for a callsign (required) and an email for cloud save (optional), then runs `onReady`.
+ * It comes up before a shared shift, or right after a newcomer's first win; never before the first flight.
  *
  * Brand law (DESIGN.md → Two registers): this is a menu surface, so focus/accent are EMBER (the
  * fight), never cockpit cyan. Single-viewport, no page scroll: one centred card that fits a phone.
@@ -13,7 +10,7 @@ import { validateCallsign, MAX_CALLSIGN } from '../callsign';
 import { isNameTaken, getClientId } from '../../leaderboard/client';
 import { isValidEmail, isConfigured, saveToCloud } from '../../leaderboard/cloudSave';
 import { openCloudSave } from '../CloudSave';
-import { loadProfile, saveProfile, findItem, firstAvailable, isHeliUnlocked, missionsCleared, MAPS, HELIS } from '../profile';
+import { loadProfile, saveProfile, findItem, firstAvailable, isHeliUnlocked, defaultHeli, missionsCleared, MAPS, HELIS } from '../profile';
 import { injectHomeStyles, spawnEmbers } from './styles';
 import { DEFS, FLAME, HELMET, ic } from './icons';
 
@@ -25,12 +22,14 @@ export class NewPilotScreen {
   private readonly cta: HTMLButtonElement;
   private busy = false;
 
-  /** @param onReady called once a valid callsign is saved — main.ts opens the Home hub. */
+  /** @param onReady called once a valid callsign is saved — main.ts carries on with the flight. */
   constructor(parent: HTMLElement, private onReady: () => void) {
     injectHomeStyles();
     this.root = document.createElement('div');
     this.root.className = 'bmf-app newpilot';
     this.root.innerHTML = DEFS + this.markup();
+    this.root.style.zIndex = '70'; // it can open over a finished mission
+    for (const type of ['keydown', 'keyup'] as const) this.root.addEventListener(type, (e) => e.stopPropagation()); // typing must not fly
     parent.appendChild(this.root);
 
     const embers = this.root.querySelector<HTMLElement>('.embers');
@@ -141,7 +140,7 @@ export class NewPilotScreen {
     this.root.querySelector('#np-load')?.addEventListener('click', () => openCloudSave());
   }
 
-  /** Persist the callsign (+ optional cloud link), then hand off to the Home hub. */
+  /** Persist the callsign (+ optional cloud link), then hand back. */
   private async submit(): Promise<void> {
     if (this.busy) return;
     const res = validateCallsign(this.nameInput.value);
@@ -187,7 +186,7 @@ export class NewPilotScreen {
     saveProfile({
       name,
       mapId: savedMap?.available ? savedMap.id : firstAvailable(MAPS).id,
-      heliId: savedHeli && isHeliUnlocked(savedHeli, cleared) ? savedHeli.id : firstAvailable(HELIS).id,
+      heliId: savedHeli && isHeliUnlocked(savedHeli, cleared) ? savedHeli.id : defaultHeli(),
     });
   }
 

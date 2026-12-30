@@ -1,9 +1,6 @@
 /**
- * The flame-mark ember loader — the ONE source of truth for the brand spinner, shared by BOTH:
- *   1. the cold-start splash (`#bmf-splash` in index.html), injected by the `bmf-splash` Vite plugin
- *      in `vite.config.ts` at serve+build time, and
- *   2. the in-app `LoadingOverlay` (`#bmf-loader`), which imports it at runtime for in-place mission
- *      switches (RETRY / NEXT).
+ * The flame-mark ember loader — the ONE source of truth for the brand spinner, used by the cold-start splash
+ * (`#bmf-splash` in index.html), which the `bmf-splash` Vite plugin in `vite.config.ts` injects at serve+build time.
  *
  * Why a shared module instead of two hand-kept copies: the two used to be "kept in sync by hand", which
  * drifted. More importantly, the splash's old keyframes were named `bmf-rise` / `bmf-glow` — and the

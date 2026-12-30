@@ -83,19 +83,12 @@ export interface HudState {
     // doesn't read "the fire won"). Set on a loss; ignored on a win. 'fire' is the catch-all.
     cause?: 'tree' | 'building' | 'impact' | 'airframe' | 'bridge' | 'fuel' | 'casualty' | 'timeout' | 'structures' | 'fire';
   };
-  // Aircraft whose campaign gate this WIN just crossed — drives the end-screen "NEW AIRCRAFT
-  // UNLOCKED" callout (the progression payoff, otherwise invisible until the menu). Empty/undefined
-  // when nothing new opened (a loss, a replay, or a mission that doesn't cross a threshold).
-  unlocked?: { name: string; tagline: string }[];
 }
 
-/** Campaign end-banner callbacks (set by Game from main's mission router). */
+/** What the end screen's buttons do (set by main.ts). */
 export interface EndScreenHooks {
-  hasNext: boolean; // is there a next mission to advance to?
-  onNext(): void; // ▶ Next mission
-  onMenu(): void; // ◂ Mission menu
-  onRetry(): void; // ↻ Retry this mission
-  noRetry?: boolean; // suppress the RETRY button entirely (Daily Burn — one play per day, no replay)
+  onMenu(): void; // back to the Play page
+  onRetry(): void; // ↻ a fresh shift
   onLeaderboard?(): void; // 🏆 open the global leaderboard on this mission
 }
 
