@@ -38,6 +38,13 @@ export function jobLand(w: World, city: CityData | null, solids: CitySolids | nu
     }),
     roads: w.roads.filter((r) => r.name && r.pts.length > 2),
     roofs,
+    peak: w.hasSnow ? ROAM.stunts.peakLevel : ROAM.stunts.hillLevel,
+    outback: !w.hasSnow,
+    prairie: (x, z) => w.prairieAt(x, z),
+    shore: (x, z) => {
+      const lake = w.raster && w.raster.shore(x, z) < 45 ? w.raster.nearLake(x, z) : null;
+      return lake && (lake.name || 'water');
+    },
     steep: (x, z) => w.slopeAt(x, z),
     groundAt: (x, z) => Math.max(w.groundHeightAt(x, z), solids ? solids.top(x, z, 9) : -Infinity),
     // Room for the rotor too: no more than a stray tree's chance of anything growing within reach of the blades.

@@ -750,11 +750,11 @@ export class Game {
       const [loadLand, loadTown] = this.streamers;
       if (city) {
         const blocks = createCity(this.world, city, this.solids, this.scene, this.frame);
-        this.traffic = createCityTraffic(this.world, city, this.scene, this.frame, CITY.traffic.cars[tier.current.name]);
         this.nearby.push({ stream: blocks, first: STREAMED.firstLook });
         this.streamers.push((ms) => blocks.update(eye().x, eye().z, ms));
         this.deferredBuild.push(this.streamers[this.streamers.length - 1]);
       }
+      if (city || mission.roam) this.traffic = createCityTraffic(this.world, city ?? { buildings: [], decks: [] }, this.scene, this.frame, CITY.traffic.cars[tier.current.name]);
       this.deferredBuild.push(loadLand, () => {
         for (const o of landmarks) o.visible = true;
         return true;

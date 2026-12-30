@@ -27,6 +27,14 @@ export interface Job {
   limit: number; // s
 }
 
+interface Rescue {
+  x: number;
+  y?: number;
+  z: number;
+  title: string;
+  call: string;
+}
+
 export interface Place {
   name: string;
   x: number;
@@ -43,6 +51,10 @@ export interface JobLand {
   groundAt(x: number, z: number): number;
   landable(x: number, z: number): boolean; // dry, level enough for the skids, and clear of traffic
   steep?(x: number, z: number): number; // slope of the ground
+  peak?: number; // ground above this is a summit
+  outback?: boolean; // a map of lakes, bush and farms rather than mountains: calls come from out there too
+  prairie?(x: number, z: number): number; // 0..1 farmland
+  shore?(x: number, z: number): string | null; // the lake or river this is right beside ('water' if it has no name), else null
   burnable(x: number, z: number): boolean;
   waterNear(x: number, z: number): boolean; // enough to scoop, within reach
   inside(x: number, z: number): boolean;
@@ -229,7 +241,8 @@ export class JobBoard {
 
   /** Someone hurt on a summit or a highway, and the nearest base to take them to. */
   private medevac(f: { x: number; z: number }): Job | null {
-    const from: { x: number; y?: number; z: number; title: string; call: string } | null = this.rooftop(f) ?? (this.rng() < 0.5 ? (this.summit(f) ?? this.roadside(f)) : (this.roadside(f) ?? this.summit(f)));
+    const wild = (): Rescue | null => (this.land.outback && this.rng() < 0.75 ? this.outback(f) : null) ?? this.summit(f);
+    const from: Rescue | null = this.rooftop(f) ?? (this.rng() < (this.land.outback ? 0.7 : 0.5) ? (wild() ?? this.roadside(f)) : (this.roadside(f) ?? wild()));
     if (!from) return null;
     const to = this.place(from, 200, true);
     if (!to) return null;
@@ -248,6 +261,30 @@ export class JobBoard {
     return { ...r, title: 'Rooftop rescue', call: `Worker hurt on a tower roof, near ${this.nearest(r)}. The lifts are out.` };
   }
 
+  /** Somebody hurt where no road goes: a lakeshore, a farm, a camp in the bush. */
+  private outback(f: { x: number; z: number }): Rescue | null {
+    const wanted = this.rng() < 0.6; // most of them by the water
+    for (let i = 0; i < 80; i++) {
+      const p = this.spot(f, J.near, J.far * 0.7);
+      const lake = this.land.shore?.(p.x, p.z);
+      if (i < 50 && !!lake !== wanted) continue;
+      if (!this.land.inside(p.x, p.z) || (this.land.steep?.(p.x, p.z) ?? 0) > 0.25 || !this.land.landable(p.x, p.z)) continue;
+      const near = this.nearest(p);
+      const who = this.rng();
+      if ((this.land.prairie?.(p.x, p.z) ?? 0) > 0.6 && !lake) return { ...p, title: `Farmer hurt near ${near}`, call: `Farm accident in a field near ${near}. The ambulance is an hour out.` };
+      if (lake) {
+        const where = lake === 'water' ? `the shore near ${near}` : lake;
+        return who < 0.5
+          ? { ...p, title: `Canoeist hurt near ${near}`, call: `Canoeist hurt on ${where}. No road in, you're the ride out.` }
+          : { ...p, title: `Angler hurt near ${near}`, call: `Angler down at a fishing camp on ${where}. Bring them out.` };
+      }
+      return who < 0.5
+        ? { ...p, title: `Trapper hurt near ${near}`, call: `Trapper hurt in the bush near ${near}. There's a clearing to set down in.` }
+        : { ...p, title: `Camp worker hurt near ${near}`, call: `Worker hurt at a bush camp near ${near}. No road in.` };
+    }
+    return null;
+  }
+
   private summit(f: { x: number; z: number }): { x: number; z: number; title: string; call: string } | null {
     for (let i = 0; i < 10; i++) {
       let p = this.spot(f, J.near, J.far * 0.7);
@@ -263,11 +300,12 @@ export class JobBoard {
         else p = best;
         if (far(p, f) > J.far) break;
       }
-      if (h < ROAM.stunts.peakLevel || far(p, f) > J.far || !this.land.inside(p.x, p.z)) continue;
+      if (h < (this.land.peak ?? ROAM.stunts.peakLevel) || far(p, f) > J.far || !this.land.inside(p.x, p.z)) continue;
       // The very top can be a knife edge: take the nearest shoulder there is room to stand on.
       const ledge = [0, 9, 18, 28].flatMap((r) => Array.from({ length: r ? 8 : 1 }, (_, a) => ({ x: p.x + Math.cos((a * Math.PI) / 4) * r, z: p.z + Math.sin((a * Math.PI) / 4) * r }))).find((q) => this.land.landable(q.x, q.z));
       if (!ledge) continue;
       const near = this.nearest(p);
+      if (this.land.outback) return { ...ledge, title: `Hiker hurt above ${near}`, call: `Hiker hurt on a hilltop above ${near}. No trail an ambulance can use.` };
       return { ...ledge, title: `Climber down above ${near}`, call: `Injured climber on a summit above ${near}. Only a helicopter gets there.` };
     }
     return null;
@@ -329,7 +367,7 @@ export class JobBoard {
     }
     // No climb between gates may be steeper than the aircraft can fly at speed.
     for (let i = stops.length - 2; i >= 0; i--) stops[i].y = Math.max(stops[i].y!, stops[i + 1].y! - J.gateStep * 0.22);
-    return { kind: 'race', title: 'Time trial', call: `Time trial: ${J.gates} gates down the valley ahead. Beat the clock.`, stops, pay: this.price('race', f, stops), limit: Math.round((J.gateStep * J.gates) / J.racePace) + 14 };
+    return { kind: 'race', title: 'Time trial', call: `Time trial: ${J.gates} gates ${this.land.outback ? 'low across the country' : 'down the valley'} ahead. Beat the clock.`, stops, pay: this.price('race', f, stops), limit: Math.round((J.gateStep * J.gates) / J.racePace) + 14 };
   }
 
   /** Highest ground along one step from `p` on heading `a`. */

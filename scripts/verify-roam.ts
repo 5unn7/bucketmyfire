@@ -65,6 +65,10 @@ for (const id of ROAM_MAPS) {
     if (t > job.limit) bad.push(`${job.title}: ${t.toFixed(0)} s to fly, ${job.limit} s allowed`);
     if (job.pay < 500 || job.pay > 6000) bad.push(`${job.title}: pays ${job.pay}`);
   }
+  if (land.outback) {
+    const calls = new Set(jobs.filter((j) => j.job.kind === 'medevac').map((j) => j.job.title.split(' near ')[0].split(' above ')[0].split(' on ')[0]));
+    check(calls.size >= 5, `rescues from all over: ${[...calls].join(', ')}`);
+  }
   // Road rescues wait beside the road: a landing mark in the traffic is no place to set down.
   const rescues = jobs.filter((j) => /^Crash on/.test(j.job.title)).map((j) => j.job.stops[0]);
   const off = (p: { x: number; z: number }): number => {
