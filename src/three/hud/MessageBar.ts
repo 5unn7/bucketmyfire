@@ -191,8 +191,7 @@ export class MessageBar {
     this.tagEl.style.display = tag ? '' : 'none';
     this.tagEl.style.color = color;
     this.textEl.textContent = text;
-    this.root.style.borderLeftColor = color;
-    this.root.style.boxShadow = glow ? `0 0 12px ${color}66, ${UI.shadow}` : UI.shadow;
+    this.root.style.boxShadow = glow ? `0 0 12px ${color}66` : 'none';
     this.root.style.display = 'flex';
     void this.root.offsetWidth; // force a reflow so the fade-in runs from opacity 0
     this.root.style.opacity = '1';

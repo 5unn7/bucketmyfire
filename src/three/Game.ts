@@ -1243,6 +1243,7 @@ export class Game {
     const utilRow = div({ display: 'flex', alignItems: 'center', gap: 'var(--bmf-gap)' });
     utilRow.append(this.buildMuteButton(), this.input.helpButton);
     this.hud.mountUnderRadar(utilRow);
+    this.input.mountReadouts(this.hud.speed.el, this.hud.height.el);
     // C5: hand the radar the live fire field so it shades the burnt area (and the live front).
     this.hud.setBurnField(this.fireSystem.fieldView());
     if (savings) this.startRoam(savings);

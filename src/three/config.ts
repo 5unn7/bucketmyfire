@@ -1324,17 +1324,19 @@ export const QUALITY = {
     med: { name: 'med', dprCap: 2, shadows: true, shadowMapSize: 1024, waterSegments: 128, terrainSegments: 168, bloom: 1, msaa: 0, treeViewDist: 720, fill: 1.2 },
     high: { name: 'high', dprCap: 2, shadows: true, shadowMapSize: 2048, waterSegments: 160, terrainSegments: 208, bloom: 1, msaa: 4, treeViewDist: 860, fill: 1.2 },
   },
+  phoneHigh: { shadowMapSize: 1024, msaa: 0 }, // what the high picture gives up on a phone (its small pixels hide both)
   // Adaptive render-resolution watchdog (the only runtime lever — recompile-free).
   dpr: {
     floor: 1.0, // never render below this DPR (the pixelation guard); also capped by the device DPR
+    phoneStart: 1.5, // a phone starts here and climbs
     step: 0.25, // DPR nudge per adjustment — [1.0 .. 2.0] resolves in 4 steps
     upWindowSec: 4, // sustained headroom (EMA < upgradeMs) before stepping DPR back UP
   },
   downgradeMs: 22, // EMA frame-time (≈45fps) above which we're "over budget" → step DPR down
-  upgradeMs: 15, // EMA frame-time (≈66fps) below which there's headroom → step DPR up
+  upgradeMs: 17.6, // steady at a 60 Hz screen's own pace (16.7) → step DPR up; one level too many is taken back and never retried
   downgradeWindowSec: 2.5, // sustained over-budget time before stepping DPR down
-  struggleMs: 36, // a low-tier phone slower than this (≈28fps)…
-  struggleSec: 12, // …for this long flies with the plain ground and trees from the next flight on
+  struggleMs: 36, // a phone still slower than this (≈28fps) at its lowest sharpness…
+  struggleSec: 12, // …for this long takes one picture level less from the next flight on
   emaAlpha: 0.08, // smoothing on the frame-time average
 } as const;
 

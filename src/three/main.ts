@@ -4,6 +4,7 @@ import { Game } from './Game';
 import { FramePacer } from './render/framePacer';
 import { FrameReadout } from './render/frameReadout';
 import { QualityTier } from './render/QualityTier';
+import { lowerQuality } from './render/quality';
 import { Composer } from './postfx/Composer';
 import { loadEnvironment, applyEnvironment } from './render/Environment';
 import { ENV, GRADE } from './config';
@@ -392,6 +393,7 @@ function buildAndRunMission(mission: MissionDef): Game {
     (e) => {
       e.preventDefault();
       renderer.setAnimationLoop(null);
+      lowerQuality('crash'); // come back with a lighter picture
       showFatalMessage(
         container,
         'Graphics paused',

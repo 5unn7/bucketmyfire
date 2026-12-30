@@ -18,7 +18,7 @@
 
 import type { TrackerItem, CommsSpeaker, CommsUrgency, MissionDef } from './missions/types';
 import type { FireFieldView } from './sim/FireSystem';
-import { UI, FS, FW, R, el, makeCanvas, clamp01, prefersReducedMotion } from './ui/theme';
+import { UI, FS, FW, R, el, clamp01, prefersReducedMotion } from './ui/theme';
 import { onLayout, type LayoutState } from './ui/layout';
 import { ic } from './ui/home/icons';
 import { injectHudStyles } from './hud/styles';
@@ -41,15 +41,7 @@ export type { HudState, EndScreenHooks, MapLabels };
 // breakpoints — so this class only builds the DOM, writes per-frame state, and re-sizes the one canvas
 // (the radar) that genuinely needs JS pixels via `onLayout` (layout.ts).
 
-const TAPE_W = 78; // jet tape canvas width
-const TAPE_H = 188; // jet tape canvas height (the scrolling window)
-const LOW_AGL_FT = 250; // altimeter reads LOW (red) below this AGL in feet
 const CAUTION_EXPAND_MS = 4500; // a raised caution shows its full message this long, then minimizes to the ⚠ chip
-
-// The cockpit instrument face (JetBrains Mono) — one source via theme.ts; used by the flight tapes +
-// radar text below. (The pre-flight DISPATCH SLIP that also used it now lives in ui/Briefing.ts, so it
-// can paint instantly before the World/HUD are built — see main.ts bootMission.)
-const MONO = UI.fontMono;
 
 // The GPWS-style hazard-caption flash keyframe (`bmf-alert-pulse`) now lives in the injected `.bmf-hud`
 // stylesheet (hud/styles.ts); reduced-motion users still get a steady caption (HUD.setAlert skips the
@@ -74,6 +66,7 @@ export class HUD {
   private readonly crewPod: Pod; // crew aboard count (delivery/evac missions only — hidden otherwise)
   private readonly compassPod: Pod; // heading in degrees (replaces the scrolling heading tape)
   private readonly windPod: Pod; // wind speed in knots + a heading-relative direction arrow
+  private readonly purse = el('div', {}); // free roam's money, at the end of the top bar
   private menuCell?: HTMLDivElement; // ☰ tucked at the head of the strip (campaign only)
   private roam: RoamPanel | null = null;
   private readonly objPanel: HTMLDivElement; // campaign objective checklist (hidden in sandbox)
@@ -116,11 +109,9 @@ export class HUD {
   private readonly alertEl: HTMLDivElement; // big centred GPWS-style caption (SINK RATE / PULL UP / TERRAIN)
   private alertText: string | null = null; // current caption (idempotent guard — never re-trigger the same one)
 
-  // Fighter-jet scrolling tapes (canvas): airspeed left of the heli, altitude right. Only the 2D contexts
-  // are kept — the canvases are placed + scaled by CSS (`.tape.spd` / `.tape.alt`), so there's no element
-  // ref to hold. The backing stores are fixed-size (TAPE_W × TAPE_H); CSS only transforms the display.
-  private readonly spdCtx: CanvasRenderingContext2D;
-  private readonly altCtx: CanvasRenderingContext2D;
+  /** Speed and height. Game hands them to Input, which stands them beside the hand that changes them. */
+  readonly speed = new Readout('kt', 'spd');
+  readonly height = new Readout('ft', 'alt');
 
   private readonly pilotName?: string; // callsign from onboarding — personalizes the radio comms + briefing
 
@@ -226,7 +217,6 @@ export class HUD {
     this.spine.className = 'strip';
     if (end) {
       this.menuCell = makeMenuCell(end.onMenu);
-      this.spine.appendChild(this.menuCell);
     }
     // Resource gauges (water / airframe / fuel / threat) carry a thin animated fill BAR at the cell's
     // base — the glanceable "how full / how healthy" cue the bare number didn't convey. Count + units
@@ -252,7 +242,11 @@ export class HUD {
     setPodHidden(this.threatPod, true); // hidden until there are structures to defend
     setPodHidden(this.crewPod, true); // hidden until a crew-transport mission supplies a count
     setPodHidden(this.compassPod, true); // #10 density: numeric heading is redundant with the heading-up radar — parked hidden (flip to false to restore)
-    leftCol.appendChild(this.spine);
+    const bar = el('div', {});
+    bar.className = 'topbar';
+    if (this.menuCell) bar.appendChild(this.menuCell);
+    bar.append(this.spine, this.purse);
+    leftCol.appendChild(bar);
 
     // Caution annunciator — a persistent amber heads-up directly under the strip. Hidden until raised
     // (setCaution); it pops with its full message, then minimizes to a ⚠ chip that stays put. The ⚠ glyph
@@ -305,19 +299,6 @@ export class HUD {
     leftCol.appendChild(this.crewBar);
 
     // (leftCol is placed into the grid below, once the comms + radar columns are built.)
-
-    // --- Fighter-jet scrolling tapes flanking the heli: airspeed LEFT, altitude RIGHT. Transparent
-    // canvases — thin glowing ladders over the world. Their left/right placement + scale are CSS now
-    // (`.tape.spd` / `.tape.alt` + the --tape-* vars); the canvases keep their crisp DPR backing store. ---
-    const spd = makeCanvas(TAPE_W, TAPE_H, {});
-    spd.canvas.className = 'tape spd';
-    this.spdCtx = spd.ctx;
-    this.root.appendChild(spd.canvas);
-
-    const alt = makeCanvas(TAPE_W, TAPE_H, {});
-    alt.canvas.className = 'tape alt';
-    this.altCtx = alt.ctx;
-    this.root.appendChild(alt.canvas);
 
     // --- Comms / advisory pill (hud/MessageBar.ts) into the grid's CENTRE column. Heading lives in the
     // strip's compass cell, so the old scrolling heading tape is retired. ---
@@ -382,15 +363,16 @@ export class HUD {
     } else {
       setPodHidden(this.fuelPod, true); // sandbox / non-fuel mission → drop the cell entirely
     }
+    setPodHidden(this.firesPod, !!s.roam && s.firesLeft === 0); // free roam: only when something burns
     this.firesPod.num.textContent = `${s.firesLeft}`;
     const firesOut = s.firesLeft === 0;
     this.firesPod.cell.style.opacity = firesOut ? '0.5' : '1'; // "no fires left" reads as resolved
     this.firesPod.num.style.color = firesOut ? UI.dim : UI.text;
     // Threat: only shown when there are structures to defend; turns red + glows when high.
     const hasStructures = s.structures.length > 0;
-    setPodHidden(this.threatPod, !hasStructures);
+    const threat = clamp01(s.threat);
+    setPodHidden(this.threatPod, !hasStructures || threat < 0.01); // nothing in danger: nothing to read
     if (hasStructures) {
-      const threat = clamp01(s.threat);
       const threatHot = threat > 0.6;
       const pct = Math.round(threat * 100);
       // Name the threatened community at the critical moment ("Denare Beach 72") so the player knows
@@ -439,26 +421,10 @@ export class HUD {
     else if (s.live) this.renderLive(s.live);
     else this.renderObjectives(s.objectives);
 
-    // Jet scrolling tapes: airspeed in knots (left), altitude in feet (right) + VSI.
-    // One tape a frame, turn about: canvas text is slow on a phone, and 30 redraws a second look the same.
-    this.tapeTurn = !this.tapeTurn;
-    if (this.tapeTurn) this.drawTape(this.spdCtx, {
-      side: 'right', // value box on the RIGHT (inner) edge, toward the heli
-      name: 'KT',
-      value: s.speed,
-      tickEvery: 10,
-      labelEvery: 20,
-      pxPerTick: 22,
-    });
-    else this.drawTape(this.altCtx, {
-      side: 'left', // value box on the LEFT (inner) edge, toward the heli
-      name: 'FT',
-      value: s.altFt, // MSL on the tape — rises whenever you climb (no dip over hills)
-      tickEvery: 100,
-      labelEvery: 500,
-      pxPerTick: 17,
-      warn: s.raFt < LOW_AGL_FT, // low warning keys off true height above the surface (reddens the chip)
-    });
+    this.speed.set(s.speed, `${COMPASS[Math.round(headingDeg(s.yaw) / 45) % 8]} ${String(Math.round(headingDeg(s.yaw)) % 360).padStart(3, '0')}`);
+    // Height reads above the ground, the number that matters for trees and landings; the sub-line is height above the sea.
+    const climb = s.vertSpeed > CLIMB_FPM ? '\u2191 ' : s.vertSpeed < -CLIMB_FPM ? '\u2193 ' : '';
+    this.height.set(s.raFt, `${climb}${Math.round(s.altFt / 10) * 10} above sea`);
 
     this.radar.draw(s);
 
@@ -472,7 +438,7 @@ export class HUD {
 
   /** Free roam: hand the left panel over to money, jobs and stunts. */
   startRoam(hooks: RoamHooks): RoamPanel {
-    return (this.roam = new RoamPanel(this.objPanel, this.root, hooks));
+    return (this.roam = new RoamPanel(this.objPanel, this.purse, this.root, hooks));
   }
 
   /** Rebuild the objective checklist only when its visible content changes. */
@@ -789,135 +755,34 @@ export class HUD {
     this.unsubLayout = null;
     this.root.remove();
   }
+}
 
-  // --- Tape builder ---------------------------------------------------------
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const CLIMB_FPM = 150; // slower than this is level flight
 
-  /** A fighter-jet scrolling tape. A vertical ladder of ticks/labels scrolls so the
-   *  live value stays centered (the "rolling number" feel), with a boxed readout +
-   *  pointer on the inner edge aimed at the heli. `side` is the inner (box) edge. */
-  private tapeTurn = false;
-  private drawTape(
-    ctx: CanvasRenderingContext2D,
-    o: {
-      side: 'left' | 'right';
-      name: string;
-      value: number;
-      tickEvery: number;
-      labelEvery: number;
-      pxPerTick: number;
-      warn?: boolean; // low-altitude caution → reddens the chip + numerals (keys off true AGL)
-    },
-  ): void {
-    const w = TAPE_W;
-    const h = TAPE_H;
-    const cy = h / 2;
-    const pxPerUnit = o.pxPerTick / o.tickEvery;
-    const accent = o.warn ? UI.warn : UI.accent;
-    const accentRgb = o.warn ? '255,93,77' : '103,232,255'; // UI.warn / UI.accent rgb — for alpha-faded canvas strokes
-    const inner = o.side === 'right' ? w : 0; // tape edge facing the heli (screen centre)
-    const baseX = o.side === 'right' ? w - 7 : 7; // ladder spine just inside the inner edge
-    const dir = o.side === 'right' ? -1 : 1; // ticks grow outward, away from the heli
-    ctx.clearRect(0, 0, w, h);
+/** One big number with its unit, and a quiet line under it. No panel: it sits straight on the world. */
+class Readout {
+  readonly el = el('div', {});
+  private readonly num = el('span', {});
+  private readonly sub = el('div', {});
+  private shown = '';
+  private under = '';
 
-    // 1) Recessed tape band — a soft dark well behind the ladder, faded top & bottom so the ladder
-    //    floats into the scene (the same recessed-bezel language as the instrument strip's chambers).
-    const bandW = 42;
-    const bandX = o.side === 'right' ? w - bandW : 0;
-    const band = ctx.createLinearGradient(0, 0, 0, h);
-    band.addColorStop(0, 'rgba(8,13,18,0)');
-    band.addColorStop(0.5, 'rgba(8,13,18,0.24)');
-    band.addColorStop(1, 'rgba(8,13,18,0)');
-    ctx.fillStyle = band;
-    ctx.fillRect(bandX, 0, bandW, h);
+  constructor(unit: string, side: 'spd' | 'alt') {
+    this.el.className = `readout ${side}`;
+    this.num.className = 'n';
+    this.sub.className = 's';
+    const u = el('span', {}, unit);
+    u.className = 'u';
+    const line = el('div', {});
+    line.append(this.num, u);
+    this.el.append(line, this.sub);
+  }
 
-    // 2) Inner "live rail" — a thin cyan accent line on the edge facing the heli, faded top/bottom.
-    //    It brackets the flight view and ties both tapes to the aircraft (cyan = live instrument).
-    const rail = ctx.createLinearGradient(0, 0, 0, h);
-    rail.addColorStop(0, `rgba(${accentRgb},0)`);
-    rail.addColorStop(0.5, `rgba(${accentRgb},0.26)`);
-    rail.addColorStop(1, `rgba(${accentRgb},0)`);
-    ctx.strokeStyle = rail;
-    ctx.lineWidth = 1;
-    const railX = inner + (o.side === 'right' ? -0.5 : 0.5);
-    ctx.beginPath();
-    ctx.moveTo(railX, 8);
-    ctx.lineTo(railX, h - 8);
-    ctx.stroke();
-
-    // 3) Unit caption at the top — small, dim, the same uppercase voice as the strip labels.
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = o.side === 'right' ? 'right' : 'left';
-    ctx.fillStyle = UI.dim;
-    ctx.font = '700 9px ' + MONO;
-    ctx.fillText(o.name, baseX, 10);
-
-    // 4) Scrolling ladder: faint minor ticks, longer/brighter major ticks + a numeral. The rungs
-    //    nearest centre are skipped so they never collide with the value chip.
-    const topVal = o.value + cy / pxPerUnit;
-    const botVal = o.value - cy / pxPerUnit;
-    const first = Math.ceil(botVal / o.tickEvery) * o.tickEvery;
-    ctx.lineWidth = 1;
-    for (let t = first; t <= topVal; t += o.tickEvery) {
-      if (t < 0) continue;
-      const y = cy + (o.value - t) * pxPerUnit;
-      if (y < 18 || y > h - 8) continue;
-      if (Math.abs(y - cy) < 14) continue; // keep the rungs clear of the centre value chip
-      const fade = 1 - Math.min(1, Math.abs(y - cy) / (cy + 8)); // dim toward the edges
-      const major = Math.round(t) % o.labelEvery === 0;
-      ctx.strokeStyle = `rgba(255,255,255,${(major ? 0.5 : 0.2) * (0.35 + 0.65 * fade)})`;
-      ctx.beginPath();
-      ctx.moveTo(baseX, y);
-      ctx.lineTo(baseX + dir * (major ? 11 : 5), y);
-      ctx.stroke();
-      if (major) {
-        ctx.fillStyle = `rgba(226,244,255,${0.45 + 0.5 * fade})`;
-        ctx.font = '500 11px ' + MONO;
-        ctx.fillText(`${t}`, baseX + dir * 15, y);
-      }
-    }
-
-    // 5) Live value chip — a clean rounded readout shaped like a tag: rounded outer corners, a pointer
-    //    on the inner edge aimed at the heli. Recessed fill + a cyan hairline + a soft glow.
-    const boxW = 46;
-    const boxH = 26;
-    const by = cy - boxH / 2;
-    const r = 5;
-    const pb = o.side === 'right' ? w - 7 : 7; // pointer base x (just inside the inner edge)
-    const ox = o.side === 'right' ? w - boxW : boxW; // outer edge x (the rounded corners live here)
-    ctx.beginPath();
-    if (o.side === 'right') {
-      ctx.moveTo(ox + r, by);
-      ctx.lineTo(pb, by);
-      ctx.lineTo(inner, cy); // tip toward the heli
-      ctx.lineTo(pb, by + boxH);
-      ctx.lineTo(ox + r, by + boxH);
-      ctx.arcTo(ox, by + boxH, ox, by + boxH - r, r);
-      ctx.lineTo(ox, by + r);
-      ctx.arcTo(ox, by, ox + r, by, r);
-    } else {
-      ctx.moveTo(inner, cy); // tip toward the heli
-      ctx.lineTo(pb, by);
-      ctx.lineTo(ox - r, by);
-      ctx.arcTo(ox, by, ox, by + r, r);
-      ctx.lineTo(ox, by + boxH - r);
-      ctx.arcTo(ox, by + boxH, ox - r, by + boxH, r);
-      ctx.lineTo(pb, by + boxH);
-    }
-    ctx.closePath();
-    ctx.fillStyle = UI.field; // recessed readout fill (the form-field / sunken-well token)
-    ctx.fill();
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.25;
-    ctx.stroke();
-
-    // The number — bold, centred in the chip body (reddened when low; never hidden — you land on it).
-    ctx.fillStyle = o.warn ? UI.warn : '#fff';
-    ctx.font = '700 16px ' + MONO;
-    ctx.textAlign = 'center';
-    ctx.fillText(`${Math.round(o.value)}`, (ox + pb) / 2, cy + 1);
-    // (The VSI ft/min + "R" radar-altitude readouts were removed — the altitude tape is now just the
-    //  clean ladder + value chip, symmetric with the speed tape. The low-altitude red chip carries the
-    //  caution that the RA line used to spell out.)
+  set(value: number, sub: string): void {
+    const n = Math.round(value).toLocaleString('en-US');
+    if (n !== this.shown) this.num.textContent = this.shown = n;
+    if (sub !== this.under) this.sub.textContent = this.under = sub;
   }
 }
 
@@ -1034,7 +899,8 @@ function setPodBar(p: Pod, frac: number, color: string, glow = false): void {
 function makeMenuCell(onMenu: () => void): HTMLDivElement {
   const cell = el('div', {});
   cell.className = 'menu-cell'; // size + hover are CSS (.menu-cell)
-  cell.textContent = '☰';
+  cell.innerHTML = ic('menu');
+  cell.setAttribute('aria-label', 'Menu');
   cell.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
     onMenu();

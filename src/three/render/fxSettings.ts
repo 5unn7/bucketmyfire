@@ -1,4 +1,4 @@
-import { detectTier, hasStruggled, type TierName } from './QualityTier';
+import { quality, type TierName } from './quality';
 
 /**
  * Visual-effect preferences: one off / low / high level per named technique, chosen in
@@ -87,7 +87,6 @@ export const FX = [
 
 export type FxId = (typeof FX)[number]['id'];
 
-const COSTLY: ReadonlySet<FxId> = new Set(['ground', 'trees', 'sheen']); // what a phone that can't keep up drops first
 const KEY = 'bmf.fx.v1';
 const isLevel = (v: unknown): v is FxLevel => v === 'off' || v === 'low' || v === 'high';
 
@@ -101,7 +100,7 @@ function stored(): Record<string, unknown> {
 }
 
 /** The active level for an effect: URL override, then the pilot's choice, then the tier default. */
-export function fxLevel(id: FxId, tier: TierName = detectTier()): FxLevel {
+export function fxLevel(id: FxId, tier: TierName = quality()): FxLevel {
   const url = new URLSearchParams(location.search).get('fx');
   for (const pair of url?.split(',') ?? []) {
     const [k, v] = pair.split(':');
@@ -109,7 +108,6 @@ export function fxLevel(id: FxId, tier: TierName = detectTier()): FxLevel {
   }
   const saved = stored()[id];
   if (isLevel(saved)) return saved;
-  if (tier === 'low' && COSTLY.has(id) && hasStruggled()) return 'off';
   return FX.find((f) => f.id === id)!.byTier[tier];
 }
 
@@ -118,5 +116,14 @@ export function setFxLevel(id: FxId, level: FxLevel): void {
     localStorage.setItem(KEY, JSON.stringify({ ...stored(), [id]: level }));
   } catch {
     /* storage unavailable — the choice just won't persist */
+  }
+}
+
+/** Forget per-effect choices, so every effect follows the overall picture level again. */
+export function clearFxLevels(): void {
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    /* storage unavailable */
   }
 }
