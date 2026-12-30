@@ -56,6 +56,9 @@ export class MessageBar {
 
   private hideT = 0; // display:none after a fade-out completes
 
+  /** The pool idle tips come from. */
+  tips: readonly string[] = FLIGHT_TIPS;
+
   constructor() {
     // Size / glass / placement are CSS now (`.bmf-hud .comms` in hud/styles.ts); only the per-message STATE
     // (tag + border colour, alert glow, fade opacity, show/hide) is written from JS in paint() / fade().
@@ -165,7 +168,7 @@ export class MessageBar {
       this.scheduleTip(TIP_GAP_MS); // bar is busy — try again after a rest
       return;
     }
-    const text = FLIGHT_TIPS[this.tipIdx % FLIGHT_TIPS.length];
+    const text = this.tips[this.tipIdx % this.tips.length];
     this.tipIdx++;
     this.paint('TIP', text, UI.accent, false);
     this.tipHoldT = window.setTimeout(() => {

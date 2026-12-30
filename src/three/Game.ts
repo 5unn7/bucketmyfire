@@ -1,11 +1,18 @@
 import * as THREE from 'three';
 import { createTerrain, createTerrainMaterial } from './meshes/terrain';
 import { getRegion } from './maps/registry';
-import { createStreamedGround } from './meshes/streamedGround';
+import { beyond, createStreamedGround, farShape, nearShape } from './meshes/streamedGround';
 import { createStreamedTrees, type StreamedTrees } from './meshes/streamedTrees';
+import { createCity } from './meshes/city';
+import { createCityTraffic } from './meshes/cityTraffic';
+import { CitySolids } from './sim/CitySolids';
+import { createCargoNet, createStretcher } from './meshes/jobGear';
+import { jobLand } from './roam/jobLand';
+import { getCity, type CityData } from './maps/cityData';
 import { createSurveyedTown } from './meshes/surveyedTown';
 import { buildErosion, type ErosionField } from './world/erosion';
 import { fxLevel, type FxLevel } from './render/fxSettings';
+import { handling } from './handling';
 import { sceneScale, setRealScaleMap } from './render/realScale';
 import { createGroundSurface, yardWear } from './meshes/groundSurface';
 import { leafyBirch, spruceSpecies } from './meshes/foliageCards';
@@ -26,6 +33,8 @@ import { HelicopterSim } from './sim/HelicopterSim';
 import { BucketSim } from './sim/BucketSim';
 import { Wind } from './sim/Wind';
 import { RotorWash } from './sim/RotorWash';
+import type { WreckGround } from './sim/WreckSim';
+import { CrashScene } from './vfx/CrashScene';
 import { FireSystem, fireGridFor } from './sim/FireSystem';
 import { Structures } from './sim/Structures';
 import { createFire, FireMesh } from './meshes/fire';
@@ -38,7 +47,7 @@ import { buildMinimap } from './world/minimap';
 import { ChaseCamera } from './ChaseCamera';
 import { Obstacles } from './Obstacles';
 import { Input, ControlState } from './Input';
-import { HUD } from './HUD';
+import { type HudState, HUD } from './HUD';
 import { FrameContext } from './render/FrameContext';
 import { FireFieldTexture } from './render/FireFieldTexture';
 import { QualityTier, type TierName } from './render/QualityTier';
@@ -57,7 +66,8 @@ import { Embers } from './vfx/Embers';
 import { AmbientEmbers } from './vfx/AmbientEmbers';
 import { createSkyDome } from './sky/SkyDome';
 import { PhysicalSky } from './sky/PhysicalSky';
-import { applyAtmosphere, applyAtmosphereLive, lerpPreset, makeLerpedSky, SKY_PRESETS, SUN_DISTANCE } from './sky/TimeOfDay';
+import { useMountainAir } from './render/mountainAir';
+import { applyAtmosphere, applyAtmosphereLive, lerpPreset, makeLerpedSky, NIGHTFALL, SKY_PRESETS, SUN_DISTANCE } from './sky/TimeOfDay';
 import { HeroFireLights } from './lighting/HeroFireLights';
 import type { HazeSource, LensState } from './postfx/Composer';
 import { HeliAudio } from './audio/HeliAudio';
@@ -87,10 +97,14 @@ import { tutorialDone, markTutorialDone } from './ui/coach/coachStore';
 import type { MissionDef, MissionSignals, MissionAction, ZonePlacement, ScoreTally } from './missions/types';
 import type { EndScreenHooks } from './HUD';
 import { seedFires, structurePlan, crewZones, resolveCrewZone, igniteFromPlacement, backburnLine } from './missions/scenario';
+import { RoamMode, type Rig, type RoamCue } from './roam/RoamMode';
+import { buyPart, fitted, loadSavings, saveSavings, type Savings } from './roam/wallet';
+import { JobMarker } from './meshes/jobMarker';
+import type { RoamPanel } from './hud/RoamPanel';
 import { ProvinceMode, type TownPin, type ShiftResult } from './province/ProvinceMode';
 import { provinceTownRefs } from './province/buildProvince';
 import { markFlown as markProvinceFlown, recordShift as recordProvinceShift, type ShiftSummary } from './province/career';
-import { WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass } from './config';
+import { MAPGEO, ROAM, WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, HEALTH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN, CITY, STRUCTURES } from './config';
 
 // Instrument calibration factors (world units → real-world HUD units). Derived from
 // the FLIGHT caps so the gauges stay consistent if those are retuned.
@@ -108,6 +122,8 @@ const _swingQuat = new THREE.Quaternion();
 const _tipQuat = new THREE.Quaternion();
 const _bucketQuat = new THREE.Quaternion();
 const _swivel = new THREE.Vector3();
+const _clear = new THREE.Vector3();
+const _beyond = new THREE.Vector3();
 const _hook = new THREE.Vector3(); // cargo hook in the world: on the belly under the mast, moving with the airframe's tilt
 const _bellyAnchor = new THREE.Vector3(); // what the pendulum hangs from: over the hook, at the height the hang is measured from
 
@@ -119,6 +135,11 @@ const _bellyAnchor = new THREE.Vector3(); // what the pendulum hangs from: over 
  * drop / fire-spread game logic, trails the camera, and syncs the HUD. All the
  * "feel" math lives in the sim modules so Game.ts stays "draw + rules".
  */
+type CrashCause = 'tree' | 'building' | 'impact' | 'airframe' | 'bridge' | 'collision';
+const _wreckVel = new THREE.Vector3();
+
+const OPEN_SHADE = new THREE.Color(0xb4cdea);
+
 export class Game {
   readonly scene = new THREE.Scene();
   private readonly chase: ChaseCamera;
@@ -163,12 +184,16 @@ export class Game {
   private deferredIdx = 0;
   private streamTurn = 0;
   private borderWarned = -Infinity; // mission time of the last "leaving the fire zone" call
+  private traffic: { update(dt: number, x: number, z: number): void } | null = null; // cars, on real-city maps
+  private mountains = false; // a baked map with snow: long views, height haze, distant ridges
+  private readonly nearby: { stream: { update(x: number, z: number, ms: number): boolean; readonly filled: number }; first: number }[] = []; // what must stand before the first look: land, city
   private readonly streamers: ((budgetMs: number) => boolean)[] = []; // real-distance maps: ground + town loading around the player
   private obstacles: Obstacles; // bucket collision height field — rebuilt when the deferred forest finishes
   private readonly frame = new FrameContext(); // shared time/wind/sun uniform bus (B0)
   private readonly ripples = new Ripples(); // 8-slot water ripple pool (B1)
   private readonly spray = new WaterSpray(); // pooled water-drop spray (B4/C2)
   private readonly airLevel = fxLevel('air');
+  private eyeRoom = 1; // share of its normal distance the camera has, with a building behind it
   private vortices: RotorVortices | null = null; // vapour off the rotor tips in hard turns
   private rotorLoad = 0; // 0..1 eased: how hard the rotor is pulling (bank or flare, at speed)
   private rotorSize = { of: null as THREE.Object3D | null, radius: 6 }; // measured off whichever model is on
@@ -210,6 +235,7 @@ export class Game {
   private structIgniteTimer = 0;
   private readonly structBurnPrev: boolean[] = [];
   private readonly structDeadPrev: boolean[] = [];
+  private readonly structFall: (() => void)[] = [];
   private readonly structureMeshes: StructureMesh[] = [];
 
   private water = 0;
@@ -233,7 +259,7 @@ export class Game {
   private won = false;
   private lost = false; // C3: every structure destroyed → mission failed (latches the sim off)
   private crashed = false; // airframe destroyed (a Game-level loss, any mission) — explosion has fired
-  private crashCause: 'tree' | 'impact' | 'airframe' | 'bridge' | 'collision' | null = null; // why the wreck — picks the mayday copy
+  private crashCause: CrashCause | null = null; // why the wreck — picks the mayday copy
   /** The scenic bridges on this map (empty on maps without any / when BRIDGE.enabled is false). Public for QA via __game. */
   bridges: Bridge[] = [];
   // Per-bridge clean-pass tracking (indices align with `bridges`): are we under it, which side we
@@ -241,7 +267,10 @@ export class Game {
   private bridgePass: { under: boolean; enterU: number; cd: number }[] = [];
   /** Clean pass-throughs under any bridge this session (read by QA / future achievements). */
   bridgePasses = 0;
-  private crashHold = 0; // s remaining to linger on the explosion before the MISSION FAILED modal (CRASH.deathHold)
+  private crashHold = Infinity; // s left to watch the wreck before the game moves on (set once it burns or goes under)
+  private crash!: CrashScene; // the break-up: pieces, blast, burning wreck
+  private crashYaw = 0; // heading the camera keeps while the helicopter spins under it
+  private readonly crashEye = new THREE.Vector3(); // what the camera follows through a crash: the airframe, a beat late
   private airframeHitCd = 0; // cooldown (s) so one hard landing fires ONE damage warning, not a per-frame burst
   private bucketFull = false; // latched once a scoop tops off — one "bucket full" cue per fill, re-armed on release
   private finalScore = 0; // computed once when the mission ends (win or loss)
@@ -277,9 +306,16 @@ export class Game {
   private dropFlashFired = false; // one douse-confirm flash per pour (re-armed in beginDropTally)
   // Time-of-day arc (TOD_ARC): golden → ember-dusk over the shift, endless/living modes only.
   private readonly liveSky = makeLerpedSky(); // the reused lerp snapshot (zero per-frame alloc)
+  // Every building, and in a city its bridges.
+  private solids = new CitySolids({ buildings: [], decks: [] }, (x, z) => this.world.groundHeightAt(x, z));
+  private city: Pick<CityData, 'buildings' | 'decks'> | null = null; // real buildings, less those that made way for our bases
+  private homeFall: (() => void) | null = null; // the home hangar burned down
+  private roofY: number | null = null; // the roof or bridge deck under the aircraft
+  private readonly underPass: { from: { x: number; z: number } | null; rest: number } = { from: null, rest: 0 };
   private readonly realSky: PhysicalSky | null; // scattering sky; null = the simple gradient
   private readonly skyUniforms: Record<string, THREE.IUniform>; // the dome's live colour uniforms
   private readonly hemi: THREE.HemisphereLight; // kept for the per-frame atmosphere writes
+  private readonly fill: number; // sky light, made up where the tier has no light probe
   private readonly treeViewDist: number; // per-tier forest cull radius (QUALITY.presets.treeViewDist)
   // B4 heat haze: a pooled list of the active fire crowns + heat, refreshed each frame and read
   // by the postfx HeatHaze pass (Composer.render). Pooled to maxActive so there's no per-frame
@@ -298,8 +334,8 @@ export class Game {
   private newlyUnlocked: { name: string; tagline: string }[] = [];
   private readonly mapId?: string; // selected map id (v1: nominal — one playable map)
   private readonly heliId?: string; // selected helicopter id (v1: nominal — one playable heli)
-  private readonly capacity: number; // this heli's bucket capacity (litres) — from HELI_CLASSES
-  private readonly fillRate: number; // this heli's scoop fill rate (litres/sec) — from HELI_CLASSES
+  private capacity: number; // this heli's bucket capacity (litres) — from HELI_CLASSES
+  private fillRate: number; // this heli's scoop fill rate (litres/sec) — from HELI_CLASSES
 
   // --- Campaign layer -------------------------------------------------------
   private readonly mission: MissionDef;
@@ -312,6 +348,9 @@ export class Game {
   private coachShown = false; // the coach overlay has been surfaced this game
   private coachCompleted = false; // tutorial finished/skipped → stop driving the coach
   private payloadMode: 'water' | 'crew' | 'torch'; // CURRENT slung loadout (mutable: mixed missions re-rig at base)
+  private rig: Rig = null; // free roam: what the job has hung on the aircraft (other modes leave it null and use the loadout)
+  private cargo: ReturnType<typeof createCargoNet> | null = null;
+  private stretcher: THREE.Group | null = null;
   private bucketAttached = true; // water missions: is the slung bucket rigged? DETACH jettisons it; a base re-rigs a fresh one
   private readonly loadouts: ('water' | 'crew' | 'torch')[]; // loadouts the pilot can re-rig between; >1 → swap enabled
   private loadoutIdx = 0; // index into `loadouts` of the current payload
@@ -330,10 +369,10 @@ export class Game {
   private rtbWarned = false; // latched once Dispatch has called the low-fuel return-to-base (re-arms above the warn line)
   private lowFuelAlert: string | null = null; // persistent centred caption while on the reserve (cleared on refuel/shutdown)
   private fuelLost = false; // Game-level dry-tank loss (universal, not just `fuelOut` missions) — routes the fuel end-banner cause
-  private readonly slung: THREE.Group; // the mesh hanging on the longline (bucket or crew basket)
+  private slung: THREE.Group; // the mesh hanging on the longline (bucket or crew basket)
   private readonly heliHook: readonly [number, number]; // this airframe's cargo hook, see HELI_CLASSES
   private readonly cargoHook = createCargoHook(); // the hook itself, on the belly
-  private readonly slungAnchorY: number; // its swivel-head local Y (rope attach point)
+  private slungAnchorY: number; // its swivel-head local Y (rope attach point)
   private readonly depotXZ: { x: number; z: number } | null; // HOME base/depot site (cold-start + crew base + radar anchor)
   private readonly baseSites: { x: number; z: number }[] = []; // ALL lakeside bases (home + forward refuel pads) — drives nearest-base refuel + RTB
   private readonly helipadXZ: { x: number; z: number; yaw: number } | null; // home cold-start landing pad (off the home depot)
@@ -348,6 +387,9 @@ export class Game {
   // (so `this.endless` is also true) but swaps the flat spawner for the ProvinceMode controller + a
   // shift/stakes outcome. `province` is null for FFA/campaign/daily; set when mission.living.
   private readonly living: boolean = false;
+  private roam: RoamMode | null = null; // free roam (mission.roam): jobs, stunts, money
+  private roamPanel: RoamPanel | null = null;
+  private jobMarker: JobMarker | null = null;
   private province: ProvinceMode | null = null;
   private provBoardTimer = 0; // seconds since the last shared-board reputation push (vs PROVINCE.boardEverySec)
   private readonly provTownPins: TownPin[] = []; // reused each frame → no per-frame radar-pin allocation
@@ -411,7 +453,8 @@ export class Game {
     // The selected airframe's class drives its feel (flight multipliers), payload (capacity/fill),
     // and durability (toughness). Unknown/undefined → the 205A-1 baseline. The flight sim + the
     // health sim take it now; capacity/fillRate replace the shared BUCKET3D constants below.
-    const heliClass = resolveHeliClass(this.heliId);
+    const savings = mission.roam ? loadSavings() : null;
+    const heliClass = savings ? fitted(resolveHeliClass(this.heliId), savings.parts) : resolveHeliClass(this.heliId);
     this.capacity = heliClass.capacity;
     this.fillRate = heliClass.fillRate;
     this.heliSim = new HelicopterSim(0, 0, heliClass);
@@ -442,7 +485,7 @@ export class Game {
 
     // Home cold-start helipad: a flat pad on cleared ground just off the home depot building (which sits
     // AT the home base XZ). Resolved first because the cold start (below) parks the airframe on it.
-    this.helipadXZ = this.depotXZ ? this.findHelipadSpot(this.depotXZ) : null;
+    this.helipadXZ = this.depotXZ ? this.findHelipadSpot(this.depotXZ, 0) : null;
 
     // Every base (home + the three forward refuel pads) gets a helipad you can set down on, registered in
     // `landingPads` so `landingFloorAt` eases the flight floor to skids height there (a real touchdown, not
@@ -458,7 +501,7 @@ export class Game {
     for (let i = 0; i < bases.length; i++) {
       const b = bases[i];
       const isHome = i === 0;
-      const pad = isHome ? this.helipadXZ : this.findHelipadSpot({ x: b.x, z: b.z });
+      const pad = isHome ? this.helipadXZ : this.findHelipadSpot({ x: b.x, z: b.z }, i * 1.7);
       if (!pad) continue;
       const padY = this.world.groundHeightAt(pad.x, pad.z); // the pad sits at — and grades the ground TO — this height
       const padMesh = (buildings !== 'off' && createRealPad(7, this.frame.uWind)) || createHelipad();
@@ -496,6 +539,17 @@ export class Game {
         this.landingPads.push({ x: z.x, z: z.z });
       }
     }
+
+    const whole = getCity(this.world.regionId);
+    // The bases are ours, not the data's: whatever really stands there gives way to the pad and hangar.
+    const yards = [...this.landingPads, ...this.world.bases()];
+    this.city = whole && { decks: whole.decks, buildings: whole.buildings.filter((b) => yards.every((p) => Math.hypot(b.x - p.x, b.z - p.z) > b.r + CITY.yard)) };
+    if (this.city) this.solids = new CitySolids(this.city, (x, z) => Math.max(this.world.groundHeightAt(x, z), (this.world.waterLevelAt(x, z) ?? -Infinity) + CITY.pier));
+    // Hangar and fuel tank of every base, before anyone is put in the air beside one.
+    bases.forEach((b, i) => {
+      const fall = this.solidBase(b.x, b.z, i * (i ? 1.7 : 1.3));
+      if (i === 0) this.homeFall = fall;
+    });
 
     // HOME beacon: a persistent green marker over the home helipad in EVERY mission, so "where's
     // home / the fuel pump" is always obvious from the air. Crew missions already render this via the
@@ -580,9 +634,15 @@ export class Game {
     // azimuth too, so dawn rakes low, noon sits overhead — cache the world offset once.
     const sky = SKY_PRESETS[mission.timeOfDay ?? 'golden'];
     this.sunOffset.copy(sky.sunDir).multiplyScalar(SUN_DISTANCE);
+    this.mountains = !!this.world.raster && this.world.hasSnow;
+    useMountainAir(this.mountains);
+    if (this.mountains) this.heliSim.ceiling = MOUNTAIN.ceiling;
+    this.fill = tier.current.fill;
     applyAtmosphere(this.scene, this.sun, hemi, sky);
+    this.fillShadows();
+    this.farFog();
     const skyLevel = fxLevel('sky', tier.current.name);
-    this.realSky = skyLevel === 'off' ? null : new PhysicalSky(this.frame, sky.sunDir, skyLevel);
+    this.realSky = skyLevel === 'off' ? null : new PhysicalSky(this.frame, sky.sunDir, skyLevel, this.world.city ? CITY.smoke : undefined);
     this.skyDome = this.realSky?.mesh ?? createSkyDome(this.frame, sky);
     this.scene.add(this.skyDome); // follows the camera each frame (see update)
     // The dome's colour uniforms, kept LIVE so the time-of-day arc can write them per frame
@@ -615,7 +675,7 @@ export class Game {
     if (erosionLevel !== 'off' && !raster) this.erosion = buildErosion(this.world, mission.seed, erosionLevel);
     for (const m of forwardDepotMeshes) m.position.y += this.drawOffset(m.position.x, m.position.z); // seat on the DRAWN ground
     const groundLevel = fxLevel('ground', tier.current.name);
-    const ground = groundLevel === 'off' ? undefined : createGroundSurface(raster ? { sizeX: raster.half * 2, sizeZ: raster.half * 2 } : this.world, groundLevel);
+    const ground = groundLevel === 'off' ? undefined : createGroundSurface(raster ? { sizeX: raster.half * 2, sizeZ: raster.half * 2 } : this.world, groundLevel, tier.current.treeViewDist);
     const fireLevel = fxLevel('fire', tier.current.name);
     this.smoke = fireLevel === 'off' ? new SmokePlume(this.frame) : new SmokeColumns(this.frame, fireLevel);
     this.skyLights = { sun: this.sun, sky: hemi };
@@ -649,14 +709,38 @@ export class Game {
     // (it reads World.waterLevelAt, not the lake MESH), so a not-yet-built lake disc is purely cosmetic.
     if (raster) {
       ground?.shade.canopy((x, z) => raster.trees(x, z) * this.world.clearingFactor(x, z) * (1 - this.world.prairieAt(x, z)));
-      const extent = { sizeX: raster.half * 2, sizeZ: raster.half * 2, hasSnow: this.world.hasSnow };
+      const extent = { sizeX: raster.half * 2, sizeZ: raster.half * 2, hasSnow: this.world.hasSnow, mountains: this.mountains, paved: !!this.world.city };
       const groundMat = createTerrainMaterial(extent, this.frame, burn, grain, undefined, ground);
-      const land = createStreamedGround(this.world, this.scene, groundMat, waterMat);
-      const town = createSurveyedTown(this.world, this.scene, buildings, this.landingPads.map((p) => ({ x: p.x, z: p.z, r: SETTLEMENT3D.padClear })));
+      const land = createStreamedGround(this.world, this.scene, groundMat, waterMat, nearShape(this.mountains));
+      const city = this.city;
+      const town = createSurveyedTown(this.world, this.scene, buildings, [...this.landingPads, ...bases].map((p) => ({ x: p.x, z: p.z, r: SETTLEMENT3D.padClear })), this.solids);
       const eye = (): { x: number; z: number } => this.chase?.camera.position ?? this.heliSim.position;
       this.streamers.push((ms) => land.update(eye().x, eye().z, ms), (ms) => town.update(eye().x, eye().z, ms));
       land.update(this.heliSim.position.x, this.heliSim.position.z, 120); // the ground under the first frame
+      this.nearby.push({ stream: land, first: STREAMED.firstLook });
+      if (this.mountains) {
+        // Beyond the near ground: every ridge out to the horizon, in tiles four times the size.
+        const hole = { value: 0 };
+        const farGround = beyond(createTerrainMaterial(extent, this.frame, undefined, grain, undefined, ground), hole);
+        const farWater = beyond(createWaterMaterial(this.frame, this.ripples, this.realSky ?? undefined), hole);
+        const ridges = createStreamedGround(this.world, this.scene, farGround, farWater, farShape);
+        this.nearby.push({ stream: ridges, first: STREAMED.firstRidges });
+        const nearEnd = STREAMED.groundLods[STREAMED.groundLods.length - 1].within;
+        this.streamers.push((ms) => {
+          const done = ridges.update(eye().x, eye().z, ms);
+          hole.value = Math.max(0, Math.min(nearEnd, land.filled) - 40);
+          return done;
+        });
+        this.deferredBuild.push(this.streamers[2]);
+      }
       const [loadLand, loadTown] = this.streamers;
+      if (city) {
+        const blocks = createCity(this.world, city, this.solids, this.scene, this.frame);
+        this.traffic = createCityTraffic(this.world, city, this.scene, this.frame, CITY.traffic.cars[tier.current.name]);
+        this.nearby.push({ stream: blocks, first: STREAMED.firstLook });
+        this.streamers.push((ms) => blocks.update(eye().x, eye().z, ms));
+        this.deferredBuild.push(this.streamers[this.streamers.length - 1]);
+      }
       this.deferredBuild.push(loadLand, () => {
         for (const o of landmarks) o.visible = true;
         return true;
@@ -705,7 +789,7 @@ export class Game {
         const seed = (Math.floor(s.x) * 73856093) ^ (Math.floor(s.z) * 19349663); // deterministic, off world.rng
         this.deferredBuild.push(() => {
           const g = createSettlement(
-            { x: s.x, z: s.z, tier: s.tier, groundAt: (x, z) => this.world.groundHeightAt(x, z) + this.drawOffset(x, z), isWater: (x, z) => this.world.isOverWater(x, z), seed, innerHole, avoid, level: buildings },
+            { x: s.x, z: s.z, tier: s.tier, groundAt: (x, z) => this.world.groundHeightAt(x, z) + this.drawOffset(x, z), isWater: (x, z) => this.world.isOverWater(x, z), seed, innerHole, avoid, level: buildings, solids: this.solids },
             settleMat,
           );
           if (g) this.scene.add(g);
@@ -714,7 +798,7 @@ export class Game {
         });
         if (buildings !== 'off' && this.world.prairieAt(s.x, s.z) > 0.6) {
           this.deferredBuild.push(() => {
-            const g = createElevator(this.world, s, avoid, this.drawOffset);
+            const g = createElevator(this.world, s, avoid, this.drawOffset, undefined, this.solids);
             if (g) {
               this.scene.add(g);
               ground?.shade.wear(g.userData.sites.map((p: { x: number; z: number }) => ({ ...p, radius: 13 })));
@@ -730,7 +814,7 @@ export class Game {
       if (this.world.prairieAt(s.x, s.z) <= 0.6) continue;
       this.deferredBuild.push(() => {
         const houses = raster!.buildings.filter(([x, z]) => Math.hypot(x - s.x, z - s.z) < 560).map(([x, z, len]) => ({ x, z, r: len / 2 + 4 }));
-        const g = createElevator(this.world, s, [...houses, ...bridgeSites.map((b) => ({ x: b.x, z: b.z, r: 90 }))], this.drawOffset, [70, 540]);
+        const g = createElevator(this.world, s, [...houses, ...bridgeSites.map((b) => ({ x: b.x, z: b.z, r: 90 }))], this.drawOffset, [70, 540], this.solids);
         if (g) this.scene.add(g);
         return true;
       });
@@ -814,7 +898,7 @@ export class Game {
         const wx = spawn.x + x;
         const wz = spawn.z + z;
         const s = this.world.biomes.sample(wx, wz);
-        return { treeDensity: s.treeDensity * this.treeRoom(wx, wz) * this.world.authoredFoliageMul(wx, wz) * prairieTrees(this.world, wx, wz, 'spruce'), treeTint: s.treeTint };
+        return { treeDensity: s.treeDensity * this.treeRoom(wx, wz) * this.world.authoredFoliageMul(wx, wz) * prairieTrees(this.world, wx, wz, 'spruce') * this.wild(wx, wz), treeTint: s.treeTint };
       },
       rng: speciesRng(WORLD3D.seed ^ 0x1a2b3c4d),
       burnable: false,
@@ -863,8 +947,8 @@ export class Game {
         const t = Math.min(1, Math.max(0, (dn - nearR) / 90));
         const nearFade = t * t * (3 - 2 * t); // 0 inside nearR (the near patch owns it) → 1 just past it
         return {
-          treeDensity: s.treeDensity * this.treeRoom(x, z) * this.world.authoredFoliageMul(x, z) * prairieTrees(this.world, x, z, 'spruce') * nearFade,
-          treeTint: s.treeTint,
+          treeDensity: s.treeDensity * this.treeRoom(x, z) * this.world.authoredFoliageMul(x, z) * prairieTrees(this.world, x, z, 'spruce') * this.wild(x, z) * nearFade,
+          treeTint: this.shadeTree(x, z, s.treeTint),
         };
       },
       burnable: true, // C5: conifers ignite + char + collapse when the fire field reaches them
@@ -874,7 +958,7 @@ export class Game {
     // Collision is live from frame 1 for the near patch + the hover-drill tree rings; the full forest joins
     // when it finishes (or, on a real-distance map, tile by tile as it is planted).
     this.obstacles = new Obstacles(this.world, [...nearColliders, ...ringColliders]);
-    const planted = raster && this.streamTrees(forestOpts, conifer ?? defaultConiferSpecies(), fullDensity, 0x6f1bbcdd, leaf, true);
+    const planted = raster && this.streamTrees(forestOpts, conifer ?? defaultConiferSpecies(), fullDensity, 0x6f1bbcdd, leaf);
     const forest = planted || createTreeField({
       ...forestOpts,
       species: conifer,
@@ -891,7 +975,7 @@ export class Game {
     if (!planted) this.deferredBuild.push((budgetMs) => {
       const done = forest.buildStep!(budgetMs);
       if (done) {
-        this.obstacles = new Obstacles(this.world, [...nearColliders, ...ringColliders, ...forest.colliders]); // full canopy collision now live
+        this.obstacles.add(forest.colliders); // full canopy collision now live
         swayFoliage(forest);
         ground?.shade.trees(forest.colliders);
       }
@@ -976,9 +1060,12 @@ export class Game {
       rng: this.world.rng,
       communities: this.world.communities,
       plan: structPlan,
+      pads: this.landingPads,
     });
     this.structures.list.forEach((s, i) => {
       const m = createStructure(s.kind, s.id + 1, buildings); // +1 so id 0 still seeds varied geometry
+      const fall = s.kind === 'depot' ? this.homeFall : this.solidCabin(s.x, s.z, i * 1.3);
+      if (fall) this.structFall[i] = fall;
       m.group.position.set(s.x, s.y + this.drawOffset(s.x, s.z), s.z); // seat on the DRAWN ground
       m.group.rotation.y = i * 1.3; // deterministic per-index yaw for variety
       this.scene.add(m.group);
@@ -999,6 +1086,8 @@ export class Game {
       const m = createStructure(b.kind, 9000 + i, buildings);
       m.group.position.set(b.x, this.world.groundHeightAt(b.x, b.z) + this.drawOffset(b.x, b.z), b.z);
       m.group.rotation.y = (b.rotationDeg * Math.PI) / 180;
+      if (b.kind === 'depot') this.solidBase(b.x, b.z, m.group.rotation.y);
+      else this.solidCabin(b.x, b.z, m.group.rotation.y);
       this.scene.add(m.group);
     });
 
@@ -1013,8 +1102,12 @@ export class Game {
       this.heliId,
       this.realSky && sheenLevel !== 'off' ? createSheen(this.realSky, (this.scene.fog as THREE.Fog).color, this.sun.color, sheenLevel) : undefined,
     );
-    if (this.airLevel !== 'off') this.scene.add((this.vortices = new RotorVortices(this.airLevel)).mesh);
+    if (this.airLevel !== 'off') {
+      this.scene.add((this.vortices = new RotorVortices(this.airLevel)).mesh);
+    }
     this.scene.add(this.heli.group);
+    this.crash = new CrashScene(this.heli, this.wreckGround(), this.frame, fireLevel === 'high' ? 80 : 56);
+    this.scene.add(this.crash.root);
     const p = this.heliSim.position;
     this.bucketSim = new BucketSim(p.x, p.y, p.z);
     this.bucket = createBucket();
@@ -1152,6 +1245,7 @@ export class Game {
     this.hud.mountUnderRadar(utilRow);
     // C5: hand the radar the live fire field so it shades the burnt area (and the live front).
     this.hud.setBurnField(this.fireSystem.fieldView());
+    if (savings) this.startRoam(savings);
     // The pre-flight DISPATCH briefing card no longer lives here — it's painted by `ui/Briefing.ts`
     // BEFORE this Game is constructed (so the UI loads instantly while the World builds behind it; see
     // main.ts bootMission). The sim + mission clock stay paused (inBriefing starts true) until that
@@ -1176,6 +1270,14 @@ export class Game {
       this.hud.showEngineStart();
       this.chase.beginIntro();
     }
+  }
+
+  /** Behind the loading screen: build the land and city around the player. True once all of it stands as far out as the first look needs. */
+  loadAround(budgetMs: number): boolean {
+    const { x, z } = this.heliSim.position;
+    const next = this.nearby.find((s) => s.stream.filled < s.first);
+    if (next && !next.stream.update(x, z, budgetMs)) return false;
+    return this.nearby.every((s) => s.stream.filled >= s.first);
   }
 
   /**
@@ -1217,7 +1319,7 @@ export class Game {
    * AFTER the first frame so it stays off the construction critical path (see the constructor's
    * deferred schedule). Reuses the conifer's chunk/LOD machinery via the species slot, on its OWN
    * seeded stream (so it never perturbs the conifer/fire layout) with its own tint. Birch sways too.
-   * (No colliders — conifers are the snag the bucket catches.) Guarded against a dispose racing the
+   * They are as solid as the conifers. Guarded against a dispose racing the
    * timer: if the scene's gone there's nothing to add to.
    */
   private buildAccentFoliage(forestDensityMul: number, leafDetail: LeafDetail | undefined, tier: TierName): void {
@@ -1230,11 +1332,11 @@ export class Game {
       const base = { heightAt: (x: number, z: number) => w.groundHeightAt(x, z), stature: this.stature, viewDist: this.treeViewDist };
       const cover = (x: number, z: number): number => (this.fireSystem.scorchedAt(x, z) ? 0 : w.biomes.sample(x, z).treeDensity * w.clearingFactor(x, z) * prairieTrees(w, x, z, 'leafy'));
       this.groves = this.streamTrees(
-        { ...base, burnable: true, sample: (x, z) => ({ treeDensity: cover(x, z) * 0.38, treeTint: [0.62, 0.66, 0.33] }) },
+        { ...base, burnable: true, sample: (x, z) => ({ treeDensity: cover(x, z) * 0.38 * (this.mountains ? CITY.streetTrees + (MOUNTAIN.leafy - CITY.streetTrees) * this.wild(x, z) : 1), treeTint: this.shadeTree(x, z, w.cityAt(x, z) > 0.5 ? [0.36, 0.5, 0.24] : [0.62, 0.66, 0.33]) }) },
         treeLevel === 'off' ? deciduousSpecies() : leafyBirch(deciduousSpecies(), treeLevel),
-        real(2800 * forestDensityMul), 0x2bd1e995, leafDetail, false,
+        real(2800 * forestDensityMul), 0x2bd1e995, leafDetail,
       );
-      this.snags = this.streamTrees({ ...base, sample: (x, z) => ({ treeDensity: cover(x, z) * 0.07, treeTint: [0.3, 0.28, 0.25] }) }, snagSpecies(), real(950), 0x7f4a7c13, null, false);
+      this.snags = this.streamTrees({ ...base, sample: (x, z) => ({ treeDensity: cover(x, z) * 0.07, treeTint: [0.3, 0.28, 0.25] }) }, snagSpecies(), real(950), 0x7f4a7c13, null);
       return;
     }
     this.groves = createTreeField({
@@ -1251,6 +1353,7 @@ export class Game {
       viewDist: this.treeViewDist,
     });
     this.scene.add(this.groves.object);
+    this.obstacles.add(this.groves.colliders);
     const gFol = this.groves.object.getObjectByName('TreeFoliage') as THREE.Mesh | null;
     if (gFol) applyFoliageSway(gFol.material as THREE.Material, this.frame, leafDetail);
 
@@ -1267,6 +1370,24 @@ export class Game {
       viewDist: this.treeViewDist,
     });
     this.scene.add(this.snags.object);
+    this.obstacles.add(this.snags.colliders);
+  }
+
+  /** Open shade is lit by blue sky, whatever the sun is doing. Med and high get most of that from the light probe. */
+  private fillShadows(): void {
+    this.hemi.color.lerp(OPEN_SHADE, Math.min(0.6, (this.fill - 1) * 0.4));
+    this.hemi.intensity *= this.fill;
+  }
+
+  /** In the mountains the land fades out much further off than the time-of-day presets say. */
+  private farFog(): void {
+    if (this.mountains) [(this.scene.fog as THREE.Fog).near, (this.scene.fog as THREE.Fog).far] = MOUNTAIN.fog;
+  }
+
+  /** 1 in real forest, 0 among city streets, where the trees are planted broadleaves instead. Always 1 outside a city. */
+  private wild(x: number, z: number): number {
+    const city = this.world.cityAt(x, z);
+    return city ? 1 - city * (1 - Math.min(1, Math.max(0, (this.world.raster!.trees(x, z) - 0.35) / 0.25))) : 1;
   }
 
   /** Load what's coming into range. Land, town and trees take turns, so none can starve the others. */
@@ -1291,14 +1412,22 @@ export class Game {
     return { x: out.x * push, z: out.z * push };
   }
 
-  /** Plant one species around the player (real-distance maps). `solid` trees catch the bucket and the rotor. */
+  /** On mountain maps, trees standing in a mountain's shadow are planted darker. */
+  private shadeTree(x: number, z: number, tint: [number, number, number]): [number, number, number] {
+    if (!this.mountains) return tint;
+    const s = this.frame.uSunDir.value;
+    const lit = Math.min(1, Math.max(0, (s.y / (Math.hypot(s.x, s.z) || 1) - this.world.ridgeToSun(x, z, this.world.groundHeightAt(x, z) + 6)) * 8 + 0.5));
+    const k = MOUNTAIN.shadeTree + (1 - MOUNTAIN.shadeTree) * lit;
+    return [tint[0] * k, tint[1] * k, tint[2] * k];
+  }
+
+  /** Plant one species around the player (real-distance maps). They all catch the bucket and the rotor. */
   private streamTrees(
     opts: Pick<TreeFieldOptions, 'heightAt' | 'sample' | 'burnable' | 'stature'> & { viewDist: number },
     species: TreeSpecies,
     perUnit2: number,
     seed: number,
     sway: LeafDetail | undefined | null, // null = this species doesn't move
-    solid: boolean,
   ): StreamedTrees {
     if (sway !== null) applyFoliageSway(species.foliageMat, this.frame, sway);
     const trees = createStreamedTrees({
@@ -1307,8 +1436,8 @@ export class Game {
       perUnit2,
       seed: WORLD3D.seed ^ seed,
       half: this.world.raster!.half,
-      onPlant: solid ? (c) => this.obstacles.add(c) : undefined,
-      onClear: solid ? (c) => this.obstacles.remove(c) : undefined,
+      onPlant: (c) => this.obstacles.add(c),
+      onClear: (c) => this.obstacles.remove(c),
     });
     this.scene.add(trees.object);
     this.streamers.push((ms) => trees.grow(this.chase.camera.position.x, this.chase.camera.position.z, ms));
@@ -1487,6 +1616,8 @@ export class Game {
 
   update(dt: number): void {
     if (this.disposed) return; // a frame slipped in after an in-place switch began — do nothing
+    // The moment of impact runs slow, then picks up again.
+    if (this.crashed && this.crash.since < CRASH.slowFor * 0.6) dt *= THREE.MathUtils.lerp(CRASH.slowTo, 1, Math.max(0, this.crash.since / (CRASH.slowFor * 0.6)) ** 2);
     const dtMs = dt * 1000;
     this.elapsed += dt;
     const c = this.input.read();
@@ -1514,11 +1645,9 @@ export class Game {
     const frozen = this.won || this.lost || this.crashed || this.inBriefing || !this.engineStarted;
     let hazardAlert: string | null = null; // GPWS-style caption to show this frame (null = clear it)
 
-    // Death hold: after a detonation the sim is frozen but the explosion VFX keep animating (the pools
-    // update every frame). Linger for CRASH.deathHold so the player SEES the crash, winding the rotor
-    // down meanwhile, THEN drop the MISSION FAILED modal (finishCrash latches `lost` → banner).
+    // Down: gameplay is over but the wreck is not. It tumbles, stops, goes up and burns, and only then does the game move on.
     if (this.crashed && !this.lost) {
-      this.rotorRpm = Math.max(0, this.rotorRpm - dt / CRASH.rotorCutSeconds);
+      this.rotorRpm = Math.max(0, this.rotorRpm - (dt * 3) / CRASH.rotorCutSeconds);
       this.crashHold -= dt;
       if (this.crashHold <= 0) this.finishCrash();
     }
@@ -1535,7 +1664,8 @@ export class Game {
     // Bucket DETACH / re-attach (water missions). The DETACH button jettisons the slung bucket anytime
     // in flight — you then fly with no scoop/no drop until you set down at a base, where a fresh bucket
     // is auto-rigged. Hidden at base (you'd just re-rig there) and on crew missions (no bucket).
-    if (this.payloadMode === 'water') {
+    if (this.roam && this.rig !== 'bucket') this.input.setDetachVisible(false);
+    else if (this.payloadMode === 'water') {
       const live = !frozen && !this.heliSim.crashing;
       this.input.setDetachVisible(live && this.bucketAttached && !this.atHomeBaseLanded());
       if (live && this.bucketAttached && c.detachPressed) this.detachBucket();
@@ -1545,14 +1675,12 @@ export class Game {
     }
 
     if (this.heliSim.crashing && !this.crashed) {
-      // CRASH FALL: the airframe flew into the canopy — the pilot has no control. It crumbles and FALLS
-      // under gravity (updateCrash), the rotor winds down, and when it hits the ground we detonate the
-      // wreck (which sets `crashed` → this branch stops and the death hold takes over). The pose block
-      // below copies the tumbling sim transform to the mesh, so the fall is all visible.
-      const floorY = this.landingFloorAt(this.heliSim.position.x, this.heliSim.position.z);
-      this.heliSim.updateCrash(dt, floorY);
+      // Going down: no control. It spins and falls, trailing smoke, until it meets the ground and comes apart.
+      const sim = this.heliSim;
+      sim.updateCrash(dt, this.landingFloorAt(sim.position.x, sim.position.z));
+      this.solids.collide(sim);
       this.rotorRpm = Math.max(0, this.rotorRpm - dt / CRASH.rotorCutSeconds);
-      if (this.heliSim.crashLanded) this.detonate(this.crashCause ?? 'tree');
+      if (sim.crashLanded) this.hitGround(this.crashCause ?? 'tree', sim.crashSink);
     } else if (!frozen) {
       this.missionElapsed += dt; // mission clock (drives survive/timeout; stops on win/lose)
       // Open Skies (endless): drive the wind off a SHARED wall-clock so peers sample the same wind from one
@@ -1565,7 +1693,7 @@ export class Game {
       // AGL flight: the altitude band rides the World floor under the heli, and a
       // full bucket flies heavy (weight coupling).
       const floorY = this.landingFloorAt(this.heliSim.position.x, this.heliSim.position.z);
-      const payloadRatio = this.water / this.capacity;
+      const payloadRatio = this.rig === 'cargo' ? ROAM.jobs.cargoLoad : this.water / this.capacity;
       // Wind drift in world units/s — pushes the heli over the ground (headwind hurts).
       const back = this.borderWind();
       const windX = this.wind.vx * FLIGHT.windSpeed + back.x;
@@ -1578,13 +1706,15 @@ export class Game {
       // sinking collective, so the player makes a forced landing wherever they are.
       const turn = c.turn;
       let throttle = c.throttle;
-      let lateral = c.lateral;
+      const lateral = c.lateral;
       let lift = c.lift;
       if (this.fuelSim?.starved) {
         throttle = 0;
-        lateral = 0;
         lift = Math.min(lift, MISSIONS.starveSinkLift);
       }
+      if (this.mountains) this.heliSim.terrainRise = this.slopeAhead();
+      this.heliSim.hardGround = this.roofY !== null || !this.world.isOverWater(this.heliSim.position.x, this.heliSim.position.z);
+      this.feelAir(payloadRatio);
       this.heliSim.update(dt, { turn, throttle, lateral, lift }, floorY, payloadRatio, windX, windZ, this.wash.groundEffect);
 
       // Drain / refuel after the flight step (so speed + AGL reflect this frame).
@@ -1619,6 +1749,7 @@ export class Game {
       // Crash hazards (after the flight step so position/AGL/sink are current): detect a tree strike
       // (→ begin the crumble-and-fall) and compute the GPWS-style caption (SINK RATE / PULL UP /
       // TERRAIN) that warns the player BEFORE they slam in. Returns the caption (or null to clear).
+      this.hitCity(dt);
       hazardAlert = this.checkHazards();
       // Easter-egg: acknowledge a clean thread UNDER the Missinipe bridge (no-op without one).
       this.updateBridgePass(dt);
@@ -1634,9 +1765,17 @@ export class Game {
     // bankSign flips the roll for a chirality-mirrored model (the UH-60 glTF) so every airframe banks
     // the same way off the one shared `bank`; +1 for the rest. Pitch/yaw are mirror-invariant.
     g.rotation.set(this.heliSim.bank * this.heli.bankSign, this.heliSim.yaw, this.heliSim.pitch, 'YZX');
+    if (this.stretcher?.visible) {
+      // Posed rather than parented: the downloaded airframe replaces the group's children when it arrives.
+      this.stretcher.position.set(...resolveHeliClass(this.heliId).side).applyQuaternion(g.quaternion).add(g.position);
+      this.stretcher.quaternion.copy(g.quaternion);
+    }
     // Rotors spin at a rate scaled by the live RPM (0 on the cold deck → full once spooled).
     this.heli.rotor.rotation.y += FLIGHT.rotorSpin * this.rotorRpm * dt;
     this.heli.tailRotor.rotation.x += FLIGHT.tailRotorSpin * this.rotorRpm * dt;
+
+    if (this.crashed || this.heliSim.crashing) this.updateWreck(dt);
+    else if (this.engineStarted && !this.crash.ready && g.getObjectByName('heliModel')) this.crash.prepare();
 
     // --- Swing the bucket, pose it, and redraw the rope between heli and bucket ---
     // "Submerged" is read from the World water plane under the bucket's XZ (using
@@ -1649,7 +1788,7 @@ export class Game {
     let scraping = false;
     let dropping = false;
     let overWater = false;
-    if (this.payloadMode === 'water' && this.bucketAttached) {
+    if (this.payloadMode === 'water' && (this.bucketAttached || this.rig === 'cargo') && !this.crashed && !this.heliSim.crashing) {
       ({ scooping, scraping, dropping, overWater } = this.updateSlungBucket(dtMs, c, frozen));
     }
 
@@ -1760,7 +1899,8 @@ export class Game {
     // structures they reach. The MISSION decides win/lose (below), not these directly. ---
     if (!frozen) {
       this.fireSystem.update(dtMs, this.wind);
-      if (this.living) this.stepProvince(dt); // Living Province: emit dispatch calls + run the shift
+      if (this.roam) this.stepRoam(dt);
+      else if (this.living) this.stepProvince(dt); // Living Province: emit dispatch calls + run the shift
       else if (this.endless) this.stepEndless(dt); // Open Skies: top up fires + tally the live score
       this.structures.update(dtMs, this.fireSystem.active());
       const sig = this.missionSignals();
@@ -1819,7 +1959,7 @@ export class Game {
         repairing: this.canRefuel(),
         // A contact on the water floor (a scoop) is cushioned — it can dent but never explodes, so a
         // firm scoop descent isn't a death sentence (the explosion gate is for slamming the ground).
-        overWater: this.world.isOverWater(this.heliSim.position.x, this.heliSim.position.z),
+        overWater: this.roofY === null && this.world.isOverWater(this.heliSim.position.x, this.heliSim.position.z),
       });
       // A hard landing dents the airframe SILENTLY in the model — players never noticed the number drop.
       // Detect the loss here (delta > 0 only on a damage frame; repair raises it) and FIRE feedback:
@@ -1831,11 +1971,12 @@ export class Game {
         this.airframeHitCd = 0.8;
         this.hardLandings++; // score penalty: a denting touchdown
         this.reportAirframeHit(hpLost);
+        if (this.roam) this.runRoam(this.roam.knock());
       }
       // Airframe destroyed: an unsurvivable slam (fatalImpact → explode in place) or ground down across
-      // several bad landings. Either way the airframe is gone → detonate it (VFX + boom + mission loss).
+      // several bad landings. Either way the airframe is gone: wreck it.
       if (this.healthSim.dead && !this.won && !this.lost && !this.crashed) {
-        this.detonate(this.healthSim.fatalImpact ? 'impact' : 'airframe');
+        this.wreck(this.healthSim.fatalImpact ? 'impact' : 'airframe');
       }
     }
     // Sync the structure meshes: char + progressive collapse with damage, flames + HDR glow while
@@ -1859,6 +2000,7 @@ export class Game {
         this.hud.pushComms('warning', s.kind === 'depot' ? 'We’ve lost the base!' : 'A cabin’s gone. We couldn’t hold it.', 'alert');
       }
       this.structBurnPrev[i] = s.burning;
+      if (s.destroyed && !this.structDeadPrev[i]) this.structFall[i]?.(); // burned down: nothing left to hit
       this.structDeadPrev[i] = s.destroyed;
     }
     if (newCabinIgnite && this.structIgniteTimer <= 0) {
@@ -1875,6 +2017,7 @@ export class Game {
       const heat = (s.kind === 'depot' ? STRUCT_FIRE.lightHeatDepot : STRUCT_FIRE.lightHeatCabin) * (0.5 + 0.5 * (1 - s.health));
       lightTargets.push({ x: s.x, y: s.y + 2, z: s.z, intensity: heat });
     }
+    if (this.crash.fire > 0) lightTargets.push({ x: this.crash.at.x, y: this.crash.at.y + 2.5, z: this.crash.at.z, intensity: this.crash.fire });
     this.heroFire.update(lightTargets, this.heliSim.position, this.elapsed);
 
     // B4 heat haze: refresh the pooled fire-crown list the postfx HeatHaze pass reads. Pooled
@@ -1962,10 +2105,17 @@ export class Game {
     // uniforms; the moving sunOffset feeds the SAME per-frame sun-follow + shadow pass below) —
     // zero added GPU, ~a dozen lerps of CPU. Authored missions keep their fixed preset.
     if (TOD_ARC.enabled && (this.endless || this.living)) {
-      const raw = Math.min(1, this.missionElapsed / Math.max(1, TOD_ARC.fullSec)) * TOD_ARC.max;
-      const t = raw * raw * (3 - 2 * raw); // smoothstep — eases out of golden, settles into dusk
-      const p = lerpPreset(SKY_PRESETS.golden, SKY_PRESETS.dusk, t, this.liveSky);
+      const city = !!this.world.city;
+      const raw = Math.min(1, this.missionElapsed / Math.max(1, city ? TOD_ARC.citySec : TOD_ARC.fullSec)) * TOD_ARC.max;
+      const t = city ? Math.min(1, Math.max(0, raw * 2.5 - 1)) : raw * raw * (3 - 2 * raw); // smoothstep: eases out of golden, settles into dusk
+      // A city's clock runs longer: clear daylight, golden hour at two fifths, dusk at four fifths, then night.
+      const p =
+        city && raw < 0.4 ? lerpPreset(SKY_PRESETS.day, SKY_PRESETS.golden, raw * 2.5, this.liveSky) :
+        city && raw > 0.8 ? lerpPreset(SKY_PRESETS.dusk, NIGHTFALL, raw * 5 - 4, this.liveSky) :
+        lerpPreset(SKY_PRESETS.golden, SKY_PRESETS.dusk, t, this.liveSky);
       applyAtmosphereLive(this.scene, this.sun, this.hemi, p);
+      this.fillShadows();
+      this.farFog();
       this.sunOffset.copy(p.sunDir).multiplyScalar(SUN_DISTANCE);
       if (!this.realSky) {
         (this.skyUniforms.uZenith.value as THREE.Color).copy(p.zenith);
@@ -1983,7 +2133,7 @@ export class Game {
     this.sun.target.position.set(hp.x, hp.y, hp.z);
     // Bombing-run assist (portrait readability, concern 6): when lining up a drop — low, slow, carrying
     // water near a fire — arm the camera's gentle look-down so the impact zone shows. ChaseCamera eases
-    // it in/out and ignores it in landscape / while free-looking.
+    // it in/out and ignores it while free-looking.
     const armBombing =
       CAMERA.bombingRun &&
       this.payloadMode === 'water' &&
@@ -2000,14 +2150,32 @@ export class Game {
     // the airframe's VISUAL bank (sim bank × the model's chirality sign) leans the view into turns,
     // and rotor wash in ground effect + fire proximity feed the continuous shake floor. Impulse
     // kicks (drop recoil / douse thump / hard landing / strike / detonation) arrive via chase.kick
-    // at their events. A crash fall rides a high rumble so the tumble reads violent.
+    // at their events.
     const speed01 = Math.min(1, this.heliSim.speed / FLIGHT.maxSpeed);
     const visualBank = this.heliSim.bank * this.heli.bankSign;
     const heatProx = Math.max(0, 1 - this.nearestFireDist(hp.x, hp.z, activeFires) / CAMERA.rumbleHeatDist);
-    const rumble = this.heliSim.crashing
-      ? 0.8
+    const downed = this.crashed || this.heliSim.crashing;
+    const rumble = downed
+      ? 0
       : this.wash.surface * CAMERA.rumbleWash + heatProx * CAMERA.rumbleHeat + this.rotorLoad * AIR.shudder;
-    this.chase.update(dt, this.heliSim.position, this.heliSim.yaw, this.input.look, armBombing, spool, speed01, visualBank, rumble);
+    this.chase.slung = !this.heliSim.bare;
+    // Through a crash the camera backs off and keeps its own heading while the helicopter spins and tumbles in front of it.
+    this.chase.standBack = downed;
+    if (downed) {
+      this.crashYaw += CRASH.orbit * dt;
+      this.crashEye.lerp(this.heliSim.position, 1 - Math.exp(-CRASH.follow * dt));
+    }
+    this.chase.update(dt, downed ? this.crashEye : this.heliSim.position, downed ? this.crashYaw : this.heliSim.yaw, this.input.look, armBombing, spool, speed01, downed ? 0 : visualBank, rumble);
+    // A tower behind you would hide everything: come in until the view is clear.
+    const [lens, craft] = [this.chase.camera.position, this.heliSim.position];
+    _clear.set(craft.x, craft.y + 3, craft.z);
+    const far = lens.distanceTo(_clear);
+    // Look a little past the camera, so it starts moving before a wall reaches it, and glide: a tower flicking past must not
+    // snap the view in and out.
+    _beyond.lerpVectors(_clear, lens, 1.25);
+    const want = Math.max(Math.min(1, this.solids.sight(_clear, _beyond) * 1.25), Math.min(1, CITY.solid.eye / far));
+    this.eyeRoom += (want - this.eyeRoom) * (1 - Math.exp(-(want < this.eyeRoom ? 9 : 1.4) * dt));
+    if (this.eyeRoom < 0.999) lens.lerpVectors(_clear, lens, this.eyeRoom);
     this.updateAir(dt);
     this.realSky?.update(this.frame.uSunDir.value, this.chase.camera, this.scene);
     this.skyDome.position.copy(this.chase.camera.position); // keep the sky centered on the eye
@@ -2021,6 +2189,7 @@ export class Game {
     const patch = this.forestNear.object.position; // the sync near-spawn patch is built around its own origin
     this.forestNear.cull(this.chase.camera.position.x - patch.x, this.chase.camera.position.z - patch.z);
     for (const ring of this.hoverRings) ring.cull(this.chase.camera.position.x, this.chase.camera.position.z); // low-hover tree walls
+    this.traffic?.update(dt, this.heliSim.position.x, this.heliSim.position.z);
     this.groves?.cull(this.chase.camera.position.x, this.chase.camera.position.z); // null until the deferred build runs
     this.snags?.cull(this.chase.camera.position.x, this.chase.camera.position.z);
     // C5: trees the fire field reaches ignite, char, and collapse into black snags.
@@ -2162,6 +2331,7 @@ export class Game {
         const hx = f.x + wux * lead;
         const hz = f.z + wuz * lead;
         const rel = maxHeat > 0 ? heat / maxHeat : 1;
+        if (rel < FIREHEAD.minShare) continue;
         const opacity = FIREHEAD.baseOpacity * (FIREHEAD.minOpacityFrac + (1 - FIREHEAD.minOpacityFrac) * rel) * pulse;
         this.fireHeads.show(shown, hx, hz, this.world.groundHeightAt(hx, hz) + this.drawOffset(hx, hz), wux, wuz, f.size, opacity);
         shown++;
@@ -2182,7 +2352,7 @@ export class Game {
         inBriefing: this.inBriefing,
         frozen,
         speed: this.heliSim.speed,
-        yawRate: Math.abs(c.turn),
+        yawRate: Math.max(Math.abs(c.turn), Math.abs(c.lateral)),
         overWater,
         scooping,
         water: this.water,
@@ -2245,7 +2415,7 @@ export class Game {
       water: this.water,
       waterMax: this.capacity,
       scooping, // bucket actively filling → the HUD glows the water bar so "keep dipping" reads
-      bucketDetached: this.payloadMode === 'water' && !this.bucketAttached, // jettisoned → water pod reads "NO BUCKET"
+      bucketDetached: !this.roam && this.payloadMode === 'water' && !this.bucketAttached, // jettisoned → water pod reads "NO BUCKET"
 
       health: this.healthSim.health,
       healthLow: this.healthSim.low,
@@ -2277,7 +2447,7 @@ export class Game {
       // C3 stakes: structures to defend, the threat gauge, lose state + final score.
       structures: sList.map((s) => ({ x: s.x, z: s.z, kind: s.kind, health: s.health, burning: s.burning })),
       // Refuel bases (home + forward pads) — radar markers + the low-fuel RTB cue point to the nearest.
-      bases: this.baseSites,
+      bases: this.roam ? [this.nearestBase()] : this.baseSites, // twenty rim pointers would point nowhere
       threat: this.structures.threat,
       threatName: this.structures.threatName,
       lost: this.lost,
@@ -2288,10 +2458,12 @@ export class Game {
       objectives: this.endless ? undefined : this.runtime.tracker,
       fuel: this.fuelSim ? this.fuelSim.fuel : undefined,
       fuelLow: this.fuelSim ? this.fuelSim.low : undefined,
-      zones: this.crew ? this.crew.views.map((v) => ({ x: v.x, z: v.z, active: v.active, done: v.done, home: v.home, lost: v.lost })) : undefined,
+      zones: this.roam ? this.roamPins() : this.crew ? this.crew.views.map((v) => ({ x: v.x, z: v.z, active: v.active, done: v.done, home: v.home, lost: v.lost })) : undefined,
       // Open-world LIVE readout (Open Skies / Living Province): pilots in the sky (you + ghost peers) + the
       // running points total. Replaces the old province "DISPATCH" shift panel + the FFA "Points" objective
       // row. In a solo round there are no peers, so it reads 1 pilot (you) + your banked points.
+      roam: this.roam?.hud(this.heliSim.position),
+      atBase: !!this.roam && this.canRefuel() && this.heliSim.speed < MISSIONS.landSpeed,
       live: this.endless ? { pilots: (this.remotePilots?.count ?? 0) + 1, points: this.ffaScore } : undefined,
       townPins: this.living && this.province ? this.province.townPins(this.provTownPins) : undefined,
       shiftReport: this.provShiftResult ?? undefined, // set once the shift ends → the SHIFT REPORT debrief
@@ -2541,6 +2713,107 @@ export class Game {
     }
   }
 
+  /** Free roam: build the mode once the world and the HUD exist. */
+  private startRoam(savings: Savings): void {
+    const w = this.world;
+    const land = jobLand(w, this.city, this.solids, this.landingPads);
+    this.roam = new RoamMode(land, Math.random, savings, MAPGEO.realUnitsPerKm);
+    this.cargo = createCargoNet();
+    this.stretcher = createStretcher();
+    this.scene.add(this.cargo.group, this.stretcher);
+    this.setRig(null);
+    this.jobMarker = new JobMarker(this.scene, (x, z) => w.groundHeightAt(x, z) + this.drawOffset(x, z));
+    this.roamPanel = this.hud.startRoam({
+      savings,
+      accept: () => this.runRoam(this.roam!.accept()),
+      drop: () => this.runRoam(this.roam!.drop()),
+      buy: (part) => {
+        if (!buyPart(savings, part)) return false;
+        saveSavings(savings);
+        const cls = fitted(resolveHeliClass(this.heliId), savings.parts);
+        this.heliSim.refit(cls);
+        this.healthSim.toughness = cls.toughness;
+        this.capacity = cls.capacity;
+        this.fillRate = cls.fillRate;
+        return true;
+      },
+    });
+  }
+
+  private nearestBase(): { x: number; z: number } {
+    const { x, z } = this.heliSim.position;
+    const away = (b: { x: number; z: number }): number => Math.hypot(b.x - x, b.z - z);
+    return this.baseSites.reduce((a, b) => (away(b) < away(a) ? b : a));
+  }
+
+  private stepRoam(dt: number): void {
+    const roam = this.roam!;
+    const { position: p, speed, vertSpeed, yaw, agl, track } = this.heliSim;
+    const w = this.world;
+    const roof = this.roofY;
+    const water = roof === null && w.isOverWater(p.x, p.z);
+    this.runRoam(
+      roam.update(dt, {
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        track,
+        speed,
+        climb: vertSpeed,
+        yaw,
+        agl,
+        over: water ? 'water' : roof === null && w.placement.fuelAt(p.x, p.z) > 0.35 ? 'forest' : 'open',
+        landed: agl <= MISSIONS.landAgl && speed <= MISSIONS.landSpeed && !water,
+        roof: roof === null ? 0 : roof - w.groundHeightAt(p.x, p.z),
+        // Vancouver is one big town: city flying there is what the job is, so the streets are open to you.
+        town: !w.cityAt(p.x, p.z) && w.communities.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < c.radius + 60),
+        bridges: this.bridgePasses,
+        burning: (x, z, r) => this.fireSystem.burningNear(x, z, r),
+      }),
+    );
+    const { active, at } = roam.jobs;
+    this.jobMarker!.update(roam.stop, active?.stops[at + 1] ?? null, this.chase.camera.position);
+  }
+
+  /** Hang what the job needs and take off what it doesn't: free flight is a clean aircraft. */
+  private setRig(rig: Rig): void {
+    this.rig = rig;
+    const load = rig === 'cargo' ? this.cargo! : this.bucket;
+    const slung = rig === 'bucket' || rig === 'cargo';
+    this.slung = load.group;
+    this.slungAnchorY = load.topAnchorY;
+    this.bucketAttached = rig === 'bucket';
+    this.bucket.group.visible = rig === 'bucket';
+    this.cargo!.group.visible = rig === 'cargo';
+    this.stretcher!.visible = rig === 'stretcher';
+    this.rope.visible = this.cargoHook.visible = slung;
+    this.water = 0;
+    this.bucketFull = this.dumping = this.dropActive = false;
+    this.dropMarker.hide();
+    this.input.setDropVisible(rig === 'bucket');
+    this.hud.setFireTips(rig === 'bucket');
+    const p = this.heliSim.position;
+    this.bucketSim.parkAt(p.x, p.y - BUCKET3D.ropeLength, p.z);
+  }
+
+  private runRoam(cues: RoamCue[]): void {
+    if (this.roam!.rig !== this.rig) this.setRig(this.roam!.rig);
+    for (const c of cues) {
+      if (c.do === 'say') {
+        this.hud.pushComms('dispatch', c.text, c.tone);
+        this.audio.playSquelch(c.tone);
+      } else if (c.do === 'pop') this.roamPanel!.say(c.text, c.sub, c.good);
+      else if (c.do === 'ignite') this.fireSystem.igniteAt(c.x, c.z, this.fireSystem.cellsFromU(ROAM.jobs.fireStart));
+      else saveSavings(this.roam!.savings);
+    }
+  }
+
+  /** The radar's pointer: the stop being flown to, or where the call on offer is. */
+  private roamPins(): NonNullable<HudState['zones']> {
+    const s = this.roam!.stop ?? this.roam!.jobs.offer?.stops[0];
+    return s ? [{ x: s.x, z: s.z, active: true, done: false, home: false }] : [];
+  }
+
   /**
    * Living Province driver (parallel to stepEndless). Each frame: feed the world snapshot to ProvinceMode,
    * which emits any due dispatch calls + folds them into the province memory; run the returned actions
@@ -2707,7 +2980,7 @@ export class Game {
     // window — so helis parked at a base (or just-respawned over the pad) don't "collide".
     if (this.ffaInvuln <= 0 && this.engineStarted && !this.crashed && !this.heliSim.crashing && !this.inBriefing && this.heliSim.agl >= FFA.collideMinAgl) {
       const p = this.heliSim.position;
-      if (this.remotePilots.collides(p.x, p.y, p.z, FFA.collideRadius, FFA.collideMinAgl)) this.detonate('collision');
+      if (this.remotePilots.collides(p.x, p.y, p.z, FFA.collideRadius, FFA.collideMinAgl)) this.wreck('collision');
     }
   }
 
@@ -2796,7 +3069,7 @@ export class Game {
    * from the signals (dry tank → fuel, a structure past the protect line → structures). 'fire' is the
    * catch-all (e.g. a timeout, or a structures-min loss with everything still standing).
    */
-  private failCause(): 'tree' | 'impact' | 'airframe' | 'bridge' | 'fuel' | 'casualty' | 'timeout' | 'structures' | 'fire' {
+  private failCause(): 'tree' | 'building' | 'impact' | 'airframe' | 'bridge' | 'fuel' | 'casualty' | 'timeout' | 'structures' | 'fire' {
     if (this.crashed) return this.crashCause === 'collision' ? 'impact' : (this.crashCause ?? 'airframe'); // a crash isn't a mission-rule loss
     if (this.fuelLost) return 'fuel'; // universal dry-tank loss (latched Game-level, runtime may not have failed)
     // Otherwise map the constraint that actually latched (precise — not a re-guess from signals).
@@ -2816,7 +3089,7 @@ export class Game {
 
   /**
    * Finish a crash: latch the mission LOSS once the death hold has elapsed (the modal trigger — `lost`
-   * keeps `frozen` true and the HUD shows the MISSION FAILED banner next frame). `detonate()` already
+   * keeps `frozen` true and the HUD shows the MISSION FAILED banner next frame). `hitGround()` already
    * fired the explosion + mayday at the impact; this is just the delayed end-of-run. Kept Game-level
    * (not a MissionRuntime fail) so it's universal and the campaign verifier is untouched.
    */
@@ -2854,12 +3127,12 @@ export class Game {
     const SLOTS = 12; // candidate angles swept around the ring
     const GOLDEN = 2.399963; // golden-angle step (rad) → a low-collision sweep, client-ordered from `base`
     let best = { x: pad.x + Math.cos(base) * R, z: pad.z + Math.sin(base) * R };
-    if (occ.length === 0) return best; // no peers known → the deterministic base slot is enough
     let bestClear = -Infinity;
     for (let i = 0; i < SLOTS; i++) {
       const ang = base + i * GOLDEN;
       const x = pad.x + Math.cos(ang) * R;
       const z = pad.z + Math.sin(ang) * R;
+      if (this.solids.top(x, z, 9) > -Infinity) continue; // beside the hangar
       let clear = Infinity;
       for (const o of occ) clear = Math.min(clear, Math.hypot(o.x - x, o.z - z));
       if (clear >= FFA.collideRadius * 1.5) return { x, z }; // first comfortably-clear slot wins
@@ -2878,17 +3151,20 @@ export class Game {
    * bucket directly under the heli so the rope doesn't streak across the map from the crash site.
    */
   private respawnInFlight(): void {
+    if (this.roam) this.runRoam(this.roam.crash());
     // Clear the crash state.
     this.crashed = false;
-    this.crashHold = 0;
+    this.crashHold = Infinity;
     this.crashCause = null;
+    this.crash.reset();
     this.heliSim.crashing = false;
     this.heliSim.crashLanded = false;
     // Back in the air over home, engine running (no spool), level attitude. The home pad is the SAME
     // deterministic XZ for every pilot, so scatter onto a ring slot clear of the ghosts we can see —
     // two pilots who died together don't respawn overlapped (which would re-collide the instant immunity
     // ends), and stragglers re-entering a crowded pad land in a gap.
-    const pad = this.helipadXZ ?? { x: 0, z: 0, yaw: 0 };
+    const home = this.helipadXZ ?? { x: 0, z: 0, yaw: 0 };
+    const pad = this.roam ? { yaw: home.yaw, ...this.nearestBase() } : home;
     const s = this.ffaSpawnXZ(pad);
     const floorY = this.landingFloorAt(s.x, s.z);
     this.heliSim.hoverAt(s.x, s.z, floorY);
@@ -2904,7 +3180,8 @@ export class Game {
     this.lowFuelAlert = null;
     this.hud.setAlert(null);
     // Re-rig a fresh, empty bucket snapped under the heli (water mode) — no map-spanning rope snap.
-    if (this.payloadMode === 'water') {
+    if (this.roam) this.setRig(this.roam.rig);
+    else if (this.payloadMode === 'water') {
       this.bucketAttached = true;
       this.water = 0;
       this.bucketFull = false;
@@ -2936,74 +3213,115 @@ export class Game {
     this.audio.playSquelch('alert');
   }
 
+  /** The airframe is finished. On the deck it breaks up where it is; higher up it has to fall first. */
+  private wreck(cause: CrashCause): void {
+    if (this.crashed || this.heliSim.crashing) return;
+    if (this.heliSim.agl > CRASH.fallAbove) this.goDown(cause);
+    else this.hitGround(cause, Math.max(this.heliSim.landingImpact, HEALTH.hardLandingSink));
+  }
+
+  /** Control is lost in the air: the blades go, the load drops, and it spins down. `hitGround` finishes it. */
+  private goDown(cause: CrashCause): void {
+    const sim = this.heliSim;
+    if (sim.crashing || this.crashed || this.won || this.lost) return;
+    this.crashCause = cause;
+    if (cause === 'bridge') for (const st of this.bridgePass) st.under = false; // a clipped pass is not a clean one
+    this.startCrashCamera();
+    this.crash.strike(_wreckVel.set(sim.velX, sim.vertSpeed, sim.velZ), this.dropLoad());
+    sim.beginCrash();
+    this.chase.kick(CAMERA.kickStrike);
+    this.hud.flashDamage(1);
+    this.hud.setAlert(null);
+    this.audio.playCrash('strike');
+    this.hud.pushComms(
+      'warning',
+      cause === 'tree' ? 'Mayday! Rotor strike! Going down!' : cause === 'bridge' || cause === 'building' ? 'Clipped it. Mayday, going in!' : cause === 'collision' ? 'Mid-air! We tangled with another ship, going down!' : 'Mayday! She’s coming apart. Going down!',
+      'alert',
+    );
+    this.audio.playSquelch('alert');
+  }
+
   /**
-   * Blow up the wreck: the airframe has been destroyed (a tree strike that just hit the ground, an
-   * unsurvivable hard-landing slam, or the airframe ground to zero). Bursts a ball of embers + smoke at
-   * the airframe, flashes the screen, fires the impact boom + cause-specific mayday call — all RIGHT NOW
-   * — then starts the death hold (`crashed` freezes gameplay; the modal waits CRASH.deathHold so the
-   * player SEES the crash). Fires ONCE (guarded on `crashed`). `cause` picks the radio line.
+   * It meets the ground at `sink` u/s, still carrying its forward speed. Gameplay stops here (`crashed`), but the wreck keeps going:
+   * `CrashScene` breaks it up, and `updateWreck` answers the fuel going up. Fires once.
    */
-  private detonate(cause: 'tree' | 'impact' | 'airframe' | 'bridge' | 'collision'): void {
-    if (this.crashed) return; // the wreck only blows once
+  private hitGround(cause: CrashCause, sink: number): void {
+    if (this.crashed) return;
+    const sim = this.heliSim;
+    if (!sim.crashing) this.startCrashCamera();
     this.crashed = true;
-    // Free-for-all: linger only briefly on the fireball, then respawn in flight (finishCrash). A normal
-    // mission holds longer before the MISSION FAILED modal.
-    this.crashHold = this.endless ? FFA.respawnSec : CRASH.deathHold;
-    const p = this.heliSim.position;
-    // Explosion: a fountain of sparks + a few dense smoke puffs off the impact point (reuses the
-    // fire VFX pools — no new scene objects, no recompiles), plus a hard red screen flash + boom.
-    for (let i = 0; i < CRASH.explodeEmbers; i++) this.embers.emit(p.x, p.y + 1.5, p.z, 1);
-    for (let i = 0; i < CRASH.explodeSmoke; i++) this.smoke.emit(p.x, p.y + 2, p.z, 1);
-    this.chase.kick(CAMERA.kickCrash); // the detonation slams the camera
-    this.lens.vignettePulse = 1; // and the lens flinches hard
+    this.crashCause = cause;
+    const { group } = this.heli;
+    group.position.copy(sim.position);
+    group.rotation.set(sim.bank * this.heli.bankSign, sim.yaw, sim.pitch, 'YZX');
+    // Forward speed pitches it over its nose; whatever turn or roll it had carries on.
+    const v = _wreckVel.set(sim.velX, -sink, sim.velZ);
+    const spin = new THREE.Vector3(v.z, 0, -v.x).multiplyScalar(0.05).add(new THREE.Vector3(0, -sim.turning, 0));
+    this.crash.land(v, spin, this.dropLoad());
+    if (this.stretcher) this.stretcher.visible = false;
+    if (this.crash.drowned) {
+      for (let i = 0; i < 3; i++) this.ripples.spawn(sim.position.x + (i - 1) * 3, sim.position.z + (i % 2) * 3, WATER.dropStrength);
+      this.crashHold = CRASH.holdAfter + 1;
+    } else for (let i = 0; i < CRASH.explodeEmbers / 2; i++) this.embers.emit(sim.position.x, sim.position.y + 0.8, sim.position.z, 0.5);
+    this.chase.kick(CAMERA.kickCrash * 0.7);
+    this.lens.vignettePulse = 1;
     this.hud.flashDamage(1);
-    this.hud.setAlert(null); // the warnings have done their job — it's a wreck now
-    this.audio.playCrash();
-    const message =
-      cause === 'tree'
-        ? 'Airframe down in the trees. Mayday, mayday.'
-        : cause === 'impact'
-          ? 'Heavy impact. She’s gone. Mayday.'
-          : cause === 'bridge'
-            ? 'She’s in the river by the bridge. Mayday.'
-            : cause === 'collision'
-              ? 'Mid-air! We tangled with another ship, going down!'
-              : 'Mayday. Airframe down!';
-    this.hud.pushComms('warning', message, 'alert');
+    this.hud.setAlert(null);
+    this.audio.playCrash(this.crash.drowned ? 'splash' : 'hit');
+    this.hud.pushComms(
+      'warning',
+      this.crash.drowned
+        ? 'She’s in the water. Mayday, mayday.'
+        : cause === 'tree'
+          ? 'Airframe down in the trees. Mayday, mayday.'
+          : cause === 'impact'
+            ? 'Heavy impact. She’s gone. Mayday.'
+            : 'Mayday. Airframe down!',
+      'alert',
+    );
     this.audio.playSquelch('alert');
   }
 
-  /**
-   * Begin a tree-strike crash: the airframe flew into the canopy. Hands the flight model into its
-   * crumble-and-fall state (it now tumbles to the ground, where detonate() finishes it), and sells the
-   * strike immediately with a red flash + an alert squelch + a mayday call. No-op if already going down.
-   */
-  private beginTreeCrash(): void {
-    if (this.heliSim.crashing || this.won || this.lost) return;
-    this.crashCause = 'tree';
-    this.heliSim.beginCrash();
-    this.chase.kick(CAMERA.kickStrike); // the rotor strike — the world hits back
-    this.hud.flashDamage(1);
-    this.hud.setAlert(null);
-    this.hud.pushComms('warning', 'Mayday! Rotor strike! Going down!', 'alert');
-    this.audio.playSquelch('alert');
+  /** Per frame from the moment control is lost: the pieces, the blast, and the camera's eye on the cabin. */
+  private updateWreck(dt: number): void {
+    const { crash, heliSim: sim } = this;
+    if (!this.crashed) crash.fallTrail(dt, sim.position, _wreckVel.set(sim.velX, sim.vertSpeed, sim.velZ));
+    const news = crash.update(dt, { x: this.wind.vx, z: this.wind.vz }, this.chase.camera, this.skyLights);
+    if (!this.crashed) return;
+    sim.followWreck(crash.at, crash.drift, this.surfaceAt(crash.at.x, crash.at.z));
+    if (news.knock > 7 && crash.since > 0.25) this.audio.playCrash('scrape', Math.min(1, news.knock / 25));
+    if (!news.blast) return;
+    const { x, y, z } = crash.at;
+    for (let i = 0; i < CRASH.explodeEmbers; i++) this.embers.emit(x, y + 1.5, z, 1);
+    this.chase.kick(CAMERA.kickCrash * 0.6);
+    this.lens.flash = Math.max(this.lens.flash, 0.3);
+    this.audio.playCrash('blast');
+    this.crashHold = CRASH.holdAfter;
   }
 
-  /**
-   * Begin a bridge-strike crash: the airframe clipped a bridge while threading it. Same crumble-and-
-   * fall as a tree strike (it tumbles to the river, where detonate('bridge') finishes it), with a
-   * bridge-specific mayday so the cause is unmistakable. No-op if already going down.
-   */
-  private beginBridgeCrash(): void {
-    if (this.heliSim.crashing || this.won || this.lost) return;
-    this.crashCause = 'bridge';
-    for (const st of this.bridgePass) st.under = false; // a clipped pass is not a clean one
-    this.heliSim.beginCrash();
-    this.chase.kick(CAMERA.kickStrike); // clipped the bridge — same violent read as a tree strike
-    this.hud.flashDamage(1);
-    this.hud.setAlert(null);
-    this.hud.pushComms('warning', 'Clipped the bridge. Mayday, going in!', 'alert');
-    this.audio.playSquelch('alert');
+  private startCrashCamera(): void {
+    this.crashYaw = this.heliSim.yaw;
+    this.crashEye.copy(this.heliSim.position);
+  }
+
+  /** Let go of whatever hangs on the line, so it falls on its own. Null if nothing does. */
+  private dropLoad(): THREE.Object3D | null {
+    this.dropMarker.hide();
+    if (!this.rope.visible) return null;
+    this.rope.visible = this.cargoHook.visible = false;
+    return this.slung;
+  }
+
+  /** The ground as the wreck meets it: drawn land, roofs, water and walls. */
+  private wreckGround(): WreckGround {
+    return {
+      height: (x, z, y) => {
+        const land = this.world.groundHeightAt(x, z) + this.drawOffset(x, z);
+        return Math.max(land, this.solids.roofUnder(x, z, y) ?? -Infinity);
+      },
+      water: (x, z) => (this.solids.roofUnder(x, z, this.heliSim.position.y) === null ? this.world.waterLevelAt(x, z) : null),
+      wall: (x, y, z, r) => this.solids.wall(x, y, z, r, 1.5),
+    };
   }
 
   /**
@@ -3030,13 +3348,30 @@ export class Game {
           st.cd = BRIDGE.rewardCooldown;
           // In Open Skies the pass is worth points (fed into ffaScore in stepEndless), so call out the
           // bonus; elsewhere it's pure recognition. Same headline message either way.
-          const msg = this.endless ? `That was some crazy move  +${FFA.pointsPerBridge}` : 'That was some crazy move';
+          const msg = this.endless && !this.roam ? `That was some crazy move  +${FFA.pointsPerBridge}` : 'That was some crazy move';
           this.hud.pushComms('crew', msg, 'info');
           this.audio.playSquelch('info');
         }
       }
       st.under = under;
     }
+  }
+
+  /** Tell the flight model about the air it is in and the load on its hook: gusts, fire below, a swinging bucket. */
+  private feelAir(load: number): void {
+    const sim = this.heliSim;
+    const p = sim.position;
+    sim.assist = handling() === 'easy';
+    sim.bare = !this.rope.visible; // the longline is drawn exactly when something hangs from the hook
+    const [out, up] = FLIGHT.fireAirReach;
+    const over = Math.max(0, 1 - this.nearestFireDist(p.x, p.z, this.fireSystem.active()) / out) * Math.max(0, 1 - sim.agl / up);
+    const flying = Math.min(1, sim.agl / 12); // nothing shakes it on the ground
+    sim.rough = flying * Math.min(1, this.wind.strength * FLIGHT.roughWind * (0.5 + 0.5 * Math.min(1, sim.agl / 80)) + over * FLIGHT.roughFire);
+    sim.updraft = flying * over * FLIGHT.fireLift;
+    // A bucket set down beside the landed aircraft hangs on a slack line and pulls on nothing.
+    const hung = load > 0 && this.payloadMode === 'water' && this.bucketAttached && sim.agl >= BUCKET3D.parkAgl;
+    sim.slingX = hung ? this.bucketSim.position.x - this.cargoHook.position.x : -sim.velX * BUCKET3D.swayFromVel;
+    sim.slingZ = hung ? this.bucketSim.position.z - this.cargoHook.position.z : -sim.velZ * BUCKET3D.swayFromVel;
   }
 
   /**
@@ -3047,6 +3382,51 @@ export class Game {
    * warning, so the player gets honest, aviation-correct notice before they slam in. Returns null when
    * a strike was triggered (the crash takes over) or when there's nothing to warn about.
    */
+  /** What a hanging bucket would rest on: ground, treetop, or a roof below the aircraft. */
+  private restAt(x: number, z: number): number {
+    return Math.max(this.obstacles.heightAt(x, z), this.solids.roofUnder(x, z, this.heliSim.position.y) ?? -Infinity);
+  }
+
+  /** Buildings and bridges are solid: touching one with any part of the aircraft is a crash, however slowly. Flying under a bridge is a stunt. */
+  private hitCity(dt: number): void {
+    const S = CITY.solid;
+    const p = this.heliSim.position;
+    if (this.solids.clipped(p.x, p.y, p.z, S.tall)) return this.goDown('bridge');
+    if (this.ffaInvuln <= 0 && this.solids.touched(p.x, p.y, p.z)) return this.wreck('building');
+    const pass = this.underPass;
+    pass.rest -= dt;
+    if (this.solids.underBridge(p.x, p.y, p.z)) pass.from ??= { x: p.x, z: p.z };
+    else if (pass.from) {
+      if (Math.hypot(p.x - pass.from.x, p.z - pass.from.z) > S.radius && this.heliSim.speed > ROAM.stunts.spinSpeed && pass.rest <= 0) {
+        this.bridgePasses++;
+        pass.rest = S.bridgeAgain;
+      }
+      pass.from = null;
+    }
+  }
+
+  /** How fast the ground is coming up at the craft along its track, units/s. Averaged over a rotor's length, so a kerb or bank is no wall. */
+  private slopeAhead(): number {
+    const { position: p, speed } = this.heliSim;
+    if (speed < 4) return 0;
+    const [vx, vz] = this.heliSim.track;
+    const reach = 14;
+    return ((this.world.groundHeightAt(p.x + vx * reach, p.z + vz * reach) - this.world.groundHeightAt(p.x, p.z)) / reach) * speed;
+  }
+
+  /** Will the present track run into the ground or a building ahead within a few seconds? */
+  private hillAhead(): boolean {
+    const { position: p, speed, vertSpeed } = this.heliSim;
+    if (speed < 12) return false;
+    const [vx, vz] = this.heliSim.track;
+    if (this.solids.touched(p.x + vx * speed, p.y + vertSpeed, p.z + vz * speed)) return true; // a wall, one second off
+    for (const s of this.mountains ? MOUNTAIN.warnSeconds : CRASH.warnSeconds) {
+      const y = p.y + Math.max(vertSpeed, 0) * s;
+      if (this.world.groundHeightAt(p.x + vx * speed * s, p.z + vz * speed * s) > y) return true;
+    }
+    return false;
+  }
+
   private checkHazards(): string | null {
     const x = this.heliSim.position.x;
     const z = this.heliSim.position.z;
@@ -3058,15 +3438,16 @@ export class Game {
     // box test per bridge; harmless when there are none.) Threading cleanly UNDER returns false.
     for (const bridge of this.bridges) {
       if (bridge.collider.strike(x, belly, z)) {
-        this.beginBridgeCrash();
+        this.goDown('bridge');
         return null;
       }
     }
 
     // Tree strike / canopy proximity (one O(1) grid query for the worst treetop near the airframe).
     const strike = this.obstacles.heliStrike(x, z, belly, CRASH.heliRadius, CRASH.canopyCore);
-    if (strike && strike.pen >= CRASH.strikeBite) {
-      this.beginTreeCrash();
+    const trunk = this.obstacles.heliStrike(x, z, belly, CRASH.bodyRadius, CRASH.canopyCore);
+    if ((strike && strike.pen >= CRASH.strikeBite) || (trunk && trunk.pen >= CRASH.bodyBite)) {
+      this.goDown('tree');
       return null;
     }
     const terrainClose = !!strike && strike.pen >= CRASH.warnBite;
@@ -3082,6 +3463,7 @@ export class Game {
     if (sinkArmed && agl < CRASH.pullUpAlt && sink >= CRASH.sinkWarningRate) return 'PULL UP';
     if (terrainClose && agl < CRASH.pullUpAlt) return 'TERRAIN: PULL UP';
     if (terrainClose) return 'TERRAIN';
+    if (this.hillAhead()) return 'TERRAIN: PULL UP';
     return null;
   }
 
@@ -3089,7 +3471,7 @@ export class Game {
    * Hard-landing feedback: the airframe number quietly dropping went unnoticed, so a dent now FIRES a
    * red impact flash + a severity-scaled Dispatch warning + a squelch. `lost` is the health fraction
    * shed this touchdown; once the airframe crosses the warn line it escalates to a critical alert. The
-   * HEALTH bar in the strip visibly drops alongside (animated). detonate() owns the mayday + explosion
+   * HEALTH bar in the strip visibly drops alongside (animated). hitGround() owns the mayday + explosion
    * when a slam is fatal (or grinds the airframe to zero); this is only the SURVIVABLE-dent feedback.
    */
   private reportAirframeHit(lost: number): void {
@@ -3129,7 +3511,8 @@ export class Game {
     c: ControlState,
     frozen: boolean,
   ): { scooping: boolean; scraping: boolean; dropping: boolean; overWater: boolean } {
-    const fillRatio = this.water / this.capacity;
+    const crates = this.rig === 'cargo';
+    const fillRatio = crates ? ROAM.jobs.cargoLoad : this.water / this.capacity;
     // The load hangs under the rotor mast, so it pulls straight down through the lift. The hook tilts with the
     // airframe; the hang height does not, so how low you fly to scoop never depends on your pitch.
     const g = this.heli.group;
@@ -3141,14 +3524,14 @@ export class Game {
     // it out on the pad just ahead of the nose, line slack. While AGL is below `parkAgl` we PARK the
     // bucket there (upright, motion zeroed) and hand back to the pendulum once it lifts off.
     // Never over water: a full descent there is a scoop, and parking the bucket would stop it filling.
-    const onGround = this.heliSim.agl < BUCKET3D.parkAgl && !this.world.isOverWater(this.heliSim.position.x, this.heliSim.position.z);
+    const onGround = this.heliSim.agl < BUCKET3D.parkAgl && (this.roofY !== null || !this.world.isOverWater(this.heliSim.position.x, this.heliSim.position.z));
     let dipping = false;
     if (onGround) {
       const fx = Math.cos(this.heliSim.yaw);
       const fz = -Math.sin(this.heliSim.yaw); // world-forward for this heading (nose = +X)
       const px = this.heliSim.position.x + fx * BUCKET3D.parkAhead;
       const pz = this.heliSim.position.z + fz * BUCKET3D.parkAhead;
-      const py = this.obstacles.heightAt(px, pz) + BUCKET3D.bottomOffset; // rest on the ground
+      const py = this.restAt(px, pz) + BUCKET3D.bottomOffset; // rest on the ground
       this.bucketSim.parkAt(px, py, pz);
     } else {
       // "Submerged" is read from the World water plane under the bucket's XZ (last frame's position —
@@ -3158,9 +3541,9 @@ export class Game {
       // and (2) the test is on the bucket's UNDERSIDE — so once the mouth is at/below the surface (and
       // deeper always counts) it fills, instead of demanding the higher origin point sit in a thin band.
       const wl = this.world.scoopWaterAt(this.bucketSim.position.x, this.bucketSim.position.z, BUCKET3D.dipReach);
-      dipping = wl !== null && this.bucketSim.position.y - BUCKET3D.bottomOffset <= wl + BUCKET3D.dipThreshold;
+      dipping = !crates && wl !== null && this.bucketSim.position.y - BUCKET3D.bottomOffset <= wl + BUCKET3D.dipThreshold;
       // Collision surface under the bucket (terrain raised to any treetop it'd catch on).
-      const obstacleY = this.obstacles.heightAt(this.bucketSim.position.x, this.bucketSim.position.z);
+      const obstacleY = this.restAt(this.bucketSim.position.x, this.bucketSim.position.z);
       this.bucketObstacleY = obstacleY; // cache the raw surface under the bucket for the drop-AGL term
       this.bucketSim.update(dtMs, _bellyAnchor, this.heliSim.velX, this.heliSim.velZ, fillRatio, dipping, obstacleY);
     }
@@ -3242,7 +3625,7 @@ export class Game {
       }
     }
 
-    const dropping = this.updateDrop(c, dtMs);
+    const dropping = !crates && this.updateDrop(c, dtMs);
     return { scooping, scraping, dropping, overWater };
   }
 
@@ -3258,7 +3641,7 @@ export class Game {
    * flattest dry candidate, BIASED onto the lake-facing shore. The parked heli faces OUT over the
    * base's scoop lake (the water it scoops from), so a cold-start lift-off points at open water.
    */
-  private findHelipadSpot(depot: { x: number; z: number }): { x: number; z: number; yaw: number } {
+  private findHelipadSpot(depot: { x: number; z: number }, facing: number): { x: number; z: number; yaw: number } {
     const roadClear = 10; // keep the ~7u-radius deck this far off a road centreline
     // The base sits on the shore of its scoop lake — find that lake (nearest to the depot) so the deck
     // can sit on its shore and the nose can point at the water. Null only on a (theoretical) lakeless map.
@@ -3273,15 +3656,18 @@ export class Game {
     }
     let best: { x: number; z: number; yaw: number } | null = null;
     let bestScore = -Infinity;
-    // Two rings inside the 34u cleared yard: the outer is the nominal offset, the inner gives the
-    // search room to step OFF a road that grazes the yard (the home base is the road network's root,
-    // so a highway leaves right past it — without this the deck can land square on the carriageway).
-    for (const R of [16, 12]) {
+    // Rings inside the cleared yard: the nominal offset, then wider ones to step off a road that grazes the yard (the
+    // home base is the road network's root, so a highway leaves right past it).
+    const yard = new CitySolids({ buildings: [], decks: [] }, () => 0);
+    this.solidBase(depot.x, depot.z, facing, yard);
+    for (const R of HELIPAD.fromHangar) {
+      if (best && this.world.distanceToRoad(best.x, best.z) >= roadClear) break;
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
         const x = depot.x + Math.cos(a) * R;
         const z = depot.z + Math.sin(a) * R;
         if (this.world.isOverWater(x, z)) continue; // a pad in the lake is no good
+        if (yard.top(x, z, HELIPAD.hangarRoom) > -Infinity) continue; // room for tail and blades beside the hangar
         // Keep the deck clear of the carriageway: a strong penalty inside `roadClear` so a truly
         // clear candidate always wins, but if a road hugs the whole yard we still pick the least-bad.
         const dRoad = this.world.distanceToRoad(x, z);
@@ -3300,6 +3686,19 @@ export class Game {
       }
     }
     return best ?? { x: depot.x, z: depot.z, yaw: 0 };
+  }
+
+  /** A base's hangar and fuel tank, as `airBase` draws them, made solid. Returns what to call when it burns down. */
+  private solidBase(x: number, z: number, yaw: number, into = this.solids): () => void {
+    const s = STRUCTURES.depotSize * sceneScale().depot;
+    const tank = s * 1.78;
+    const parts = [into.house(x, z, s * 1.1, s * 0.8, yaw, s * 0.93), into.house(x + Math.cos(yaw) * tank, z - Math.sin(yaw) * tank, s * 0.35, s * 0.64, yaw, s * 0.5)];
+    return () => parts.forEach((fall) => fall());
+  }
+
+  private solidCabin(x: number, z: number, yaw: number): () => void {
+    const s = STRUCTURES.cabinSize * sceneScale().cabin;
+    return this.solids.house(x, z, s * 1.1, s * 0.9, yaw, s * (1.15 + STRUCTURES.roofRiseFactor * 0.8));
   }
 
   /** True when the heli is set DOWN (skids down, stopped) on the home-base pad — the re-rig spot. */
@@ -3404,7 +3803,7 @@ export class Game {
     // the nominal point (0 for the nominal itself) — so the nominal is judged on the SAME terms and a
     // nominal that landed ON a road loses to a shoulder spot instead of winning the tie by default.
     const score = (x: number, z: number, rr: number): number => {
-      if (this.world.isOverWater(x, z)) return -Infinity;
+      if (this.world.isOverWater(x, z) || this.solids.top(x, z, SETTLEMENT3D.padClear) > -Infinity) return -Infinity;
       const dRoad = this.world.distanceToRoad(x, z);
       const roadPenalty = dRoad < roadClear ? (roadClear - dRoad) * 8 : 0; // steep inside the keep-clear band
       return -this.world.slopeAt(x, z) * 40 - rr * 0.1 - roadPenalty; // flat, near nominal, off-road
@@ -3415,7 +3814,8 @@ export class Game {
       const a = (i / 12) * Math.PI * 2;
       // A third, wider ring gives the search room to actually clear a road running through the nominal
       // point (the inner rings can all still be on the carriageway when the LZ is sited right on it).
-      for (const rr of [R * 0.5, R, R * 1.6]) {
+      // Wider still only when buildings or water fill all of that.
+      for (const rr of [R * 0.5, R, R * 1.6, ...(bestScore === -Infinity ? [R * 2.4, R * 3.4, R * 4.6] : [])]) {
         const x = cx + Math.cos(a) * rr;
         const z = cz + Math.sin(a) * rr;
         const s = score(x, z, rr);
@@ -3436,6 +3836,7 @@ export class Game {
    * low scoop over water away from a pad still bottoms out normally).
    */
   private landingFloorAt(x: number, z: number): number {
+    this.roofY = this.solids.roofUnder(x, z, this.heliSim?.position.y ?? Infinity) ?? null;
     const real = this.world.flightFloorAt(x, z);
     let floor = real;
     for (const pad of this.landingPads) {
@@ -3447,7 +3848,7 @@ export class Game {
       const eased = Math.min(real, padFloor + (real - padFloor) * s);
       if (eased < floor) floor = eased;
     }
-    return floor;
+    return this.roofY === null ? floor : Math.max(floor, this.roofY + FLIGHT.landClearance); // a roof beside a pad still holds you up
   }
 
   /**

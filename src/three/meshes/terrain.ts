@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { World } from '../World';
 import type { BiomeSample } from '../world/biomes';
-import { CLOUDS, EROSION, FOREST, PRAIRIE, TERRAIN_TEX } from '../config';
+import { CLOUDS, EROSION, FOREST, MOUNTAIN, PRAIRIE, TERRAIN_TEX } from '../config';
 import { FrameContext } from '../render/FrameContext';
 import { loadAlbedo } from './pbrTextures';
 import type { ErosionField } from '../world/erosion';
-import { GROUND_PARS, groundBody, groundUniforms, type GroundSurface } from './groundSurface';
+import { GROUND_PARS, NOISE_FBM, groundBody, groundUniforms, type GroundSurface } from './groundSurface';
 
 /**
  * Procedural forest-floor terrain for the 3D world.
@@ -177,6 +177,7 @@ export function groundColour(
   let [r, g, b] = richerColor(s.color, vx, vz);
   const prairie = world.prairieAt(vx, vz) * (1 - world.builtAt(vx, vz)) ** 2; // no crops between the houses
   cover?.setXYZW(i, s.cover[0] * (1 - 0.65 * prairie), s.cover[1], s.cover[2] * (1 - prairie), prairie);
+  if (world.city) cover?.setW(i, world.builtAt(vx, vz) * world.cityAt(vx, vz)); // a map with a city has no fields: the same channel says where it is paved
   if (prairie > 0) {
     const w = prairie * 0.75 * (1 - s.cover[1]) * (1 - s.cover[0]);
     r += (DRY_GRASS.r - r) * w;
@@ -202,7 +203,7 @@ export function groundColour(
 
 /** The one ground material. `extent` is the area the erosion and shade maps cover. */
 export function createTerrainMaterial(
-  extent: { sizeX: number; sizeZ: number; hasSnow: boolean },
+  extent: { sizeX: number; sizeZ: number; hasSnow: boolean; mountains?: boolean; paved?: boolean },
   frame?: FrameContext,
   burn?: TerrainBurn,
   textured = false,
@@ -216,7 +217,7 @@ export function createTerrainMaterial(
   });
   const eroded = erosion && { tex: erosionTexture(erosion), sizeX: extent.sizeX, sizeZ: extent.sizeZ };
   if (eroded) material.addEventListener('dispose', () => eroded.tex.dispose()); // patched-in uniform → Game's sweep can't see it
-  addTerrainDetail(material, frame, burn, textured && TERRAIN_TEX.enabled, eroded, ground && { surface: ground, uniforms: groundUniforms(ground, extent) });
+  addTerrainDetail(material, frame, burn, textured && TERRAIN_TEX.enabled, eroded, ground && { surface: ground, uniforms: groundUniforms(ground, extent) }, extent.mountains);
   if (ground) material.addEventListener('dispose', () => ground.shade.tex.dispose());
   return material;
 }
@@ -428,7 +429,7 @@ function erosionTexture(e: ErosionField): THREE.DataTexture {
  *    and cliffs read as rough rock while the flats stay soft grass/forest floor.
  *  - **Color mottle** on the flats breaks up the uniform per-biome fill.
  */
-function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameContext, burn?: TerrainBurn, textured = false, eroded?: ErosionMap, ground?: { surface: GroundSurface; uniforms: Record<string, THREE.IUniform> }): void {
+function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameContext, burn?: TerrainBurn, textured = false, eroded?: ErosionMap, ground?: { surface: GroundSurface; uniforms: Record<string, THREE.IUniform> }, mountains = false): void {
   const DETAIL_SCALE = 0.14; // fine grain frequency (world units → ~7u wavelength)
   const PATCH_SCALE = 0.018; // broad color-patch frequency
   const MOTTLE = 0.24; // albedo lighten/darken range on the flats
@@ -460,6 +461,8 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
       shader.uniforms.uBurnSize = { value: new THREE.Vector2(burn.sizeX, burn.sizeZ) };
     }
     if (ground) Object.assign(shader.uniforms, ground.uniforms);
+    const ridges = !!mountains && !!frame;
+    if (ridges) shader.uniforms.uSunDir = frame!.uSunDir;
     if (eroded) {
       shader.uniforms.uEroTex = { value: eroded.tex };
       // World XZ → uv, landing grid node 0 / n-1 on the first / last texel CENTRE.
@@ -485,10 +488,10 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
     }
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vTerrWorld;\nvarying vec3 vTerrN;${ground ? '\nattribute vec4 cover;\nvarying vec4 vCover;' : ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vTerrWorld;\nvarying vec3 vTerrN;${ground ? '\nattribute vec4 cover;\nvarying vec4 vCover;' : ''}${ridges ? '\nattribute float ridge;\nvarying float vRidge;' : ''}`)
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvTerrWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;' + (ground ? '\nvCover = cover;' : ''),
+        '#include <begin_vertex>\nvTerrWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;' + (ground ? '\nvCover = cover;' : '') + (ridges ? '\nvRidge = ridge;' : ''),
       )
       // The terrain mesh sits at the origin (identity model), so the object normal IS
       // the world normal — used for triplanar weights + slope.
@@ -506,6 +509,7 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
         ${eroded ? 'uniform sampler2D uEroTex; uniform vec4 uEroMap; uniform vec3 uScree;' : ''}
         ${textured ? 'uniform sampler2D uGroundTex, uRockTex, uScorchTex; uniform float uTexScale, uGroundStr, uGroundMid, uRockStr, uRockBright, uScorchStr;' : ''}
         ${ground ? GROUND_PARS : ''}
+        ${ridges ? 'varying float vRidge; uniform vec3 uSunDir;' : ''}
         float h21(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
         float vnoise(vec2 p){
           vec2 i = floor(p), f = fract(p);
@@ -513,7 +517,7 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
           float a = h21(i), b = h21(i + vec2(1.0, 0.0)), c = h21(i + vec2(0.0, 1.0)), d = h21(i + vec2(1.0, 1.0));
           return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
         }
-        float fbm2(vec2 p){ return vnoise(p) * 0.6 + vnoise(p * 2.3 + 5.1) * 0.3 + vnoise(p * 4.7 + 9.2) * 0.1; }
+        ${ground ? NOISE_FBM : 'float fbm2(vec2 p){ return vnoise(p) * 0.6 + vnoise(p * 2.3 + 5.1) * 0.3 + vnoise(p * 4.7 + 9.2) * 0.1; }'}
         // Triplanar fbm: blend the three world-plane projections by the |normal| so the
         // pattern never stretches on a vertical face.
         float fbmTri(vec3 wp, vec3 bw, float s){
@@ -647,7 +651,19 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
         }
         #include <lights_physical_fragment>`,
       );
+    if (ridges) {
+      // Horizon mapping: each vertex knows how high the ridge between it and the sun stands, so whole mountains cast
+      // shadows across their valleys, and the shadows climb as the sun sinks. No shadow map reaches that far.
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <lights_fragment_begin>',
+        THREE.ShaderChunk.lights_fragment_begin.replace(
+          'getDirectionalLightInfo( directionalLight, directLight );',
+          `getDirectionalLightInfo( directionalLight, directLight );
+          directLight.color *= smoothstep(-0.05, 0.05, uSunDir.y / max(length(uSunDir.xz), 1e-3) - vRidge * ${MOUNTAIN.shadeTop.toFixed(2)});`,
+        ),
+      );
+    }
   };
   material.customProgramCacheKey = () =>
-    `bmf-terrain-detail-v7${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}`;
+    `bmf-terrain-detail-v8${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}${mountains ? '-ridge' : ''}`;
 }

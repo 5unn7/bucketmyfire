@@ -26,7 +26,8 @@ for (const id of regionIds().filter((r) => getRegion(r).geo?.raster)) {
   const digests = seeds.map((seed) => {
     const w = new World(seed, { regionId: id });
     console.log(`${id} seed ${seed}: ${w.sizeX.toFixed(0)} x ${w.sizeZ.toFixed(0)} u, ${w.lakes.length} lakes, ${w.roads.length} roads`);
-    check(Math.abs(Math.max(w.sizeX, w.sizeZ) / MAPGEO.realUnitsPerKm - 10) < 0.01, 'is 10 km across');
+    const km = getRegion(id).geo!.mapKm!;
+    check(Math.abs(Math.max(w.sizeX, w.sizeZ) / MAPGEO.realUnitsPerKm - km) < 0.01, `is ${km} km across`);
     const inside = (x: number, z: number): boolean => w.isInProvince(x, z);
     for (const c of w.communities) {
       const water = w.distanceToWater(c.x, c.z);

@@ -21,3 +21,15 @@ export const FLIGHT_TIPS: readonly string[] = [
   'Refuel and rig a fresh bucket at any base.',
   'Cut the head first, then knock down the flanks.',
 ];
+
+/** Free roam with nothing on the hook: flying and stunts, not fire. */
+export const ROAM_TIPS: readonly string[] = [
+  'Stunts pay when you stop. Hit something and they’re gone.',
+  'Mix your stunts. Variety multiplies the pot.',
+  'Turn hard at speed to spin a full circle.',
+  'Dive steep, then pull out low.',
+  'Fly under a bridge for a big payout.',
+  'Land into the wind. A headwind holds you steady.',
+  'Skim the water fast and low. Keep the skids dry.',
+  'Set down at a base to fit better parts.',
+];

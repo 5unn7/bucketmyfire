@@ -17,6 +17,8 @@ import type { HudState, MapLabels } from './types';
 
 const RANGE_NEAR = 160; // world units to the radar edge when collapsed (zoomed-in local map)
 const EXPAND_ZOOM = 0.6; // DEFAULT px per world unit in the expanded map — DRAG to pan, +/−/wheel/pinch to zoom
+const WIDE_MAP = 15000; // units across, above which the radar uses the wide range
+const RANGE_WIDE = 1500;
 const ZOOM_MIN = 0.22; // most zoomed-OUT (roughly the whole province in view)
 const ZOOM_MAX = 1.8; // most zoomed-IN (a base + its lake fill the panel)
 
@@ -37,6 +39,8 @@ export class Radar {
   private dragStartY = 0;
   private dragStartPanX = 0;
   private dragStartPanZ = 0;
+  private zoomMin = ZOOM_MIN;
+  private range = RANGE_NEAR; // world units from the heli to the rim
   private expandZoom = EXPAND_ZOOM; // live px/world-unit in the expanded map (wheel / pinch / +/− buttons adjust it)
   private pointers = new Map<number, { x: number; y: number }>(); // active pointers on the radar (for pinch-zoom)
   private pinchDist0 = 1; // baseline finger spread + zoom + world-midpoint at the start of a pinch
@@ -55,6 +59,7 @@ export class Radar {
   private burnCanvas: HTMLCanvasElement | null = null;
   private burnCtx: CanvasRenderingContext2D | null = null;
   private burnImg: ImageData | null = null;
+  private burnStep = 1; // field cells per raster pixel
   private burnAge = 999; // frames since the raster was last rebuilt (force a build on first draw)
 
   constructor(minimap: HTMLCanvasElement, labels: MapLabels) {
@@ -125,7 +130,7 @@ export class Radar {
         const [a, b] = [...this.pointers.values()];
         const R = this.radarMax / 2;
         const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-        this.expandZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.pinchZoom0 * (dist / this.pinchDist0)));
+        this.expandZoom = Math.max(this.zoomMin, Math.min(ZOOM_MAX, this.pinchZoom0 * (dist / this.pinchDist0)));
         this.panX = this.pinchMidWX - ((a.x + b.x) / 2 - R) / this.expandZoom;
         this.panZ = this.pinchMidWZ - ((a.y + b.y) / 2 - R) / this.expandZoom;
         this.clampPan();
@@ -234,7 +239,7 @@ export class Radar {
   /** Zoom the expanded map by `factor` while keeping the world point under screen (sx,sy) fixed. */
   private zoomAt(sx: number, sy: number, factor: number): void {
     const R = this.radarMax / 2;
-    const z1 = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.expandZoom * factor));
+    const z1 = Math.max(this.zoomMin, Math.min(ZOOM_MAX, this.expandZoom * factor));
     if (z1 === this.expandZoom) return;
     const wx = this.panX + (sx - R) / this.expandZoom; // world point currently under (sx,sy)
     const wz = this.panZ + (sy - R) / this.expandZoom;
@@ -293,13 +298,14 @@ export class Radar {
   setBurnField(view: FireFieldView): void {
     this.burnField = view;
     const c = document.createElement('canvas');
-    c.width = view.nx;
-    c.height = view.nz;
+    this.burnStep = Math.max(1, Math.round(Math.max(view.nx, view.nz) / 700)); // a huge field is drawn coarser
+    c.width = Math.ceil(view.nx / this.burnStep);
+    c.height = Math.ceil(view.nz / this.burnStep);
     const cx = c.getContext('2d');
     if (!cx) return;
     this.burnCanvas = c;
     this.burnCtx = cx;
-    this.burnImg = cx.createImageData(view.nx, view.nz);
+    this.burnImg = cx.createImageData(c.width, c.height);
     this.burnAge = 999;
   }
 
@@ -308,10 +314,16 @@ export class Radar {
    *  terrain reads through. Cheap (n² = 16k) and only run every few frames. */
   private rasterizeBurn(view: FireFieldView, row0: number, row1: number): void {
     if (!this.burnImg || !this.burnCtx) return;
-    const { nx, heat, scorch } = view;
+    const { nx, nz, heat, scorch } = view;
+    const step = this.burnStep;
+    const wide = this.burnImg.width;
     const d = this.burnImg.data;
-    for (let i = row0 * nx; i < row1 * nx; i++) {
-      const o = i * 4;
+    let live = false;
+    for (let row = row0 * step; !live && row < Math.min(nz, row1 * step); row++) live = view.liveHi[row] >= 0;
+    if (!live) return; // fire has never been here, so these rows are still clear
+    for (let p = row0 * wide; p < row1 * wide; p++) {
+      const o = p * 4;
+      const i = Math.min(nz - 1, ((p / wide) | 0) * step + (step >> 1)) * nx + Math.min(nx - 1, (p % wide) * step + (step >> 1));
       let r = 0;
       let g = 0;
       let b = 0;
@@ -337,7 +349,7 @@ export class Radar {
       d[o + 2] = b;
       d[o + 3] = a;
     }
-    this.burnCtx.putImageData(this.burnImg, 0, 0, 0, row0, nx, row1 - row0);
+    this.burnCtx.putImageData(this.burnImg, 0, 0, 0, row0, wide, row1 - row0);
   }
 
   /** Blit the burn raster onto the radar using the SAME world→screen affine as the satellite map (so it
@@ -349,14 +361,15 @@ export class Radar {
     if (!view || !this.burnCanvas) return;
     if (view.heat.length > 100000) {
       // A real-distance map's field: a band of rows a frame, so no single frame pays for all of it.
-      const band = Math.ceil(view.nz / 30);
+      const rows = this.burnCanvas.height;
+      const band = Math.ceil(rows / 30);
       const row = (this.burnAge++ % 30) * band;
-      if (row < view.nz) this.rasterizeBurn(view, row, Math.min(view.nz, row + band));
+      if (row < rows) this.rasterizeBurn(view, row, Math.min(rows, row + band));
     } else if (this.burnAge++ >= 6) {
       this.burnAge = 0;
-      this.rasterizeBurn(view, 0, view.nz);
+      this.rasterizeBurn(view, 0, this.burnCanvas.height);
     }
-    const k = view.cellSize; // world units per burn-canvas pixel (one cell — square on every map)
+    const k = view.cellSize * this.burnStep; // world units per burn-canvas pixel (square on every map)
     const [m00, m01, m10, m11, m0, m1] = m;
     const A = m00 * k;
     const B = m10 * k;
@@ -377,6 +390,12 @@ export class Radar {
     const ctx = this.ctx;
     const dpr = this.dpr;
     const exp = this.radarExpanded;
+    if (this.range === RANGE_NEAR && s.worldSizeX > WIDE_MAP) {
+      // Minutes between towns: look further out, and let the whole map zoom into view.
+      this.range = RANGE_WIDE;
+      this.zoomMin = this.radarMax / Math.max(s.worldSizeX, s.worldSizeZ);
+      this.expandZoom = this.radarMax / (RANGE_WIDE * 3);
+    }
     this.lastHeliX = s.heliX; // remember the heli so expanding centres the map on it
     this.lastHeliZ = s.heliZ;
     const d = exp ? this.radarMax : this.radarBase;
@@ -399,7 +418,7 @@ export class Radar {
       m1 = R - z * this.panZ;
     } else {
       // COLLAPSED ego-centric heading-up: heli at centre, nose up.
-      const scale = reach / RANGE_NEAR;
+      const scale = reach / this.range;
       m00 = scale * sin;
       m01 = scale * cos;
       m0 = R - scale * (sin * s.heliX + cos * s.heliZ);
@@ -756,9 +775,17 @@ export class Radar {
       const p = local(wx, wz);
       if (Math.hypot(p.x - R, p.y - R) > effReach - 6) return; // off-radar
       const ly = p.y + dy;
+      ctx.font = `600 ${size}px ${UI.font}`;
+      const half = ctx.measureText(text).width / 2;
+      if (!exp) {
+        // The little scope: only whole names, and never across the aircraft.
+        if (half > R - 8) return;
+        p.x = Math.min(d - 8 - half, Math.max(8 + half, p.x));
+        if (Math.abs(ly - R) < 13 && Math.abs(p.x - R) < half + 8) return;
+        if (placed.some((q) => Math.abs(ly - q.y) < 12)) return;
+      }
       for (const q of placed) if (Math.hypot(p.x - q.x, ly - q.y) < 13) return; // too close to an earlier label
       placed.push({ x: p.x, y: ly });
-      ctx.font = `600 ${size}px ${UI.font}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 2.4;

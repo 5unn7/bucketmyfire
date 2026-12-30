@@ -50,3 +50,6 @@ icons-preview.html
 
 # October desktop — local canvas state
 .october/
+
+# public map data the BC bake downloads
+scripts/geo/.cache/

@@ -1,4 +1,4 @@
-import { detectTier, type TierName } from './QualityTier';
+import { detectTier, hasStruggled, type TierName } from './QualityTier';
 
 /**
  * Visual-effect preferences: one off / low / high level per named technique, chosen in
@@ -32,35 +32,35 @@ export const FX = [
     label: 'Ground',
     sub: 'Rock, brush, forest floor',
     icon: 'map',
-    byTier: { low: 'off', med: 'low', high: 'high' },
+    byTier: { low: 'low', med: 'low', high: 'high' },
   },
   {
     id: 'trees',
     label: 'Trees',
     sub: 'Needles, leaves, branches',
     icon: 'tree',
-    byTier: { low: 'off', med: 'low', high: 'high' },
+    byTier: { low: 'low', med: 'low', high: 'high' },
   },
   {
     id: 'buildings',
     label: 'Buildings',
     sub: 'Houses, pads, bridges',
     icon: 'house',
-    byTier: { low: 'off', med: 'low', high: 'high' },
+    byTier: { low: 'low', med: 'low', high: 'high' },
   },
   {
     id: 'sky',
     label: 'Sky',
     sub: 'Sunlight, haze, clouds',
     icon: 'sun',
-    byTier: { low: 'off', med: 'low', high: 'high' },
+    byTier: { low: 'low', med: 'low', high: 'high' },
   },
   {
     id: 'fire',
     label: 'Fire and smoke',
     sub: 'Flames, coals, smoke columns',
     icon: 'fire',
-    byTier: { low: 'off', med: 'low', high: 'high' },
+    byTier: { low: 'low', med: 'low', high: 'high' },
   },
   {
     id: 'beams',
@@ -74,7 +74,7 @@ export const FX = [
     label: 'Reflections',
     sub: 'Sky on paint and glass',
     icon: 'heli',
-    byTier: { low: 'off', med: 'low', high: 'high' },
+    byTier: { low: 'low', med: 'low', high: 'high' },
   },
   {
     id: 'air',
@@ -87,6 +87,7 @@ export const FX = [
 
 export type FxId = (typeof FX)[number]['id'];
 
+const COSTLY: ReadonlySet<FxId> = new Set(['ground', 'trees', 'sheen']); // what a phone that can't keep up drops first
 const KEY = 'bmf.fx.v1';
 const isLevel = (v: unknown): v is FxLevel => v === 'off' || v === 'low' || v === 'high';
 
@@ -107,7 +108,9 @@ export function fxLevel(id: FxId, tier: TierName = detectTier()): FxLevel {
     if (k === id && isLevel(v)) return v;
   }
   const saved = stored()[id];
-  return isLevel(saved) ? saved : FX.find((f) => f.id === id)!.byTier[tier];
+  if (isLevel(saved)) return saved;
+  if (tier === 'low' && COSTLY.has(id) && hasStruggled()) return 'off';
+  return FX.find((f) => f.id === id)!.byTier[tier];
 }
 
 export function setFxLevel(id: FxId, level: FxLevel): void {

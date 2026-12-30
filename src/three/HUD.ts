@@ -22,10 +22,12 @@ import { UI, FS, FW, R, el, makeCanvas, clamp01, prefersReducedMotion } from './
 import { onLayout, type LayoutState } from './ui/layout';
 import { ic } from './ui/home/icons';
 import { injectHudStyles } from './hud/styles';
+import { RoamPanel, type RoamHooks } from './hud/RoamPanel';
 import { Radar } from './hud/Radar';
 import { EndScreen } from './hud/EndScreen';
 import { EngineStart } from './hud/engineStart';
 import { MessageBar } from './hud/MessageBar';
+import { FLIGHT_TIPS, ROAM_TIPS } from './hud/tips';
 import { CoachOverlay } from './ui/coach/CoachOverlay';
 import type { CoachPrompt } from './ui/coach/CoachDirector';
 import { fmtTime, AIRFRAME_OK, personalize } from './hud/common';
@@ -73,6 +75,7 @@ export class HUD {
   private readonly compassPod: Pod; // heading in degrees (replaces the scrolling heading tape)
   private readonly windPod: Pod; // wind speed in knots + a heading-relative direction arrow
   private menuCell?: HTMLDivElement; // ☰ tucked at the head of the strip (campaign only)
+  private roam: RoamPanel | null = null;
   private readonly objPanel: HTMLDivElement; // campaign objective checklist (hidden in sandbox)
   private objSig = ''; // last-rendered objective signature (skip DOM churn when unchanged)
   private objPrev = new Map<string, { current: number; done: boolean }>(); // per-goal last state → flash on advance
@@ -80,6 +83,7 @@ export class HUD {
   // shift card. Built ONCE (refs kept) so the points total can count UP in place each frame rather than
   // churning the DOM, and the pilot count is a single guarded text write.
   private liveBuilt = false;
+  private livePilotsRow?: HTMLDivElement;
   private livePilotsNum?: HTMLDivElement; // the live-pilot count readout
   private livePointsNum?: HTMLDivElement; // the running points total (animated count-up + on-gain flash)
   private livePrevPilots = -1; // last-written pilot count (skip the DOM write when unchanged)
@@ -431,11 +435,14 @@ export class HUD {
     // The open-world modes (Open Skies / Living Province) swap the objective checklist for the LIVE
     // readout — pilots in the sky + the running points total (animated). The campaign/sandbox keeps the
     // objective checklist. (This replaced the old province "DISPATCH" shift panel.)
-    if (s.live) this.renderLive(s.live);
+    if (s.roam && this.roam) this.roam.render(s.roam, !!s.atBase);
+    else if (s.live) this.renderLive(s.live);
     else this.renderObjectives(s.objectives);
 
     // Jet scrolling tapes: airspeed in knots (left), altitude in feet (right) + VSI.
-    this.drawTape(this.spdCtx, {
+    // One tape a frame, turn about: canvas text is slow on a phone, and 30 redraws a second look the same.
+    this.tapeTurn = !this.tapeTurn;
+    if (this.tapeTurn) this.drawTape(this.spdCtx, {
       side: 'right', // value box on the RIGHT (inner) edge, toward the heli
       name: 'KT',
       value: s.speed,
@@ -443,7 +450,7 @@ export class HUD {
       labelEvery: 20,
       pxPerTick: 22,
     });
-    this.drawTape(this.altCtx, {
+    else this.drawTape(this.altCtx, {
       side: 'left', // value box on the LEFT (inner) edge, toward the heli
       name: 'FT',
       value: s.altFt, // MSL on the tape — rises whenever you climb (no dip over hills)
@@ -456,6 +463,16 @@ export class HUD {
     this.radar.draw(s);
 
     if ((s.won || s.lost) && !this.endScreen.shown) this.endScreen.show(s);
+  }
+
+  /** Tips about fire only while there is a bucket to fight it with. */
+  setFireTips(on: boolean): void {
+    this.messages.tips = on ? FLIGHT_TIPS : ROAM_TIPS;
+  }
+
+  /** Free roam: hand the left panel over to money, jobs and stunts. */
+  startRoam(hooks: RoamHooks): RoamPanel {
+    return (this.roam = new RoamPanel(this.objPanel, this.root, hooks));
   }
 
   /** Rebuild the objective checklist only when its visible content changes. */
@@ -475,6 +492,7 @@ export class HUD {
     this.liveBuilt = false; // if the panel ever flips back from the live readout, rebuild it fresh next time
 
     this.objPanel.classList.add('show');
+    this.objPanel.classList.remove('slim');
     this.objPanel.replaceChildren(label('OBJECTIVES'));
     const next = new Map<string, { current: number; done: boolean }>();
     for (const t of items) {
@@ -528,19 +546,20 @@ export class HUD {
       this.liveBuilt = true;
       this.objSig = ''; // a later flip back to the objective checklist must rebuild from scratch
 
-      this.objPanel.classList.add('show');
+      this.objPanel.classList.add('show', 'slim');
       // Points hero — the WARM brand currency: spark glyph (ember) + the running total (menu/ember, bold) +
       // a lowercase "pts", matching the menus/Hangar wallet chip exactly so points read the same everywhere.
       const ptsRow = el('div', { display: 'flex', alignItems: 'baseline', gap: '6px' });
       const spark = el('span', { display: 'flex', alignSelf: 'center', color: UI.emberHi });
       spark.innerHTML = ic('spark');
-      sizeIcon(spark, 18);
-      this.livePointsNum = el('div', { fontSize: FS.display, fontWeight: FW.heavy, color: UI.menu, lineHeight: '1' }, '0');
+      sizeIcon(spark, 15);
+      this.livePointsNum = el('div', { fontSize: FS.title, fontWeight: FW.heavy, color: UI.menu, lineHeight: '1' }, '0');
       this.livePointsNum.style.setProperty('font-variant-numeric', 'tabular-nums');
       ptsRow.append(spark, this.livePointsNum, el('div', { fontSize: FS.meta, fontWeight: FW.semibold, color: UI.textCool }, 'pts'));
 
       // Pilots — the live count, with the Lucide "users" glyph (cyan = a live/interactive instrument value).
-      const pilotsRow = el('div', { display: 'flex', alignItems: 'center', gap: '7px', marginTop: '7px' });
+      const pilotsRow = el('div', { display: 'flex', alignItems: 'center', gap: '6px' });
+      this.livePilotsRow = pilotsRow;
       const users = el('span', { display: 'flex', alignItems: 'center', color: UI.accent });
       users.innerHTML = ic('users');
       sizeIcon(users, 14);
@@ -548,10 +567,11 @@ export class HUD {
       pilotsRow.append(
         users,
         this.livePilotsNum,
-        el('div', { color: UI.textCool, fontSize: FS.label, fontWeight: FW.semibold, letterSpacing: '1.5px' }, 'PILOTS'),
       );
 
-      this.objPanel.replaceChildren(ptsRow, pilotsRow);
+      const row = el('div', { display: 'flex', alignItems: 'center', gap: '14px' });
+      row.append(ptsRow, pilotsRow);
+      this.objPanel.replaceChildren(row);
 
       // Seed the counters so the first paint doesn't streak up from zero or flash on entry.
       this.liveShownPoints = live.points;
@@ -565,6 +585,7 @@ export class HUD {
     if (live.pilots !== this.livePrevPilots) {
       this.livePrevPilots = live.pilots;
       this.livePilotsNum!.textContent = `${live.pilots}`;
+      this.livePilotsRow!.style.display = live.pilots > 1 ? 'flex' : 'none'; // only worth showing once someone else is up here
     }
 
     // Points: flash the warm brand glow the instant the total ticks up, then ease the SHOWN value toward it
@@ -757,6 +778,7 @@ export class HUD {
    * under the root, so they're harmless once it's gone.) Idempotent.
    */
   dispose(): void {
+    this.roam?.dispose();
     this.messages.dispose(); // clears the bar's queue + tip/hint timers
     window.clearTimeout(this.hitFlashTimer);
     window.clearTimeout(this.cautionMiniT);
@@ -773,6 +795,7 @@ export class HUD {
   /** A fighter-jet scrolling tape. A vertical ladder of ticks/labels scrolls so the
    *  live value stays centered (the "rolling number" feel), with a boxed readout +
    *  pointer on the inner edge aimed at the heli. `side` is the inner (box) edge. */
+  private tapeTurn = false;
   private drawTape(
     ctx: CanvasRenderingContext2D,
     o: {
@@ -802,7 +825,7 @@ export class HUD {
     const bandX = o.side === 'right' ? w - bandW : 0;
     const band = ctx.createLinearGradient(0, 0, 0, h);
     band.addColorStop(0, 'rgba(8,13,18,0)');
-    band.addColorStop(0.5, 'rgba(8,13,18,0.46)');
+    band.addColorStop(0.5, 'rgba(8,13,18,0.24)');
     band.addColorStop(1, 'rgba(8,13,18,0)');
     ctx.fillStyle = band;
     ctx.fillRect(bandX, 0, bandW, h);
@@ -811,7 +834,7 @@ export class HUD {
     //    It brackets the flight view and ties both tapes to the aircraft (cyan = live instrument).
     const rail = ctx.createLinearGradient(0, 0, 0, h);
     rail.addColorStop(0, `rgba(${accentRgb},0)`);
-    rail.addColorStop(0.5, `rgba(${accentRgb},0.42)`);
+    rail.addColorStop(0.5, `rgba(${accentRgb},0.26)`);
     rail.addColorStop(1, `rgba(${accentRgb},0)`);
     ctx.strokeStyle = rail;
     ctx.lineWidth = 1;
@@ -885,10 +908,7 @@ export class HUD {
     ctx.fill();
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1.25;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 5;
     ctx.stroke();
-    ctx.shadowBlur = 0;
 
     // The number — bold, centred in the chip body (reddened when low; never hidden — you land on it).
     ctx.fillStyle = o.warn ? UI.warn : '#fff';

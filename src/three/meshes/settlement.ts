@@ -1,3 +1,4 @@
+import type { CitySolids } from '../sim/CitySolids';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SETTLEMENT3D } from '../config';
@@ -30,6 +31,7 @@ export interface SettlementOpts {
   seed: number; // LOCAL deterministic seed (NOT world.rng) — same seed → same skyline
   innerHole?: number; // override the tier's centre keep-clear radius (a base keeps its depot/pad clear)
   level?: FxLevel; // detailed buildings; 'off'/omitted = the plain blocks
+  solids?: CitySolids; // told where each building stands
   avoid?: readonly { x: number; z: number; r: number }[]; // reject candidates near these (pads / LZs)
 }
 
@@ -191,6 +193,8 @@ export function createSettlement(opts: SettlementOpts, material: THREE.Material)
       const block = isCity && b.h > SETTLEMENT3D.lowRise;
       const yaw = Math.atan2(opts.x - b.x, opts.z - b.z) + (style() - 0.5) * 0.5;
       kit.at(b.x, b.y, b.z, yaw, block ? size.block : size.house);
+      const s = block ? size.block : size.house;
+      opts.solids?.house(b.x, b.z, (b.w * s) / 2, (b.d * s) / 2, yaw, (block ? b.h : Math.min(3, Math.max(1.6, b.h * 0.8)) + b.d * 0.27) * s);
       if (block) townBlock(kit, b.w, b.d, b.h, style, level);
       else townHouse(kit, Math.max(2.6, b.w), Math.max(2.3, b.d), Math.min(3, Math.max(1.6, b.h * 0.8)), style, level);
     }
@@ -200,6 +204,7 @@ export function createSettlement(opts: SettlementOpts, material: THREE.Material)
     return g;
   }
   if (!geos.length) return null;
+  for (const b of plots) opts.solids?.house(b.x, b.z, b.w / 2, b.d / 2, 0, b.h);
 
   const merged = mergeGeometries(geos);
   geos.forEach((g) => g.dispose());

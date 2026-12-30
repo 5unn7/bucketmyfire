@@ -36,6 +36,8 @@ const SMOKE_H = 1.6;
 const ozoneAt = (h: number): number => Math.max(0, 1 - Math.abs(h - 25) / 15);
 
 export class Atmosphere {
+  smoke: number = SKY.smoke; // fire-season smoke in this map's air
+
   /** RGBA floats, SKY_W x (2 * SKY_H). Alpha is unused. */
   readonly table = new Float32Array(SKY_W * SKY_H * 2 * 4);
   /** Sunlight colour left after its trip down through the air (0..1). */
@@ -125,7 +127,7 @@ export class Atmosphere {
         const mu = (EYE * this.sunSin + mid * cosSun) / r;
         const ray = Math.exp(-h / RAY_H);
         const haze = Math.exp(-h / HAZE_H);
-        const smoke = SKY.smoke * Math.exp(-h / SMOKE_H);
+        const smoke = this.smoke * Math.exp(-h / SMOKE_H);
         const oz = ozoneAt(h);
         const mie = HAZE * haze + SKY.smokeScatter * smoke;
         const e0 = RAYLEIGH[0] * ray + OZONE[0] * oz + mie * 1.1 + SKY.smokeAbsorb[0] * smoke;
@@ -179,7 +181,7 @@ export class Atmosphere {
         }
         const ds = reach / n;
         for (let c = 0; c < 3; c++) {
-          const depth = RAYLEIGH[c] * ray + OZONE[c] * oz + HAZE * 1.1 * haze + SKY.smoke * (SKY.smokeScatter * 1.1 + SKY.smokeAbsorb[c]) * smoke;
+          const depth = RAYLEIGH[c] * ray + OZONE[c] * oz + HAZE * 1.1 * haze + this.smoke * (SKY.smokeScatter * 1.1 + SKY.smokeAbsorb[c]) * smoke;
           this.trans[(j * T_MU + k) * 3 + c] = Math.exp(-depth * ds);
         }
       }

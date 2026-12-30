@@ -1,4 +1,5 @@
-import { WORLD3D, FLIGHT, LAKES3D, LAKE_SHAPE, STREAM, COMMUNITIES, ROADS, MAPGEO, BRIDGE, HELIPAD } from './config';
+import { getCity } from './maps/cityData';
+import { WORLD3D, FLIGHT, LAKES3D, LAKE_SHAPE, STREAM, COMMUNITIES, ROADS, MAPGEO, BRIDGE, HELIPAD, MOUNTAIN } from './config';
 import { Noise2D, FbmParams } from './world/noise';
 import { Biomes } from './world/biomes';
 import { Placement } from './world/placement';
@@ -168,7 +169,7 @@ export class World {
    *  below reads it when present; the seeded lakes, rivers, roads and terrain noise are then never built. */
   readonly raster: GroundRaster | null;
   private readonly rasterLakes: LakeRuntime[] = []; // index-parallel with raster.lakes
-  private rasterClear: Uint8Array | null = null; // 1 where a real road or building keeps trees away
+  private rasterClear: ClearMask[] | null = null; // where a real road or building keeps trees away: the city's square, then the whole map
   readonly sizeX: number;
   readonly sizeZ: number;
   readonly size: number;
@@ -213,13 +214,10 @@ export class World {
   private resolvedAnchors: ResolvedAnchor[] = [];
   /** Real-world projection frame for an anchored map (lat/lon → world XZ), or null on procedural maps. */
   private readonly geo: GeoFrame | null;
-  private readonly latCenter: number; // centre of the geo box — the projection origin
-  private readonly lonCenter: number;
   private readonly uPerKm: number; // world units per real kilometre (geo N–S extent → MAPGEO.fill of world)
   // 'bounds'-fit recentre (km): the projected-bounding-box centre, subtracted so the province sits centred at
   // the world origin even though the cosine projection makes it asymmetric in X. Zero on square maps (no shift).
-  private readonly offsetXKm: number;
-  private readonly offsetZKm: number;
+  private readonly place: Placer;
   /** River valleys shaped under the bridges (set after construction via setBridgeValleys); empty = no shaping. */
   private bridgeValleys: BridgeValley[] = [];
   /** Resolved scenic bridge sites (spans where a road crosses a river) — built in the ctor AFTER the
@@ -266,11 +264,9 @@ export class World {
     // MAPGEO.fill of a WORLD3D.size² playfield, no recentre) or the 'bounds' fit (the province's projected
     // bounding box becomes a true-shape rectangle, recentred at the origin). Square maps come out byte-identical.
     const frame = computeWorldFrame(this.geo);
-    this.latCenter = frame.latCenter;
-    this.lonCenter = frame.lonCenter;
+    this.place = placer(this.geo, frame);
     this.uPerKm = frame.uPerKm;
-    this.offsetXKm = frame.offsetXKm;
-    this.offsetZKm = frame.offsetZKm;
+    this.city = this.geo?.city && frame.city ? { ...frame.city, half: this.geo.city.half } : null;
     this.sizeX = frame.sizeX;
     this.sizeZ = frame.sizeZ;
     this.size = Math.max(frame.sizeX, frame.sizeZ); // bounding square (= WORLD3D.size) for square-grid consumers
@@ -459,9 +455,7 @@ export class World {
    * whole thing so the N–S extent fills MAPGEO.fill of the world. No-op origin on a map without geo.
    */
   private project(lat: number, lon: number): { x: number; z: number } {
-    const zKm = -(lat - this.latCenter) * KM_PER_DEG_LAT - this.offsetZKm;
-    const xKm = (lon - this.lonCenter) * KM_PER_DEG_LAT * Math.cos(lat * DEG2RAD) - this.offsetXKm;
-    return { x: xKm * this.uPerKm, z: zKm * this.uPerKm };
+    return this.place.toWorld(lat, lon);
   }
 
   /** Does this map carry a real-world projection frame? False on procedural maps (the editor's lat/lon
@@ -480,9 +474,31 @@ export class World {
     return this.project(lat, lon);
   }
 
+  get regionId(): string {
+    return this.region.id;
+  }
+
+  /** The real-size city standing in this map (its true buildings: maps/cityData.ts), or null. */
+  readonly city: { x: number; z: number; half: number } | null;
+
+  /** 1 in the real city, falling to 0 at its edge; 0 on maps without one. */
+  cityAt(x: number, z: number): number {
+    return this.raster?.city?.weight(x, z) ?? 0;
+  }
+
   /** Does this map have mountains high enough to carry snow? */
   get hasSnow(): boolean {
     return this.profile.treeline !== undefined;
+  }
+
+  /** How high the mountains stand between here and the sun, as rise over run: the sun is hidden when it is lower. */
+  ridgeToSun(x: number, z: number, y: number): number {
+    if (!this.raster || !this.hasSnow) return 0;
+    const [ux, uz] = MOUNTAIN.sunBearing;
+    const len = Math.hypot(ux, uz);
+    let top = 0;
+    for (const d of MOUNTAIN.shadeSteps) top = Math.max(top, (this.raster.rough(x + (ux / len) * d, z + (uz / len) * d) - y) / d);
+    return top;
   }
 
   /** 0 in the northern forest, 1 on the open southern prairie (0 everywhere on maps without one). */
@@ -502,11 +518,7 @@ export class World {
   /** Inverse projection (world XZ → real lat/lon) for the map editor: it paints in XZ and stores dabs as
    *  lat/lon. Exact inverse of `project` (latitude from z, then longitude using that latitude's cosine). */
   toLatLon(x: number, z: number): { lat: number; lon: number } {
-    const zKm = z / this.uPerKm + this.offsetZKm;
-    const xKm = x / this.uPerKm + this.offsetXKm;
-    const lat = this.latCenter - zKm / KM_PER_DEG_LAT;
-    const lon = this.lonCenter + xKm / (KM_PER_DEG_LAT * Math.cos(lat * DEG2RAD));
-    return { lat, lon };
+    return this.place.toLatLon(x, z);
   }
 
   /**
@@ -526,7 +538,7 @@ export class World {
    *  shades the exterior against. Null on procedural maps (no geo). */
   provinceOutline(): { x: number; z: number }[] | null {
     if (!this.geo) return null;
-    if (!this.cachedOutline) this.cachedOutline = this.geo.outline.map((c) => this.project(c.lat, c.lon));
+    if (!this.cachedOutline) this.cachedOutline = borderOf(this.geo, this.place, this.city);
     return this.cachedOutline;
   }
 
@@ -2081,7 +2093,24 @@ export class World {
     if (shore <= 6) return h;
     const w = Math.min(1, (shore - 6) / 40) * (1 - 0.85 * raster.built(x, z)) * (1 - 0.8 * raster.wetland(x, z));
     const n = this.noise.fbm(x, z, SURVEY_DETAIL);
-    return h + w * SURVEY_KNOLLS * Math.max(0, n + 0.25);
+    return h + w * (SURVEY_KNOLLS * Math.max(0, n + 0.25) + (this.hasSnow ? this.crags(raster, x, z) : 0));
+  }
+
+  /** Ribs, gullies and ledges on steep mountainsides, too fine for the baked grid. Made here from noise, so they cost
+   *  nothing to download; zero on gentle ground. */
+  private crags(raster: GroundRaster, x: number, z: number): number {
+    const [lo, hi] = MOUNTAIN.cragSlope;
+    let w = smoothstep((raster.steepness(x, z) - lo) / (hi - lo));
+    if (w > 0) w *= 1 - Math.min(1, raster.built(x, z) * 5); // blasted away where a highway or a town goes through
+    if (w > 0) w *= 1 - this.cityAt(x, z); // a city's ground is surveyed finely enough already
+    if (w <= 0) return 0;
+    let h = 0;
+    for (let k = 0; k < MOUNTAIN.crag.length; k++) {
+      const f = 1 / MOUNTAIN.cragWave[k];
+      const n = this.noise.simplex(x * f + k * 31.7, z * f - k * 17.3);
+      h += MOUNTAIN.crag[k] * (1 - Math.abs(n)) ** 2; // sharp ribs, round gullies
+    }
+    return h * w;
   }
 
   /**
@@ -2092,8 +2121,9 @@ export class World {
   private applyPadLevels(x: number, z: number, h: number): number {
     if (this.padLevels.length === 0) return h;
     for (const p of this.padLevels) {
-      const d = Math.hypot(x - p.x, z - p.z);
-      if (d >= p.r) continue;
+      const d2 = (x - p.x) * (x - p.x) + (z - p.z) * (z - p.z);
+      if (d2 >= p.r * p.r) continue; // squared, because this runs for every height anyone asks for
+      const d = Math.sqrt(d2);
       const inner = p.r * HELIPAD.gradeFlatInner;
       const t = d <= inner ? 0 : (d - inner) / (p.r - inner);
       const w = 1 - smootherstep(t); // 1 at the centre (full flatten) → 0 at the rim (natural)
@@ -2307,9 +2337,10 @@ export class World {
     const centers = this.clearingCenters ?? this.communities;
     for (const c of centers) {
       const r = c.radius ?? COMMUNITIES.yardRadius; // per-centre radius — small for a crew LZ
+      const d2 = (c.x - x) * (c.x - x) + (c.z - z) * (c.z - z);
+      if (d2 >= r * r) continue;
       const inner = r * COMMUNITIES.yardInner;
-      const d = Math.hypot(c.x - x, c.z - z);
-      if (d >= r) continue;
+      const d = Math.sqrt(d2);
       const t = d <= inner ? 0 : (d - inner) / (r - inner);
       const w = t * t * (3 - 2 * t); // smoothstep rim
       if (w < k) k = w;
@@ -2317,16 +2348,13 @@ export class World {
     return this.raster && this.builtOver(this.raster, x, z) ? 0 : k;
   }
 
-  /** Is a real road or building here (with a margin)? Read from a coarse mask stamped once, on first use. */
+  /** Is a real road or building here (with a margin)? Read from coarse masks stamped once, on first use. */
   private builtOver(raster: GroundRaster, x: number, z: number): boolean {
-    const cell = 6;
-    const n = Math.ceil((raster.half * 2) / cell);
     if (!this.rasterClear) {
-      const mask = (this.rasterClear = new Uint8Array(n * n));
-      const stamp = (px: number, pz: number, r: number): void => {
-        const c = (v: number): number => Math.max(0, Math.min(n - 1, Math.floor((v + raster.half) / cell)));
-        for (let j = c(pz - r); j <= c(pz + r); j++) for (let i = c(px - r); i <= c(px + r); i++) mask[j * n + i] = 1;
-      };
+      const whole = new ClearMask(0, 0, raster.half, raster.half > 9000 ? 12 : 6);
+      const town = raster.city && new ClearMask(raster.city.x, raster.city.z, raster.city.half, 6); // streets are close together there
+      this.rasterClear = town ? [town, whole] : [whole];
+      const stamp = (px: number, pz: number, r: number): void => (town?.covers(px, pz) ? town : whole).stamp(px, pz, r);
       for (const road of this.roads) {
         for (let i = 1; i < road.pts.length; i++) {
           const [a, b] = [road.pts[i - 1], road.pts[i]];
@@ -2335,10 +2363,30 @@ export class World {
         }
       }
       for (const [bx, bz, len] of raster.buildings) stamp(bx, bz, len / 2 + 3);
+      for (const b of getCity(this.region.id)?.buildings ?? []) stamp(b.x, b.z, Math.min(60, b.r * 0.8) + 1);
     }
-    const i = Math.floor((x + raster.half) / cell);
-    const j = Math.floor((z + raster.half) / cell);
-    return i >= 0 && j >= 0 && i < n && j < n && this.rasterClear[j * n + i] === 1;
+    return this.rasterClear.find((m) => m.covers(x, z))?.at(x, z) ?? false;
+  }
+}
+
+/** A square of yes-or-no cells. */
+class ClearMask {
+  private readonly n: number;
+  private readonly on: Uint8Array;
+
+  constructor(private readonly x: number, private readonly z: number, private readonly half: number, private readonly cell: number) {
+    this.n = Math.ceil((half * 2) / cell);
+    this.on = new Uint8Array(this.n * this.n);
+  }
+  covers(x: number, z: number): boolean {
+    return Math.abs(x - this.x) < this.half && Math.abs(z - this.z) < this.half;
+  }
+  stamp(x: number, z: number, r: number): void {
+    const c = (v: number): number => Math.max(0, Math.min(this.n - 1, Math.floor((v + this.half) / this.cell)));
+    for (let j = c(z - this.z - r); j <= c(z - this.z + r); j++) for (let i = c(x - this.x - r); i <= c(x - this.x + r); i++) this.on[j * this.n + i] = 1;
+  }
+  at(x: number, z: number): boolean {
+    return this.on[Math.floor((z - this.z + this.half) / this.cell) * this.n + Math.floor((x - this.x + this.half) / this.cell)] === 1;
   }
 }
 
@@ -2507,6 +2555,82 @@ export interface WorldFrame {
   sizeZ: number;
   offsetXKm: number;
   offsetZKm: number;
+  city: { x: number; z: number } | null; // where the map's real-size city is centred
+}
+
+/** Both ways between real places and the map, round the real-size city if there is one. */
+export interface Placer {
+  toWorld(lat: number, lon: number): { x: number; z: number };
+  toLatLon(x: number, z: number): { lat: number; lon: number };
+  /** Inside the parted strip, units to its nearer side: nothing but sea should show there. 0 elsewhere. */
+  parted(x: number, z: number): number;
+}
+
+export function placer(geo: GeoFrame | null, f: Pick<WorldFrame, 'latCenter' | 'lonCenter' | 'uPerKm' | 'offsetXKm' | 'offsetZKm' | 'city'>): Placer {
+  const flat = (lat: number, lon: number): { x: number; z: number } => ({
+    x: ((lon - f.lonCenter) * KM_PER_DEG_LAT * Math.cos(lat * DEG2RAD) - f.offsetXKm) * f.uPerKm,
+    z: (-(lat - f.latCenter) * KM_PER_DEG_LAT - f.offsetZKm) * f.uPerKm,
+  });
+  const unflat = (x: number, z: number): { lat: number; lon: number } => {
+    const lat = f.latCenter - (z / f.uPerKm + f.offsetZKm) / KM_PER_DEG_LAT;
+    return { lat, lon: f.lonCenter + (x / f.uPerKm + f.offsetXKm) / (KM_PER_DEG_LAT * Math.cos(lat * DEG2RAD)) };
+  };
+  const city = geo?.city;
+  if (!city || !f.city) return { toWorld: flat, toLatLon: unflat, parted: () => 0 };
+  const { x: cx, z: cz } = f.city;
+  const perLat = KM_PER_DEG_LAT * MAPGEO.realUnitsPerKm;
+  const perLon = perLat * Math.cos(city.lat * DEG2RAD);
+  const { push, width, fade } = city.rift;
+  const line = city.rift.line.map(([lat, lon]) => flat(lat, lon));
+  /** Share of the push a point on the unparted map gets. */
+  const moved = (x: number, z: number): number => {
+    const north = f.latCenter - (z / f.uPerKm + f.offsetZKm) / KM_PER_DEG_LAT;
+    const along = smoothstep((fade[1] - north) / (fade[1] - fade[0]));
+    return along > 0 ? along * across(x, z) : 0;
+  };
+  /** 0 on the side that stays, 1 on the side that goes. */
+  const across = (x: number, z: number): number => {
+    let near = Infinity;
+    let west = 0;
+    for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1], line[i]];
+      const d = pointToSegDist2(x, z, a.x, a.z, b.x, b.z);
+      if (d >= near) continue;
+      near = d;
+      west = (b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x) < 0 ? 1 : -1;
+    }
+    return smoothstep((west * Math.sqrt(near) + width) / (2 * width));
+  };
+  /** The same for a point on the finished map: slide it back along the push until its own share brought it there. */
+  const share = (x: number, z: number): number => {
+    let [lo, hi] = [0, 1];
+    for (let i = 0; i < 18; i++) {
+      const k = (lo + hi) / 2;
+      if (moved(x - push[0] * k, z - push[1] * k) > k) lo = k;
+      else hi = k;
+    }
+    return lo;
+  };
+  return {
+    toWorld: (lat, lon) => {
+      const [ex, ez] = [(lon - city.lon) * perLon, -(lat - city.lat) * perLat];
+      if (Math.abs(ex) <= city.half && Math.abs(ez) <= city.half) return { x: cx + ex, z: cz + ez };
+      const p = flat(lat, lon);
+      const k = moved(p.x, p.z);
+      return { x: p.x + push[0] * k, z: p.z + push[1] * k };
+    },
+    toLatLon: (x, z) => {
+      const [dx, dz] = [x - cx, z - cz];
+      if (Math.abs(dx) <= city.half && Math.abs(dz) <= city.half) return { lat: city.lat - dz / perLat, lon: city.lon + dx / perLon };
+      const k = share(x, z);
+      return unflat(x - push[0] * k, z - push[1] * k);
+    },
+    parted: (x, z) => {
+      const k = share(x, z);
+      const a = across(x - push[0] * k, z - push[1] * k);
+      return Math.min(a, 1 - a) * Math.hypot(push[0], push[1]);
+    },
+  };
 }
 
 /**
@@ -2525,13 +2649,13 @@ export interface WorldFrame {
  */
 export function computeWorldFrame(geo: GeoFrame | null): WorldFrame {
   if (!geo) {
-    return { latCenter: 0, lonCenter: 0, uPerKm: 1, sizeX: WORLD3D.size, sizeZ: WORLD3D.size, offsetXKm: 0, offsetZKm: 0 };
+    return { latCenter: 0, lonCenter: 0, uPerKm: 1, sizeX: WORLD3D.size, sizeZ: WORLD3D.size, offsetXKm: 0, offsetZKm: 0, city: null };
   }
   const latCenter = (geo.latMin + geo.latMax) / 2;
   const lonCenter = (geo.lonMin + geo.lonMax) / 2;
   if (geo.fit !== 'bounds') {
     const uPerKm = (WORLD3D.size * MAPGEO.fill) / ((geo.latMax - geo.latMin) * KM_PER_DEG_LAT);
-    return { latCenter, lonCenter, uPerKm, sizeX: WORLD3D.size, sizeZ: WORLD3D.size, offsetXKm: 0, offsetZKm: 0 };
+    return { latCenter, lonCenter, uPerKm, sizeX: WORLD3D.size, sizeZ: WORLD3D.size, offsetXKm: 0, offsetZKm: 0, city: null };
   }
   // 'bounds': project the outline in km (uPerKm = 1, no recentre) and take the bounding box.
   let minX = Infinity;
@@ -2558,7 +2682,19 @@ export function computeWorldFrame(geo: GeoFrame | null): WorldFrame {
     // The author chose the size: a province drawn this many kilometres long at the helicopter's own scale.
   } else if (longest > MAPGEO.worldSizeMax) uPerKm *= MAPGEO.worldSizeMax / longest;
   else if (longest < MAPGEO.worldSizeMin) uPerKm *= MAPGEO.worldSizeMin / longest;
+  if (geo.city) {
+    // The border bulges round the city, so measure it again as it will be drawn.
+    const c = placer(null, { latCenter, lonCenter, uPerKm, offsetXKm: 0, offsetZKm: 0, city: null }).toWorld(geo.city.lat, geo.city.lon);
+    c.x += geo.city.shift[0];
+    c.z += geo.city.shift[1];
+    const ring = borderOf(geo, placer(geo, { latCenter, lonCenter, uPerKm, offsetXKm: 0, offsetZKm: 0, city: c }), c);
+    const [xs, zs] = [ring.map((p) => p.x), ring.map((p) => p.z)];
+    const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+    const [mx, mz] = [(x0 + x1) / 2, (z0 + z1) / 2];
+    return { latCenter, lonCenter, uPerKm, sizeX: x1 - x0, sizeZ: z1 - z0, offsetXKm: mx / uPerKm, offsetZKm: mz / uPerKm, city: { x: c.x - mx, z: c.z - mz } };
+  }
   return {
+    city: null,
     latCenter,
     lonCenter,
     uPerKm,
@@ -2568,6 +2704,40 @@ export function computeWorldFrame(geo: GeoFrame | null): WorldFrame {
     offsetZKm: (minZ + maxZ) / 2,
   };
 }
+
+/** The region's border on the map. A real-size city reaches past it, so there the border goes round the city instead. */
+export function borderOf(geo: GeoFrame, place: Placer, city: { x: number; z: number } | null): { x: number; z: number }[] {
+  if (!geo.city || !city) return geo.outline.map((c) => place.toWorld(c.lat, c.lon));
+  const half = geo.city.half + CITY_VERGE;
+  const inSquare = (p: { x: number; z: number }): boolean => Math.abs(p.x - city.x) < half && Math.abs(p.z - city.z) < half;
+  // The parted sides, in short steps, starting somewhere clear of the city.
+  let ring = geo.outline.flatMap((a, i) => {
+    const b = geo.outline[(i + 1) % geo.outline.length];
+    const n = Math.min(a.lat, b.lat) < geo.city!.lat + 1 && a.lon < -120 ? 24 : 1;
+    return Array.from({ length: n }, (_, k) => place.toWorld(a.lat + ((b.lat - a.lat) * k) / n, a.lon + ((b.lon - a.lon) * k) / n));
+  });
+  const start = ring.findIndex((p) => !inSquare(p));
+  ring = [...ring.slice(start), ...ring.slice(0, start)];
+  const first = ring.findIndex(inSquare);
+  if (first < 0) return ring;
+  let last = first;
+  ring.forEach((p, i) => inSquare(p) && (last = i));
+  const [from, to] = [ring[first - 1], ring[(last + 1) % ring.length]];
+  // Round the corners that lie outside the old border, in the order the border runs.
+  const corners = [[1, -1], [1, 1], [-1, 1], [-1, -1]].map(([x, z]) => ({ x: city.x + x * half, z: city.z + z * half }));
+  const within = (p: { x: number; z: number }): boolean => {
+    let odd = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) if (ring[i].z > p.z !== ring[j].z > p.z && p.x < ((ring[j].x - ring[i].x) * (p.z - ring[i].z)) / (ring[j].z - ring[i].z) + ring[i].x) odd = !odd;
+    return odd;
+  };
+  const past = corners.filter((c) => !within(c));
+  const angle = (p: { x: number; z: number }): number => Math.atan2(p.z - city.z, p.x - city.x);
+  const turn = (p: { x: number; z: number }): number => (angle(p) - angle(from) + 4 * Math.PI) % (2 * Math.PI);
+  const ahead = past.sort((a, b) => turn(a) - turn(b));
+  if (ahead.length && turn(ahead[0]) > turn(to)) ahead.reverse();
+  return [...ring.slice(0, first), ...ahead, ...ring.slice(last + 1)];
+}
+const CITY_VERGE = 420; // land kept inside the border around a city's square (units)
 
 // --- Basin shaping (module-pure helpers) ---------------------------------------
 

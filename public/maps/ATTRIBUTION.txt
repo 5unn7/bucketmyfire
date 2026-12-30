@@ -3,3 +3,22 @@ Baked map ground - bucketmyfire
 
 saskatchewan.bin is made by scripts/geo/bake-province.ts from this project's own map data
 (src/three/maps/saskatchewan/region.ts) and a fixed random seed. It contains no third-party data.
+
+british-columbia.bin is made by scripts/geo/bake-bc.ts, which reshapes public map data into a smaller province
+and grows the mountains, rivers and towns from it. Sources:
+  - Elevation: Terrain Tiles on AWS (https://registry.opendata.aws/terrain-tiles/).
+    Contains information licensed under the Open Government Licence - Canada
+    (https://open.canada.ca/en/open-government-licence-canada). Also ETOPO1, courtesy of NOAA, and
+    SRTM, GMTED2010 and 3DEP, courtesy of the U.S. Geological Survey.
+  - Coastline, lakes and rivers: Natural Earth (https://www.naturalearthdata.com), public domain.
+Inside the city of Vancouver its ground, trees and built-up land are copied from vancouver.bin (below), so that part is
+available under the Open Database License too.
+Places and highways are this project's own list (src/three/maps/british-columbia/region.ts).
+
+vancouver.bin and vancouver-city.bin are made by scripts/geo/bake-vancouver.ts from public map data. Sources:
+  - Streets, bridges, buildings, water and land use: (c) OpenStreetMap contributors, Overture Maps Foundation
+    (https://www.openstreetmap.org/copyright, https://overturemaps.org), release 2026-12-16.0.
+    Some building outlines and heights: Microsoft building footprints.
+    These two files are a derived database, available under the Open Database License (https://opendatacommons.org/licenses/odbl/1-0/).
+  - Contains information licensed under the Open Government Licence - Vancouver.
+  - Elevation: Terrain Tiles on AWS, with the sources listed above.

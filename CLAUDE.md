@@ -76,7 +76,7 @@ npm run build      # tsc --noEmit type-gate, then vite build → dist/ (multi-pa
 npm run typecheck  # tsc --noEmit only
 npm run preview    # serve the production build locally
 npm run verify:campaign  # esbuild-bundle the pure sims → Node; prove every mission is completable
-npm run verify     # full pure-Node gate suite (see the list below — 11 gates now)
+npm run verify     # full pure-Node gate suite (see the list below — 14 gates now)
 npm run verify:all # the above + verify:render (the only headless gate; catches broken shaders)
 npm run build:legal      # regenerate public/privacy.html + public/terms.html
 npm run gen:tokens # regenerate mockups/tokens.css FROM theme.ts — run after ANY token change
@@ -110,7 +110,7 @@ Three escalating levels (use the cheapest that catches your bug class):
    `scripts/shot.mjs` is a full screenshot example. The **`bmf-verify`** skill documents the
    "MCP Playwright browser is locked" workaround (vite preview + temp `playwright-core`).
 
-The full pure-Node gate is **`npm run verify`** — now **11** gates: campaign · crash · voice ·
+The full pure-Node gate is **`npm run verify`** — now **14** gates: roam · livecount · campaign · crash · voice ·
 feel · world · area · coach · **province** · **livefire** · ui · **contrast** · tokens.
 **`npm run verify:all`** adds the headless render/shader smoke (`verify:render`). All are wired
 into `deploy.yml`, so a red gate blocks the deploy. New since the old list:
@@ -250,9 +250,27 @@ The seed no longer moves its lakes or towns, only fires and fine detail. Node sc
 
 That file, `public/maps/saskatchewan.bin`, is fetched by `maps/loadMap.ts` before `new World()` and read through `maps/groundRaster.ts` behind
 the same locked World API (`world.raster` is set). A separate surveyed La Ronge map existed briefly and was removed (2026-12-26, in git history).
-Nothing on a baked map is built whole: `render/TileStream.ts` loads land (`streamedGround`), town (`surveyedTown`) and trees (`streamedTrees`)
+Nothing on a baked map is built whole: `render/TileStream.ts` loads land with its roads (`streamedGround`, `streamedRoads`: a road lies on the triangles its own tile draws, never on `groundHeightAt`), town (`surveyedTown`) and trees (`streamedTrees`)
 around the camera within `STREAMED.budgetMs` a frame, and the data runs 3 km past the border so no edge shows. Real-size trees and
 buildings (`render/realScale.ts`) are always on there. Gate: `npm run verify:area`. Every other map takes the old path unchanged.
+
+**British Columbia is the free-roam map** (`geo.mapKm: 36`, ~29768×27757 u, 32 u cells, same file size as Saskatchewan). `scripts/geo/bake-bc.ts`
+(`npm run bake:british-columbia`) downloads public elevation and coast data once (`scripts/geo/publicData.ts`, credited in `public/maps/ATTRIBUTION.txt`),
+squeezes it 1:45 across and about 1:1.8 up, and erodes the mountains between real drainage lines; towns, streets and roads come from
+`scripts/geo/settle.ts`, shared with the Saskatchewan bake. A raster map with snow counts as mountains (`Game.mountains`, `MOUNTAIN` in `config.ts`):
+a far-ridge ring, height haze (`render/mountainAir.ts`), a fixed ceiling, and slopes you can hit (`HelicopterSim.terrainRise`).
+A fire field above `FIRE3D.surveyAtLoad` cells reads its ground as fire arrives; never loop over all of `heat`, walk `liveLo`/`liveHi`.
+
+**Vancouver is inside the BC map** (`region.geo.city`, a 6.8 km square at true size; everything else there is 1:45). `World.placer` parts the map along a line down
+the Strait of Georgia and moves Vancouver Island west to make the room, so the mainland keeps its shape. `project` is therefore not linear: never work out a BC position by scale.
+The square is a finer raster (`GroundRaster.city`, 12 u cells) blended over the province's; `World.cityAt(x,z)` is 0..1. Towns meant to be in the city must lie inside the square.
+`scripts/geo/vancouver_data.py` downloads Overture/OpenStreetMap data (developer only). `npm run bake:vancouver` writes `vancouver.bin` (ground) and `vancouver-city.bin`
+(`maps/cityData.ts`: outlines + bridge decks); **then run `npm run bake:british-columbia`**, which copies the city's ground and grows the North Shore mountains around it. The data is ODbL: keep the
+credits in `ATTRIBUTION.txt` and the Credits card. Drawn by `meshes/city.ts` (tiles, windows in the shader), `cityLandmarks.ts`, `cityTraffic.ts`; hit through `sim/CitySolids.ts`
+(walls, roofs, decks, sight line for the camera). Anything new that stands up must also be given to `CitySolids`. The sky clock runs day to night (`TOD_ARC.citySec`, `NIGHTFALL`).
+
+**Frame hitches:** `?fps` prints frame rate, longest gap, script time and draw counts on a real phone. Tile `make` generators must `yield` often (one step is one unbreakable stall),
+and per-frame work must skip what hasn't changed (fire texture, radar, tapes). Use squared distances in anything `groundHeightAt` calls.
 
 ### The sim boundary (architecture invariant — hold it)
 
@@ -264,19 +282,42 @@ Three-touching gameplay layer. Keep new physics here, not inlined into `Game`.
 
 ### Flight model (the core "feel")
 
-`sim/HelicopterSim.ts` integrates velocity **manually** so the aircraft carries
-momentum. Helicopter-style steering: the pilot **yaws the nose directly** and applies
-variable throttle **along it** (thrust → velocity → drag bleed → hard speed cap), then
-the airframe banks into turns and pitches with throttle. The nose does **not** chase
-the velocity vector — that's deliberate, it's what keeps the chase camera stable.
+`sim/HelicopterSim.ts`: the stick tilts the **rotor disc**, the tilted disc pushes, drag pushes back. So the craft leans
+before it moves, takes about 3 s to reach speed, runs on when the stick is let go, and stick position sets speed. The
+fuselage swings after the disc (`pitch`/`bank`). The tail is a spring on the turn rate; turns at speed are flown by
+banking (`lateral`: the nose follows the bank round; in a hover the same stick slides sideways), pedals (`turn`) are for hovers and fine aim. Descents gain speed, climbs cost it; a slow descent settles on the ground cushion; `Game.feelAir`
+feeds it rough air, rising air over fires and the swinging bucket. **Easy / Real** (`handling.ts`, `HANDLING` in config;
+Settings and the in-flight "?" panel) changes how much the craft helps, live. `verify:feel` holds the character
+(leans first, takes seconds to build, stops, cushions) and proves the real aircraft keeps up with the pace the missions are proven at.
+
+`ChaseCamera` is held relative to the craft (never eased after it in world space: that lags with speed and stutters) and sits close
+enough that the lean fills the frame; `CAMERA.distance/height/lookUp` are [clean, bucket on] pairs. With nothing on the longline
+(`rope.visible` false) `HelicopterSim.bare` makes it quicker, not faster.
+
+**What crashes you:** every tree is solid, leafy and dead ones too (`Obstacles.heliStrike`: the rotor within `heliRadius`, the cabin within `bodyRadius`), and so is ground met with
+speed on (`HelicopterSim.hardGround`, `FLIGHT.skidSpeed`/`skidCrash`): under about 30 kt is a landing, faster scrapes, about 75 kt is a crash. Water is exempt, so scooping at speed is fine.
+Every building is solid on every map (`Game.solids`, a `CitySolids`): houses, blocks, defended cabins, hangars, fuel tanks and grain elevators; whatever draws one registers it through `house()`.
+**No bumps** (Sunny, 2026-12-28): touching one with the blades or the cabin is a crash at any speed (`CitySolids.touched`, `CITY.solid`), never a nudge; roofs can be landed on. So anything the
+game asks you to land at must be on a roof or keep the painted ring and the rotor clear: `SETTLEMENT3D.padClear`, `STRUCTURES.padRoom`, `HELIPAD.hangarRoom`, `jobLand`, `findFlatSpotNear`. Free-roam jobs at a base use its helipad.
+Coming back on the stick is eased more than going forward (`pullResponse`, `pullEase`, `flarePower`).
+
+**Crashing** is a sequence, never a freeze: `Game.goDown` (blades off, load drops, spinning fall) → `hitGround` (the airframe breaks up) → the fuel goes up →
+the wreck burns, or it splashes and sinks. `sim/WreckSim.ts` moves the pieces, `vfx/CrashScene.ts` cuts them from the real model once, `vfx/Blast.ts` draws the
+puffs; values in `CRASH`. The camera backs off and holds its own heading. `verify:crash` proves pieces settle and stay above ground.
+
+**Smooth first.** A pass that added speed shake, a wide speed zoom, streaking dust, 57° banks and springy (underdamped) lean was rejected as
+"too rough" (2026-12-27). Then Sunny asked for a wider view and "more acrobatic": steep banks and dives are welcome, roughness is not. Nothing shakes the view for speed alone; the camera follows the nose on a damped spring and never copies it; lean and
+tail are critically damped; Easy is the default handling. `render/framePacer.ts` evens out the frame times everything moves by,
+and `QualityTier` never retries a sharpness that proved too heavy (each change is a visible hitch).
+
+The nose does not chase the velocity vector beyond a slight weathervane: that keeps the chase camera stable.
 
 Altitude is a **real Y axis** now (the 2D build faked it). Collective is **AGL**: the
 altitude band rides `World.flightFloorAt`, so a full descent always bottoms out a fixed
 clearance above whatever's below (canopy over land, just-dipping over water). A full
 bucket flies **heavy** — `payloadRatio` shaves engine power / top speed / climb rate.
 
-Do **not** replace the integrator with `setVelocity(input * speed)` — that removes the
-inertia that is the whole point.
+Do **not** let input set velocity or acceleration directly: that removes the inertia that is the whole point.
 
 ### Bucket physics
 
@@ -332,6 +373,10 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
 
 - `render/fxSettings.ts` — the pilot's **off / low / high per visual effect** (Settings → Visual effects;
   tier default until they choose; `?fx=<id>:<level>` overrides for QA). Add an effect to `FX` and its row appears.
+  Every tier shows the realistic look now; `low` is most Android phones, so judge changes there too. A low-tier phone that stays
+  under 28fps (`QUALITY.struggleMs`) starts its next flight without `ground`, `trees` and `sheen`.
+- Draw order saves fill: land has `renderOrder` 2 and the sky dome 1000 (on the far plane), so neither shades pixels something else covers.
+  `GROUND.canopy` turns land beyond the planted trees into forest. HUD panels never use backdrop blur on touch devices (it is redone every frame).
 - `world/erosion.ts` — hydraulic erosion of the **drawn** terrain only. Sims keep reading `World.groundHeightAt`;
   anything *drawn* on the ground adds `Game.drawOffset(x, z)`. `verify:world` guards that split.
 - `meshes/buildingKit.ts` + `buildings.ts` + `airfield.ts` (fx `buildings`) — houses, town blocks, air base, helipad and dock
@@ -404,20 +449,27 @@ rotor loop + procedural scoop/drop/win SFX). The optional global leaderboard (`l
 scores to Supabase via env-gated plain `fetch` and degrades to "offline" when unconfigured; Open Skies
 adds a `@supabase/realtime-js` shared lobby for ghost pilots.
 
+### Free roam (`src/three/roam/`, `?roam`)
+
+`buildRoam` sets `endless` + `roam`: no shift, no board, private. `RoamMode` owns two engine-agnostic sims, `StuntSim` (runs, spins, dives,
+bridges, summits; a pot that banks when you stop and is lost if you hit something) and `JobBoard` (radio calls that become stops to fly:
+fire, medevac, supply, time trial), plus `wallet.ts` (`bmf.roam.v1`: cash and fitted parts, applied through `fitted(HeliClass)`). It returns cues;
+`Game.stepRoam`/`runRoam` act on them. HUD in `hud/RoamPanel.ts`, markers in `meshes/jobMarker.ts`, all values in `ROAM`. Play stays lawful and in
+the aircraft. Maps in `ROAM_MAPS` open this mode from the pickers. What hangs on the aircraft follows the job (`RoamMode.rig` → `Game.setRig`): bucket for a fire, crates
+for supply, stretcher for medevac, nothing otherwise. Gate: `npm run verify:roam`.
+
 ### Input
 
 `Input.ts` merges keyboard and on-screen touch behind one `read(): ControlState`
-(`turn`, `throttle`, `lift`, `drop`). Touch = bottom-left virtual joystick (turn +
-variable throttle) plus a right-hand ▲/▼/DROP cluster, built as pointer-captured DOM
-over the canvas. Keyboard = WASD/arrows (steer + throttle), Space/Shift (collective),
-E (drop); held keys are scaled below full deflection so desktop feels closer to the
-analog stick. Touch overrides keyboard when the stick is engaged.
+(`turn`, `throttle`, `lateral`, `lift`, `drop`). Laid out as in a real helicopter (Sunny's choice, 2026-12-27): the left
+stick is the cyclic (bank + nose down/up, centres itself under the thumb), the right pad is collective (up/down) and pedals
+(left/right), plus DROP. Keyboard = WASD cyclic, arrows collective + pedals (also I/J, Q/E), Space (drop). Touch overrides keyboard when engaged.
 
 ### Tuning
 
 `src/three/config.ts` is the **single source of gameplay + visual tuning** — ~30 blocks now:
 `WORLD3D`/`MAPGEO` (world size + true-shape mask: `unitsPerKm`, `worldSizeMin/Max`, `outlineBlendBand`,
-`offProvinceLevel`)/`TERRAIN`/`LAKE_SHAPE`/`STREAM`/`BIOMES` (world gen), `FLIGHT`/`WASH`/`BUCKET3D`
+`offProvinceLevel`)/`TERRAIN`/`LAKE_SHAPE`/`STREAM`/`BIOMES` (world gen), `FLIGHT`/`HANDLING`/`WASH`/`BUCKET3D`
 (physics feel), `FIRE3D`/`STRUCTURES`/`COMMUNITIES`/`ROADS` (fire + map), `MISSIONS`/`SCORE`
 (campaign mechanics + scoring), `QUALITY`/`POSTFX`/`GODRAYS`/`GRADE`/`FIRELIGHT`/`EMBERS`/`WATER`/
 `CLOUDS`/`SPRAY`/`SMOKE`/`HAZE` (visuals), `AUDIO`, `CAMERA`, `FAUNA`, `INSTRUMENTS`. Prefer

@@ -280,6 +280,7 @@ export function creditsFooter(): HTMLElement {
     ['Bell 212', 'Vahid Heidari, CC-BY-4.0'],
     ['UH-60M Black Hawk (low poly)', 'Yi Tsung Lee, CC-BY-4.0'],
     ['Ultimate 3D Animal Pack', 'WildMesh 3D, CC-BY-4.0'],
+    ['British Columbia elevation', 'contains information licensed under the Open Government Licence - Canada; NOAA; USGS'],
     ['Rotor audio loop', 'Mixkit (no-attribution license)'],
   ];
   for (const [title, by] of credits) {

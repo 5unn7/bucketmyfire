@@ -21,12 +21,18 @@ interface Slot<T> {
 
 export class TileStream<T> {
   private readonly n: number;
+  private readonly reach: number; // no tile further than this is ever wanted
   private readonly live = new Map<number, Slot<T>>();
   private current: { key: number; lod: number; gen: Generator<void, T, void> } | null = null;
+  /** Everything closer than this is built (Infinity once all that's in range is). */
+  filled = 0;
   private idleAt = { x: Infinity, z: Infinity }; // where we last found nothing to do
 
   constructor(private readonly job: TileJob<T>) {
     this.n = Math.round((job.half * 2) / job.size);
+    let reach = 0;
+    while (reach < job.half * 3 && job.lodAt(reach) >= 0) reach += job.size / 4;
+    this.reach = reach;
   }
 
   /** Work for up to `budgetMs`. Returns true when everything in range is built at the right detail. */
@@ -61,27 +67,34 @@ export class TileStream<T> {
   private pick(x: number, z: number): boolean {
     const { size, half } = this.job;
     let best = Infinity;
+    let gap = Infinity;
     let key = -1;
     let lod = 0;
-    for (let j = 0; j < this.n; j++) {
-      for (let i = 0; i < this.n; i++) {
-        const dx = Math.max(0, Math.abs(x - (i + 0.5) * size + half) - size / 2);
-        const dz = Math.max(0, Math.abs(z - (j + 0.5) * size + half) - size / 2);
-        const d = Math.hypot(dx, dz);
+    const away = (i: number, j: number): number => {
+      const dx = Math.max(0, Math.abs(x - (i + 0.5) * size + half) - size / 2);
+      const dz = Math.max(0, Math.abs(z - (j + 0.5) * size + half) - size / 2);
+      return Math.sqrt(dx * dx + dz * dz);
+    };
+    for (const [k, have] of this.live) {
+      if (this.job.lodAt(Math.max(0, away(k % this.n, Math.floor(k / this.n)) - size * 0.25)) >= 0) continue;
+      this.job.drop(have.tile);
+      this.live.delete(k);
+    }
+    const first = (at: number): number => Math.max(0, Math.floor((at + half - this.reach) / size));
+    const last = (at: number): number => Math.min(this.n - 1, Math.floor((at + half + this.reach) / size));
+    for (let j = first(z), jEnd = last(z); j <= jEnd; j++) {
+      for (let i = first(x), iEnd = last(x); i <= iEnd; i++) {
+        const d = away(i, j);
         const k = j * this.n + i;
         const have = this.live.get(k);
         let want = this.job.lodAt(d);
         if (have) {
           // Leave a tile alone until it is clearly in the next band, so hovering on a line doesn't rebuild it.
           if (want !== have.lod && this.job.lodAt(Math.max(0, d - size * 0.25)) === have.lod) want = have.lod;
-          if (want < 0) {
-            this.job.drop(have.tile);
-            this.live.delete(k);
-            continue;
-          }
-          if (want === have.lod) continue;
+          if (want === have.lod || want < 0) continue;
         }
         if (want < 0) continue;
+        if (!have) gap = Math.min(gap, d);
         const urgency = d + (have ? 4000 : 0);
         if (urgency < best) {
           best = urgency;
@@ -90,6 +103,7 @@ export class TileStream<T> {
         }
       }
     }
+    this.filled = gap;
     if (key < 0) return false;
     const cx = ((key % this.n) + 0.5) * size - half;
     const cz = (Math.floor(key / this.n) + 0.5) * size - half;

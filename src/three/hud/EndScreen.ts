@@ -83,7 +83,7 @@ export class EndScreen {
       // Warm "fight" register (DESIGN.md → two registers): a brand-reward surface, not the cockpit.
       // A faint ember top-glow + a hairline that warms on a win frames the moment without shouting.
       // Tints are token + alpha-hex (no raw colour literals): ember/menu on a win, warn on a loss.
-      background: `radial-gradient(120% 80% at 50% -10%, ${s.won ? `${UI.ember}28` : `${UI.warn}1f`}, transparent 60%), ${UI.cardGlass}`,
+      background: `radial-gradient(120% 80% at 50% -10%, ${s.won ? `${UI.ember}28` : `${UI.warn}1f`}, transparent 60%), ${UI.cardGlassDeep}`,
       border: `1px solid ${s.won ? `${UI.menu}57` : `${UI.warn}4d`}`,
       boxShadow: UI.shadowCard,
       boxSizing: 'border-box',
@@ -92,16 +92,18 @@ export class EndScreen {
       transition: reduce ? 'none' : 'opacity 0.34s ease, transform 0.34s cubic-bezier(0.16,1,0.3,1)',
     });
 
+    const wide = onItsSide();
+    let split = 0; // where the header ends and the score begins
     // Living Province → a SHIFT REPORT debrief (grade · calls held · towns · the reputation banked, counted
     // up). Everything else on this screen (scrim, the button rows, share) is shared below the branch.
     if (s.shiftReport) {
-      this.renderShiftReport(card, s);
+      split = this.renderShiftReport(card, s);
     } else {
     const who = this.pilotName ?? 'pilot';
     const d = s.debrief;
     // A crash isn't a tactical "mission failed" — you wrecked the aircraft. Read that true at a glance;
     // every other loss (fire/fuel/community/time) is MISSION FAILED.
-    const crashed = d?.cause === 'tree' || d?.cause === 'impact' || d?.cause === 'airframe' || d?.cause === 'bridge';
+    const crashed = d?.cause === 'tree' || d?.cause === 'building' || d?.cause === 'impact' || d?.cause === 'airframe' || d?.cause === 'bridge';
     // The HEADER: the OUTCOME is the hero headline (MISSION COMPLETE / FAILED / AIRFRAME LOST), with the
     // mission NAME demoted to a quiet eyebrow above it and a place / "Mission N / total" line below — so
     // the result reads at a glance while the run's identity still frames it.
@@ -149,6 +151,9 @@ export class EndScreen {
         case 'tree':
           sub = 'You put it into the trees. You might want to avoid that.';
           break;
+        case 'building':
+          sub = 'You flew it into a building. Give them a rotor and a half of room.';
+          break;
         case 'impact':
           sub = 'Came in too hard. That was a rough landing, even for you.';
           break;
@@ -175,16 +180,17 @@ export class EndScreen {
           break;
       }
     }
-    card.appendChild(el('div', { fontSize: FS.md, marginTop: '8px', lineHeight: '1.5', color: UI.textCool, maxWidth: '32ch', marginLeft: 'auto', marginRight: 'auto' }, sub));
+    card.appendChild(el('div', { fontSize: wide ? FS.sm : FS.md, marginTop: '8px', lineHeight: '1.5', color: UI.textCool, maxWidth: wide ? '42ch' : '32ch', marginLeft: 'auto', marginRight: 'auto' }, sub));
 
     // Score readout. With a breakdown (every non-crash outcome) we show the itemised math so the player
     // SEES where the points came from — hardship, precision, defense, penalties — then the total, under a
     // labeled section header (with a "NEW BEST" stamp when the run beat the stored best). On a crash (no
     // breakdown) we fall back to the plain "what you did" summary + a single score line.
+    split = card.childElementCount;
     const newBest = s.won && this.isCampaign && (this.prevBest === null || s.score > this.prevBest);
     if (d?.breakdown) {
       card.appendChild(sectionHeader('SCORE', newBest ? 'NEW BEST' : ''));
-      card.appendChild(scoreBreakdownBlock(d.breakdown, d.timeSec));
+      card.appendChild(scoreBreakdownBlock(d.breakdown, d.timeSec, wide));
       if (s.won && this.prevBest !== null) card.appendChild(bestBar(s.score, this.prevBest));
     } else if (d) {
       const stats = el('div', {
@@ -220,6 +226,7 @@ export class EndScreen {
     if (s.won && s.unlocked && s.unlocked.length) card.appendChild(unlockCallout(s.unlocked));
     }
 
+    const scoreEnd = card.childElementCount;
     if (this.end) {
       // Primary action row — the obvious next move (advance / retry) + back to the menu.
       const row = el('div', { display: 'flex', gap: '10px', justifyContent: 'center', marginTop: shortVp ? '12px' : '20px', flexWrap: 'wrap' });
@@ -227,7 +234,7 @@ export class EndScreen {
       if (!s.won && !this.end.noRetry) row.appendChild(bannerButton('↻ RETRY', 'primary', this.end.onRetry));
       row.appendChild(bannerButton('MENU', 'ghost', this.end.onMenu));
       // Short viewports (a phone on its side) can't fit the breakdown: pin the next move so it never needs a scroll.
-      if (shortVp) Object.assign(row.style, { position: 'sticky', bottom: '-13px', zIndex: '1', margin: '12px -22px 0', padding: '10px 22px', background: UI.cardGlassDeep });
+      if (shortVp && !wide) Object.assign(row.style, { position: 'sticky', bottom: '-13px', zIndex: '1', margin: '12px -22px 0', padding: '10px 22px', background: UI.cardGlassDeep });
       card.appendChild(row);
       // Secondary row — leaderboard + share (the free viral loop; OG tags already unfurl the link).
       const row2 = el('div', { display: 'flex', gap: '10px', justifyContent: 'center', marginTop: shortVp ? '8px' : '10px', flexWrap: 'wrap' });
@@ -244,6 +251,21 @@ export class EndScreen {
       }
     }
 
+    if (wide) {
+      const parts = [...card.children];
+      const column = (list: Element[]): HTMLDivElement => {
+        const c = el('div', { minWidth: '0' });
+        c.append(...list);
+        return c;
+      };
+      const left = column([...parts.slice(0, split), ...parts.slice(scoreEnd, scoreEnd + 1)]);
+      const more = el('div', { gridColumn: '1 / -1', display: 'flex', justifyContent: 'center', gap: '10px', marginTop: '10px' });
+      for (const row of parts.slice(scoreEnd + 1)) more.append(...row.querySelectorAll('button'));
+      const right = column(parts.slice(split, scoreEnd));
+      Object.assign(card.style, { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 26px', alignItems: 'center', maxWidth: 'min(94vw, 760px)', padding: '10px 22px' });
+      card.replaceChildren(left, right, more);
+    }
+    back.classList.add('keep-blur');
     back.appendChild(card);
     this.root.appendChild(back);
     if (!reduce) {
@@ -286,7 +308,8 @@ export class EndScreen {
    * (calls held · towns standing), and the reputation banked COUNTED UP so the points visibly land. Warm
    * "fight" register, token-only (no campaign breakdown / unlock / best-bar).
    */
-  private renderShiftReport(card: HTMLElement, s: HudState): void {
+  private renderShiftReport(card: HTMLElement, s: HudState): number {
+    const wide = onItsSide();
     const r = s.shiftReport!;
     const who = this.pilotName ?? 'pilot';
     if (this.missionName) {
@@ -306,7 +329,8 @@ export class EndScreen {
         ? `Held the whole province, ${who}. Not a town lost.`
         : `You rode out the shift, ${who}. Some got through, but the province stands.`
       : `The province got away from us, ${who}. Regroup and fly again.`;
-    card.appendChild(el('div', { fontSize: FS.md, marginTop: '8px', lineHeight: '1.5', color: UI.textCool, maxWidth: '32ch', marginLeft: 'auto', marginRight: 'auto' }, sub));
+    card.appendChild(el('div', { fontSize: wide ? FS.sm : FS.md, marginTop: '8px', lineHeight: '1.5', color: UI.textCool, maxWidth: wide ? '42ch' : '32ch', marginLeft: 'auto', marginRight: 'auto' }, sub));
+    const split = card.childElementCount;
     const stats = el('div', { marginTop: '14px', display: 'inline-flex', flexDirection: 'column', gap: '4px', padding: '10px 16px', borderRadius: R.md, background: UI.recess, border: `1px solid ${UI.stroke}`, fontSize: FS.body, color: UI.textCool });
     const row = (k: string, v: string): void => {
       const rr = el('div', { display: 'flex', justifyContent: 'space-between', gap: '22px', minWidth: '190px' });
@@ -321,7 +345,13 @@ export class EndScreen {
     const points = el('div', { fontSize: FS.display, fontWeight: FW.black, marginTop: '2px', color: UI.gold, textShadow: `0 0 18px ${UI.gold}40` }, '0');
     card.appendChild(points);
     countUp(points, r.reputation);
+    return split;
   }
+}
+
+/** A phone on its side: the card goes two columns wide instead of scrolling. */
+function onItsSide(): boolean {
+  return window.innerHeight < 520 && window.innerWidth > 620;
 }
 
 /** Count a number up from 0 to `target` (ease-out cubic) — the end-screen "see the points go up" beat.
@@ -488,17 +518,17 @@ function gradeMedal(grade: ScoreGrade, stars: number | null): HTMLDivElement {
  * total + multipliers read gold, not the cockpit cyan). Pure presentation over the pre-computed
  * `ScoreBreakdown`.
  */
-function scoreBreakdownBlock(b: ScoreBreakdown, timeSec: number): HTMLDivElement {
+function scoreBreakdownBlock(b: ScoreBreakdown, timeSec: number, tight: boolean): HTMLDivElement {
   const box = el('div', {
     display: 'flex',
     flexDirection: 'column',
-    gap: '4px',
-    padding: '12px 16px',
+    gap: tight ? '0' : '4px',
+    padding: tight ? '7px 14px' : '12px 16px',
     borderRadius: R.md,
     background: UI.recess,
     border: `1px solid ${UI.stroke}`,
     boxShadow: 'inset 0 2px 6px rgba(0,0,0,0.45)',
-    fontSize: FS.body,
+    fontSize: tight ? FS.sm : FS.body,
     textAlign: 'left',
     minWidth: '214px',
   });
@@ -522,7 +552,7 @@ function scoreBreakdownBlock(b: ScoreBreakdown, timeSec: number): HTMLDivElement
     row.appendChild(el('div', { color, fontWeight: FW.bold, whiteSpace: 'nowrap' }, text));
     box.appendChild(row);
   }
-  box.appendChild(el('div', { height: '1px', background: `linear-gradient(90deg, transparent, ${UI.menu}55, transparent)`, margin: '8px 0 3px' }));
+  box.appendChild(el('div', { height: '1px', background: `linear-gradient(90deg, transparent, ${UI.menu}55, transparent)`, margin: tight ? '4px 0 2px' : '8px 0 3px' }));
   const total = el('div', { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '18px' });
   total.appendChild(el('div', { color: UI.faint, fontWeight: FW.heavy, letterSpacing: '2px', fontSize: FS.meta, textTransform: 'uppercase' }, 'Total'));
   total.appendChild(el('div', { color: UI.gold, fontWeight: FW.black, fontSize: FS.display, textShadow: `0 0 18px ${UI.gold}40` }, b.total.toLocaleString()));

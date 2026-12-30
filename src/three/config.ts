@@ -253,91 +253,85 @@ export const FOREST = {
 // pitches with the throttle. Altitude (collective) carries its own inertia so
 // climbs/descents feel weighty.
 export const FLIGHT = {
-  enginePower: 150, // horizontal thrust (units/s^2) in the input direction (scaled WITH maxSpeed so
-  // the build-up to cruise stays weighty instead of snapping straight to the cap)
-  linearDrag: 1.1, // horizontal air resistance — the ONLY thing decelerating the craft once you let off
-  // throttle (there's no brake), so this is the "coast on release" lever. LOWERED from 1.6: releasing
-  // forward now carries momentum and glides out (~2s to bleed off) instead of stopping quick. Higher =
-  // settles faster / less drift through turns; lower = floatier, skates more. Per-heli dragMul scales it
-  // (the Black Hawk already coasts further).
-  maxSpeed: 42, // horizontal AIRSPEED cap (units/s). RAISED 30→42 so the whole game flies FASTER —
-  // cruise has real pace and a world-diagonal crossing is now ~50s (was ~70). The per-heli handling
-  // spread (the docile, precise 205 vs the fast, slippery Black Hawk) still reads via the per-heli
-  // speedMul. The kt calibration (INSTRUMENTS.topSpeedKt) and wind drift below track this cap.
-  // Wind blows the airframe over the ground: ground velocity = airspeed + wind, so a
-  // headwind cuts your ground speed (you crawl into it) and a tailwind shoves you
-  // along — a light heli gets pushed around. Scales the unit Wind vector to units/s.
-  windSpeed: 8, // world units/s of drift at full wind strength (scaled WITH maxSpeed so wind's
-  // pull RELATIVE to airspeed is unchanged — it still nudges, doesn't shove)
-  windHoldSpeed: 12, // airspeed (units/s) below which wind fades out → a hover holds station
-  // (so releasing the stick doesn't let the wind carry you away)
-  // Helicopter-style steering: the stick TURNS the nose (yawRate) and pushes
-  // forward/back along it (variable throttle). The nose no longer chases velocity.
-  yawRate: 0.72, // turn rate (rad/s) at full right-stick X (yaw / pedals) — LOWERED 1.0→0.72 to reduce jumpy over-steer
-  reversePower: 0.5, // backward thrust fraction — flying tail-first is slower
-  lateralPower: 0.55, // sideways (cyclic strafe) thrust as a fraction of forward enginePower. A helicopter
-  // slides sideways slower than it flies forward, so the left-stick lateral axis is deliberately weaker.
-  // Raw turn/throttle/collective input is eased toward (this) per-60fps factor before
-  // it drives yaw, thrust and climb, so a key tap or stick flick ramps in and rolls
-  // out instead of snapping — the main lever for how SMOOTH the flight transitions
-  // feel. Lower = smoother/floatier, higher = snappier/more direct (1 = no smoothing).
-  // (The collective ALSO has its own velocity inertia below, collectiveResponse — the
-  // two cascade into a soft S-curve climb/descent rather than a single-lag jerk.)
-  controlResponse: 0.10, // LOWERED 0.16→0.10: one tap ramps in slower — less "a tiny flick does everything"
-  // --- Body attitude (acceleration-driven, like a real airframe) ---
-  // The fuselage tilts toward its acceleration: dive to speed up, flare to brake,
-  // bank into turns. These cap how far it leans and how persistently it cruises
-  // nose-down. See the attitude block in HelicopterSim.update().
-  maxBank: 1.0, // radians of roll at full lateral (turn) acceleration (RAISED 0.8→1.0 for aerobatic banks ~57°)
-  maxPitch: 0.60, // radians of physics-driven pitch at full fore/aft acceleration (RAISED 0.42→0.60 — was too
-  // low for flare: at cruise the nose could only tip ~16° nose-up under hard braking, not enough to feel it.
-  // Still well under maxPitchHard; the commanded dive-bomb (diveCommand) is bounded by that, untouched.
-  cruisePitch: 0.14, // extra persistent nose-down at top speed (disc tilted to hold cruise)
-  bodyEase: 0.08, // how fast bank/pitch ease toward their targets — LOWERED 0.13→0.08 so the airframe leans in softly, not with a jerk
-  attitudeAccelSmoothing: 0.12, // EMA (per-60fps factor) on the acceleration that drives the nose-tilt/bank, BEFORE — LOWERED 0.2→0.12 for calmer lean
-  // it leans the airframe. The raw per-frame accel spikes on a throttle slam and at the speed cap, and since
-  // nose-down feeds more thrust (pitchThrust), the unfiltered loop porpoises. Lower = smoother/laggier lean (kills
-  // the see-saw); 1 = the old raw, twitchy behavior. The commanded dive-bomb/steer-bank bypass this entirely.
-  // --- Direct pilot attitude authority (AEROBATICS) — leans the airframe on the STICK,
-  // not just as a side effect of accelerating. This is what turns "it banks a little in a
-  // turn" into "I can throw it into a hard banked turn and dive-bomb a fire on command."
-  // Added on TOP of the acceleration-driven bank/pitch above, then clamped to the *Hard caps. ---
-  steerBank: 0.42, // radians of roll commanded directly by full turn stick — LOWERED 0.55→0.42 to reduce sharp-jerk banking on stick flicks
-  steerBankIdle: 0.35, // fraction of steerBank still present at a standstill (so a low-speed turn still drops a wing; full at cruise)
-  diveCommand: 0.48, // radians of nose-down commanded by full DOWN collective AT TOP SPEED — the dive-bomb tuck. The pitch→motion
-  // coupling (pitchThrust/pitchDive) then turns that nose-down into a real surging, sinking swoop; haul UP collective to flare out.
-  // Scaled by forward speed, so easing straight down onto a lake to scoop barely noses over (only a fast forward descent dives).
-  // EASED 0.6→0.48: still a real dive when you push the nose over at speed — diving + climbing stays fun — just a less violent tuck.
-  flareCommand: 0.38, // radians of nose-UP commanded by full UP collective AT TOP SPEED — the flare brake. Mirror of diveCommand:
-  // pulling UP collective at speed pitches the nose back visibly and (via flareBrake below) actually bleeds airspeed.
-  // Fades with forward speed so a slow hover-climb doesn't wobble the nose. Tune together with diveCommand.
-  flareBrake: 45, // braking force (units/s²) per radian of nose-up — the flared disc tilts thrust backward and decelerates you.
-  // Mirror of pitchThrust (80): ~half strength so a flare scrubs speed without stopping dead. Raise for a harder brake.
-  maxBankHard: 1.25, // hard clamp on TOTAL roll (~72°) so accel + stick combined can't tumble the airframe past a sane lean
-  maxPitchHard: 0.95, // hard clamp on TOTAL pitch (~54°) — bounds the steepest dive/flare
-  // --- Pitch → motion coupling (cyclic-forward): the nose-down disc drives REAL flight,
-  // not just a cosmetic tilt. Tucking the nose tilts the thrust vector forward and down,
-  // so a dive surges AND descends — and a committed dive can outrun level cruise. Pull UP
-  // collective to flare out of it. Raise these for a more aggressive, weightier dive.
-  pitchThrust: 80, // extra forward accel (units/s^2) per radian of nose-down disc — the speed surge (EASED 92→80: a dive
-  // still gets away from you, just not violently — diving stays a fun, controllable trade of height for speed)
-  pitchDive: 44, // sink rate (units/s) per radian of nose-down BEYOND the cruise trim — the descent (EASED 50→44: a real plunge, calmer)
-  diveSpeedBoost: 0.32, // top-speed cap raised by up to this fraction in a full committed dive (EASED 0.42→0.32 — the dive still outruns cruise, less wild)
-  // Collective: the pilot raises/lowers altitude directly. To scoop you simply
-  // descend over a lake until the slung bucket dips into the water (no scoop
-  // button — the fill is physical). Vertical speed EASES in (rotor inertia) instead
-  // of snapping, and the ease is now framerate-independent.
-  climbSpeed: 16, // max climb rate (units/s) at full UP collective, empty bucket. LOWERED from 22 —
-  // the old rate felt too quick/twitchy; a gentler ceiling makes holding altitude and easing
-  // over a ridge feel deliberate. Full-ceiling climbs just take a little longer (you rarely go high).
-  descendSpeed: 18, // max descent rate (units/s) at full DOWN collective (weight assists — no payload cut).
-  // LOWERED from 24 to match the calmer climb — descents settle in instead of dropping out from under you.
-  collectiveResponse: 0.06, // vertical inertia: lower = heavier/slower to spool up & down (per-60fps factor).
-  // Nudged down from 0.07 so the climb/descent rate eases in a touch more gently (pairs with the new
-  // collective input smoothing — see controlResponse above).
-  startAltitude: 60, // start comfortably airborne in the taller band (was 30)
+  // The stick tilts the rotor disc and the disc does the pushing (sim/HelicopterSim.ts). Units: u, u/s, u/s², rad.
+  enginePower: 30, // push at full forward lean. With the drag below: about 2.5 s from a hover to 90% of top speed
+  linearDrag: 0.12, // thin drag (per s): how a slow drift dies. The rest of the drag is worked out so full stick = maxSpeed
+  maxSpeed: 50, // level AIRSPEED at full stick. INSTRUMENTS.topSpeedKt and the wind track this
+  windSpeed: 8, // u/s of drift at full wind strength: headwinds eat ground speed, tailwinds add to it
+  windHoldSpeed: 14, // airspeed below which wind fades out, so a hover holds station
+  controlResponse: 7, // per s: takes the step out of a key press. NOT where the weight lives
+  pullResponse: 3, // per s: the same for the left stick coming back, so a snatched pull is still a smooth one
+  // --- Leaning ---
+  leanForward: 0.4, // disc tilt at full forward stick
+  leanBack: [0.36, 0.54], // ...at full back, hover → top speed: the flare that stops you, a hard pull-up when fast
+  leanSide: 0.33, // ...at full slide
+  discResponse: 8, // per s: how quickly the disc follows the stick. Lower = heavier, slower to answer
+  pushEase: 14, // spring on the disc's fore-and-aft tilt with the stick forward...
+  pushOver: 8, // ...forward from nose-up, so shoving over the top isn't a jolt...
+  flarePower: 0.5, // braking left in a flare at top speed (all of it by the time it's slow): speed runs off, it doesn't hit a wall
+  pullEase: 5, // ...and with it back or let go: the nose eases up and eases level again. Lower = gentler
+  holdGain: 0.03, // lean against the drift with the stick let go, per u/s (capped by HANDLING.*.holdLean)
+  reversePower: 0.3, // push left once actually flying tail-first
+  bankPull: 35, // sideways pull of a 45° bank: sets how steeply a given turn has to be banked
+  maxBank: 1, // steepest commanded bank (57°)
+  carveRate: 0.8, // turn rate at full side stick once moving; the bank is whatever carries that turn at that speed
+  carveSpeed: [6, 20], // forward speed where the side stick goes from sliding sideways to turning
+  carvePower: 0.65, // least forward push held through a full-stick turn, so banking doesn't brake
+  pedalFade: 0.65, // share of the pedals' turn rate lost to the airflow at speed
+  pedalBank: 0.16, // ...and the bank that comes with them there
+  hoverBank: 0.07, // the lean into a pedal turn at a standstill
+  sideDrag: [0.35, 0.55], // per s, hover → cruise: how fast a skid through a turn scrubs off. Lower = more drift
+  turnBleed: 3, // speed lost in a steep turn
+  // --- The tail ---
+  yawRate: 0.8, // turn rate at full stick, middle of the speed range...
+  yawHover: 1.25, // ...times this in a hover
+  yawCruise: 0.85, // ...and this at top speed
+  tailResponse: 7, // spring on the turn RATE: lower = the boom takes longer to get going and to stop
+  tailDamping: 1, // below 1 it swings past and back: that reads as a wobble, not weight
+  weathervane: 0.5, // how hard the fin turns the nose into a sideways slide
+  // --- The fuselage hanging under the disc ---
+  bodyResponse: 6.5,
+  bodyDamping: 1, // below 1 it rocks past the lean and back: that reads as a wobble too
+  cruiseLevel: 0.4, // share of the disc's nose-down tilt the cabin does NOT take at top speed
+  diveCommand: 0.62, // extra nose-down at speed with the collective right down
+  flareCommand: 0.16, // extra nose-up at speed with it right up
+  maxBankHard: 1.2,
+  maxPitchHard: 0.95,
+  // --- Trading height and speed ---
+  diveTrade: 0.5, // forward push per u/s of descent, at speed
+  climbTrade: 0.14, // speed cost per u/s of climb, at speed
+  diveSink: 18, // extra sink in a full dive at top speed
+  flareLift: 0.28, // climb per rad of nose-up per u/s forward: a hard stop balloons...
+  zoomLift: 0.5, // ...and this much more at top speed, where hauling back swaps speed for height
+  bankSink: 4, // sink × (1 − cos bank): steep turns want a little collective
+  // --- Collective ---
+  climbSpeed: 18, // full UP, empty bucket
+  hoverClimb: 0.8, // ...times this from a standing hover, until the rotor is out of its own downwash
+  cleanAir: [6, 18], // the speeds where that happens
+  descendSpeed: 20, // full DOWN
+  collectiveResponse: 0.07, // vertical inertia (per-60fps factor): lower = heavier
+  cushionSpeed: [10, 24], // slower than the first the ground cushion is full, faster than the second there is none
+  settleRate: 4, // the cushion's sink limit on the deck...
+  settleRise: 1.5, // ...plus this per unit of height
+  // --- Air and load ---
+  roughLean: 0.02, // in fully rough air: lean...
+  roughYaw: 0.03, // ...nose wander (rad/s)...
+  roughPush: 1, // ...sideways shove...
+  roughLift: 0.8, // ...and bumps
+  roughWind: 0.5, // roughness of a full-strength wind up high; half that down among the trees
+  roughFire: 0.8, // roughness right over a fire
+  fireLift: 2.5, // u/s of rising air over one
+  fireAirReach: [90, 110], // how far out and how high up a fire stirs the air
+  // --- Nothing on the hook: no line, no bucket, no drag of either. Quicker, never faster (map crossings are timed on maxSpeed). ---
+  barePower: 1.15,
+  bareNimble: 1.05,
+  bareClimb: 1.1,
+  slingTug: 0.6, // how hard a full bucket swinging on the line pulls the aircraft (u/s² per unit of swing)
+  dropLift: 5, // u/s the aircraft jumps when a full bucket goes
   rotorSpin: 26, // main-rotor visual spin (rad/s)
   tailRotorSpin: 42, // tail-rotor visual spin (rad/s)
+
+  startAltitude: 60, // start comfortably airborne in the taller band (was 30)
 
   // --- AGL flight band (replaces the old absolute min/maxAltitude) ---
   // The heli flies in a band that RIDES the flight floor from World.flightFloorAt,
@@ -346,6 +340,13 @@ export const FLIGHT = {
   // in the surface-specific offset (canopy over land, scoop over water); these two
   // are an extra global band around it.
   minClearance: 0, // hover margin above the floor at full descent (0 = sit on the floor)
+  skidSpeed: 12, // touching the ground slower than this (units/s, about 30 kt) is a landing, faster is a scrape...
+  skidCrash: 28, // ...and from this fast (about 75 kt) it tears the aircraft apart
+  skidDrag: 3, // per s: speed lost with the skids on the ground
+  slopeRide: 8, // mountain maps: a slope rising at you slower than this (units/s) just carries the craft up
+  slopeKeep: 0.45, // share of speed kept after hitting one that rises faster
+  slopeBounce: 7, // ...and the climb (units/s) it is thrown into
+  slopeHold: 0.7, // s before the same slope can hit again
   maxClearance: 444, // ceiling above the floor at full climb → 2000 ft at ~4.5 ft/unit (LOWERED from
   // 555/2500 ft — keep INSTRUMENTS.ceilingFt in lockstep so the altimeter scale stays right). A tall
   // band you can climb into; normal flying stays low near the floor.
@@ -373,9 +374,19 @@ export const FLIGHT = {
   // a touch at neutral collective and takes longer to spool the climb (responsePenalty).
   // The heavy feel comes mostly from the climb/accel/speed penalties, not this. Fades
   // as water drains.
+  payloadAttitudePenalty: 0.25, // slower to lean and to turn when full
+  payloadCushionPenalty: 0.3, // the ground cushion holds up less of a full load
   payloadSink: 1.5, // gentle downward drift (units/s) at a full bucket (small on purpose)
   payloadResponsePenalty: 0.5, // fraction of vertical responsiveness lost when full (laggier collective)
 };
+
+/** Settings → Handling. What the aircraft does for the pilot. */
+export const HANDLING = {
+  // Stick let go: it leans back this far at most to stop / how closely the nose follows a banked turn round / how hard it corrects a
+  // sideways drift / skid scrub / share of rough air and wind that gets through / lift spilled in a bank.
+  real: { holdLean: 0.09, coordinate: 0.9, driftHold: 0.25, sideDrag: 1, rough: 1, wind: 1, spill: 1 },
+  easy: { holdLean: 0.3, coordinate: 1, driftHold: 1.4, sideDrag: 2, rough: 0.25, wind: 0.6, spill: 0 },
+} as const;
 
 // Cold engine start. Every mission begins shut down ON THE DECK at the base: the pilot HOLDS the
 // START dial to spool the main rotor from rest to full RPM before the aircraft will fly. Flight and
@@ -416,8 +427,8 @@ export const WASH = {
 // (AS350-class): 80 kt empty / ~66 kt full airspeed, 2000 ft ceiling. The factors
 // are derived from the FLIGHT caps so changing those keeps the gauges consistent.
 export const INSTRUMENTS = {
-  topSpeedKt: 112, // empty FLIGHT.maxSpeed maps to this on the airspeed tape (raised WITH maxSpeed,
-  // 30→42, keeping the world→kt scale constant (~2.67 kt/unit) so the aircraft reads honestly; the
+  topSpeedKt: 133, // empty FLIGHT.maxSpeed maps to this on the airspeed tape (raised WITH maxSpeed,
+  // 30→42→50, keeping the world→kt scale constant (~2.67 kt/unit) so the aircraft reads honestly; the
   // faster Black Hawk still tapes well above this)
   ceilingFt: 2000, // top of the AGL band (FLIGHT.maxClearance) maps to this on the altimeter (LOWERED
   // from 2500 with maxClearance 555→444 — same ~4.5 ft/unit scale, just a lower cap)
@@ -577,12 +588,13 @@ export const DROP_FX = {
 // brightest, so the priority drop zone reads at a glance. Pooled GPU meshes (vfx/FireHeadMarkers). ---
 export const FIREHEAD = {
   minHeat: 0.18, // a fire must be at least this hot (intensity×size) to mark a head (skip dying embers)
-  color: 0xffd24a, // hot amber-white — distinct from the green drop ring; reads as "the live head"
+  color: 0xffe2b0, // pale amber: distinct from the green drop ring and from the flames
   lead: 12, // how far downwind of the fire centre the chevron sits (units) at full size + full wind
-  sizeBase: 6, // chevron size (units) at size class 0
-  sizePerSize: 11, // + this × the fire's size class — a big blaze gets a bigger head marker
+  sizeBase: 5, // chevron size (units) at size class 0
+  sizePerSize: 5, // + this × the fire's size class — a big blaze gets a bigger head marker
   lift: 0.5, // height above the ground (avoid z-fight on slopes)
-  baseOpacity: 0.85, // peak opacity of the STRONGEST head
+  minShare: 0.6, // only heads at least this hot next to the strongest get a mark
+  baseOpacity: 0.6, // peak opacity of the STRONGEST head
   minOpacityFrac: 0.35, // a weaker head dims to this fraction of baseOpacity, so the MAIN head pops
   pulseHz: 2.0, // pulse rate (Hz) — a live, attention-drawing throb
   pulseDepth: 0.35, // how deep the pulse modulates opacity (0 = steady, 1 = full blink)
@@ -601,6 +613,7 @@ export const FIREHEAD = {
 export interface HeliClass {
   id: string;
   hook: readonly [number, number]; // cargo hook in the airframe's own frame: [toward the nose, above the skids], under the rotor mast
+  side: readonly [number, number, number]; // where a stretcher rides outside the cabin: [toward the nose, up, out to the right]
   // --- Bucket payload (absolute) ---
   capacity: number; // litres the bucket holds (205 = half the Black Hawk)
   fillRate: number; // litres/sec while scooping (a bigger bucket fills a touch slower)
@@ -618,17 +631,17 @@ export interface HeliClass {
 
 export const HELI_CLASSES: Record<string, HeliClass> = {
   'bell-205a1': {
-    id: 'bell-205a1', hook: [2.4, 0.5], capacity: 100, fillRate: 45,
+    id: 'bell-205a1', hook: [2.4, 0.5], side: [2.2, 0.95, 1.75], capacity: 100, fillRate: 45,
     powerMul: 1.0, speedMul: 1.0, climbMul: 1.0, yawMul: 1.0, dragMul: 1.0, controlMul: 1.0, collectiveMul: 1.0,
     toughness: 1.0,
   },
   'bell-212': {
-    id: 'bell-212', hook: [1.1, 0.42], capacity: 150, fillRate: 55,
+    id: 'bell-212', hook: [1.1, 0.42], side: [1.6, 0.95, 1.75], capacity: 150, fillRate: 55,
     powerMul: 1.15, speedMul: 1.12, climbMul: 1.1, yawMul: 1.05, dragMul: 0.92, controlMul: 0.95, collectiveMul: 0.95,
     toughness: 1.15,
   },
   'uh-60': {
-    id: 'uh-60', hook: [2.4, 0.5], capacity: 200, fillRate: 70,
+    id: 'uh-60', hook: [2.4, 0.5], side: [2.4, 0.95, 1.9], capacity: 200, fillRate: 70,
     powerMul: 1.4, speedMul: 1.34, climbMul: 1.25, yawMul: 1.25, dragMul: 0.78, controlMul: 0.82, collectiveMul: 0.82,
     toughness: 1.3,
   },
@@ -666,8 +679,8 @@ export const HEALTH = {
 
 // Crash from a TREE STRIKE + the descent warnings that precede a slam. Flying the airframe INTO the
 // forest canopy (the rotor disc / fuselage catching a treetop) is fatal: the heli CRUMBLES and FALLS —
-// engine cut, it tumbles ballistically to the ground and detonates on contact (sim/HelicopterSim
-// beginCrash/updateCrash drive the fall; Game.detonate ends the run). The flight floor keeps you a
+// engine cut, it spins to the ground and breaks up on contact (sim/HelicopterSim
+// beginCrash/updateCrash drive the fall; Game.hitGround takes over there). The flight floor keeps you a
 // canopy-clearance above flat forest, so strikes happen when you fly LOW into rising/forested terrain
 // or descend among tall trees — fairly warned by the GPWS-style "SINK RATE" / "TERRAIN — PULL UP"
 // callouts below. All values are world units / units-per-second; tune these to make crashing easier
@@ -678,22 +691,43 @@ export const CRASH = {
   heliRadius: 5, // horizontal collision reach of the airframe + rotor disc (units), added to a tree's core
   canopyCore: 0.62, // fraction of a tree's canopy radius that's a SOLID strike core (the outer fringe is just needles, no hit)
   strikeBite: 3, // a treetop must rise this far ABOVE the heli's belly (within reach) to be a fatal strike — raise to soften
+  bodyRadius: 2.2, // the cabin itself: this close to the trunk...
+  bodyBite: 1, // ...a treetop only has to reach this far above the skids
   warnBite: 1.5, // ...and this far above the belly to raise the "TERRAIN — PULL UP" caution (an early read on a rising canopy)
+  warnSeconds: [1], // call TERRAIN when the ground crosses the track this many seconds ahead (mountain maps: MOUNTAIN.warnSeconds)
   // --- The fall after a strike (crumble + drop to the ground) ---
   gravity: 30, // downward accel (units/s²) once the engine is dead and the airframe is falling
   maxFall: 60, // terminal sink (units/s) of the dead airframe
   fallDrag: 0.5, // per-sec horizontal velocity bleed while tumbling (carries some momentum INTO the trees, then bleeds)
   initialDrop: 6, // immediate downward kick (units/s) at the strike instant so a climbing heli still falls, not floats
-  tumbleYaw: 3.4, // spin (rad/s) of the dead airframe as it crumbles
-  tumbleRoll: 2.8, // roll tumble (rad/s)
-  tumblePitch: 1.9, // pitch tumble (rad/s)
+  tumbleYaw: 4.6, // with no tail rotor to hold it, the airframe winds up to this spin (rad/s)...
+  tumbleBuild: 1.3, // ...at this rate (per s)
+  tumbleRoll: 0.7, // how far it rolls each way as it goes round (rad)
+  tumblePitch: 0.62, // nose-down it settles at (rad)
   rotorCutSeconds: 1.1, // rotor RPM bleeds 1 → 0 over this once the engine is dead (the disc winds down as it falls)
   // --- Detonation burst (cosmetic — reuses the ember + smoke pools, no new scene objects) ---
   explodeEmbers: 30, // sparks thrown when the wreck blows up
-  explodeSmoke: 9, // dense smoke puffs off the impact point
-  deathHold: 2, // seconds to LINGER on the explosion/wreck (sim frozen, VFX still playing) before the
-  // MISSION FAILED modal slides in — so the player actually SEES the crash instead of it being hidden
-  // instantly behind the card. The mayday radio call + flash + boom fire at the impact; the modal waits.
+  fallAbove: 5, // killed higher up than this (a wall, a mid-air) it falls first, then hits
+  // --- Hitting the ground: it breaks up and the pieces go their own way (sim/WreckSim, vfx/CrashScene) ---
+  wreckGravity: 17, // units/s² on the pieces: lighter than the fall, so a bounce can be read
+  bounce: 0.28, // share of a knock a piece comes back with
+  friction: 0.7,
+  plough: 0.9, // per s: speed lost to soil and brush while touching, on top of friction
+  maxSpin: 9, // rad/s
+  waterDrag: 2.2, // per s, in the water
+  sinkSpeed: 1.1, // units/s it goes under at
+  slowFor: 0.7, // s of slow motion at the moment of impact...
+  slowTo: 0.35, // ...starting at this share of normal speed
+  tailShare: 0.44, // the tail boom breaks off this far along from the tail
+  scraps: 16, // bits of skin thrown off
+  blastAfter: [0.55, 1.3], // s from the impact to the fuel going up: once it has nearly stopped, within these
+  blastSpeed: 9, // "nearly stopped"
+  burnFor: 40, // s the wreck burns
+  charFor: 1.2, // s the paint takes to blacken once it burns
+  orbit: 0.16, // rad/s the camera drifts round it
+  follow: 7, // per s: how closely the camera keeps up with the falling airframe
+  standBack: [8, 4.5], // extra distance and height of the camera through a crash
+  holdAfter: 2.6, // s to watch it burn before the game moves on (respawn, or the end card)
   // --- GPWS-style descent warnings (the "proper warning" before you break the airframe) ---
   // Surfaced as a flashing centre caption (HUD.setAlert) so a player gets honest notice before a slam:
   // a SINK RATE caution while descending fast and low, escalating to PULL UP when the arrival would be
@@ -829,6 +863,7 @@ export const FIRE3D = {
   // resized maps keep that SAME physical cell size (nx = round(sizeX/CELL_U), nz = round(sizeZ/CELL_U)) so the
   // fire game never silently rescales — see `fireGridFor` in sim/FireSystem.ts. (bumped 128→160 earlier so the
   // bigger world keeps fire fronts crisp; the forest cut below funds the extra grid cost)
+  surveyAtLoad: 1_000_000, // above this many cells the fuel and height under them are read as fire arrives, not at load
   maxCells: 25600, // 160² — the fire-grid CELL BUDGET (mobile cap on the per-frame Float32Array cost). A province
   // larger than ~2100² at the canonical cell size would exceed this; `fireGridFor` then COARSENS the cell size
   // (cellSize = max(CELL_U, √(area/maxCells))) so SK and bounds-SK are untouched and only oversized maps coarsen.
@@ -918,6 +953,7 @@ export const STRUCTURES = {
   cabinSpacing: 55, // minimum spacing between structures (world units)
   // Buildings must read as SHORTER than the boreal canopy (trees are ~6–8 units tall):
   // cabin roof-peak ≈ cabinSize × 2, depot ≈ depotSize × 1.1, so keep these well under ~3.
+  padRoom: 16, // no home's middle stands nearer than this to a landing spot: the painted ring and rotor clear of the wall
   cabinSize: 1.8, // cabin half-extent (units) → ~3.6u to the ridge, below the treetops
   depotSize: 3.6, // depot half-extent (units) → a wide, low lakeside base (~4u tall)
   // Per-cabin variety (deterministic from each structure's id) so a hamlet reads as
@@ -1279,13 +1315,14 @@ export const QUALITY = {
     // terrain/waterSegments TRIMMED in the load-perf pass: every terrain vertex + lake-disc edge samples
     // groundHeightAt (which loops all lakes/rivers) at BUILD time, so grid resolution drives boot cost O(n²).
     // Lower res = faster boot + fewer runtime verts, at a slightly softer carved shoreline.
+    // fill = gain on the light from the sky: low has no light probe (ENV) to lift its shadows, so it gets more.
     // treeViewDist = forest chunk cull radius (meshes/trees.ts). The fog now starts ~880-1050u out
     // (every SKY preset), so the old shared 480u cull stopped the forest in CLEAR AIR — a visible
     // treeless ring with bare hills beyond it. Med/high push the (cheap single-cone LOD) ring out
     // toward the fog; low keeps the original radius — its fill/draw budget is the tightest.
-    low: { name: 'low', dprCap: 1, shadows: false, shadowMapSize: 512, waterSegments: 88, terrainSegments: 128, bloom: 0, msaa: 0, treeViewDist: 480 }, // dprCap 1: low-end devices skip the ~2.5s startup jank of rendering at 2× before the watchdog steps down
-    med: { name: 'med', dprCap: 2, shadows: true, shadowMapSize: 1024, waterSegments: 128, terrainSegments: 168, bloom: 1, msaa: 0, treeViewDist: 720 },
-    high: { name: 'high', dprCap: 2, shadows: true, shadowMapSize: 2048, waterSegments: 160, terrainSegments: 208, bloom: 1, msaa: 4, treeViewDist: 860 },
+    low: { name: 'low', dprCap: 1, shadows: false, shadowMapSize: 512, waterSegments: 88, terrainSegments: 128, bloom: 0, msaa: 0, treeViewDist: 640, fill: 2.6 }, // dprCap 1: low-end devices skip the ~2.5s startup jank of rendering at 2× before the watchdog steps down
+    med: { name: 'med', dprCap: 2, shadows: true, shadowMapSize: 1024, waterSegments: 128, terrainSegments: 168, bloom: 1, msaa: 0, treeViewDist: 720, fill: 1.2 },
+    high: { name: 'high', dprCap: 2, shadows: true, shadowMapSize: 2048, waterSegments: 160, terrainSegments: 208, bloom: 1, msaa: 4, treeViewDist: 860, fill: 1.2 },
   },
   // Adaptive render-resolution watchdog (the only runtime lever — recompile-free).
   dpr: {
@@ -1296,6 +1333,8 @@ export const QUALITY = {
   downgradeMs: 22, // EMA frame-time (≈45fps) above which we're "over budget" → step DPR down
   upgradeMs: 15, // EMA frame-time (≈66fps) below which there's headroom → step DPR up
   downgradeWindowSec: 2.5, // sustained over-budget time before stepping DPR down
+  struggleMs: 36, // a low-tier phone slower than this (≈28fps)…
+  struggleSec: 12, // …for this long flies with the plain ground and trees from the next flight on
   emaAlpha: 0.08, // smoothing on the frame-time average
 } as const;
 
@@ -1333,6 +1372,8 @@ export const ENV = {
 // across the ~7u pad; `normalScale` is the bump depth.
 export const HELIPAD = {
   radius: 7, // deck radius (units)
+  fromHangar: [16, 20, 24], // how far from the middle of the base to look for a site, nearest first
+  hangarRoom: 9.5, // a parked helicopter reaches 7.5 behind its mast: open ground from pad centre to hangar and tank
   textured: true,
   concrete: 'brushed_concrete_03', // slug under public/textures/pbr/<slug>/
   concreteRepeat: 2.2,
@@ -1368,17 +1409,94 @@ export const STREAMED = {
   townFar: 2100,
   roadStep: 6, // spacing of a road's cross-sections
   roadLift: 0.3,
+  roadBank: { tilt: 0.22, spread: 0.55, earth: 0x565043, rock: 0x625d52, concrete: 0x86847d }, // steepest lean across a road; how far its bank reaches out per unit of height
   asphalt: 0x4c4c4e,
+  firstLook: 900, // land and city stand at least this far out before the loading screen lifts
+  firstRidges: 4500, // and the mountains behind them at least this far
   budgetMs: 2.5, // building time per frame while flying, shared by land, town and trees
   fireWindow: 256, // cells of the fire field drawn around the helicopter (3.4k units)
   edgeSoft: 260, // past the border the air pushes back harder and harder over this distance
   radarPixels: 640,
 } as const;
 
+/** Mountain maps (a baked map whose terrain profile has a treeline): how far you see, and what the cliffs are made of. */
+export const MOUNTAIN = {
+  farTile: 1653.75, // 2 km: side of a distant tile (4 ground tiles)
+  farLods: [{ within: 9500, segments: 24 }], // ~69u triangles from the end of the near ground to the last ridge
+  farSkirt: 60,
+  skirt: 26, // near tiles hang down further than on the plains: neighbours differ more on a steep face
+  farSink: 5, // distant ground sits this much lower, so it never shows through the near ground it overlaps
+  view: 12500, // camera far plane
+  near: 0.8, // camera near plane: pushed out so distant shorelines don't flicker
+  sunBearing: [0.8, 0.58], // the way to the sun (x, z), near enough for every time of day: mountains shade what lies behind them
+  shadeSteps: [45, 90, 150, 230, 340, 490, 700, 980, 1350, 1850], // how far along it to look for a higher ridge
+  shadeTop: 2, // steepest ridge line stored (rise over run)
+  shadeTree: 0.55, // brightness of trees planted in shadow
+  haze: 0.0002, // blue air per unit of distance at valley-floor height…
+  hazeThin: 0.0011, // …thinning this fast with height, so peaks stand clear above it
+  fog: [7200, 9600], // the last of the land fades out over this range
+  crag: [26, 11, 4.5], // height of the ribs and gullies on steep ground (units), big to small…
+  cragWave: [150, 58, 23], // …and how far apart they are
+  cragSlope: [0.4, 1.05], // slope where they start / stand full height
+  cliff: [1.2, 1.7], // slope where forest gives way to bare rock / where nothing grows
+  leafy: 0.12, // share of birch and aspen left on mountain maps: the slopes are spruce and fir
+  warnSeconds: [1.2, 2.4], // call TERRAIN when the hill crosses the track this many seconds ahead
+  ceiling: 2300, // highest the aircraft can climb (absolute height, over the highest summit)
+  camera: { height: 9.5, lookUp: 5 }, // lower and level, so the walls rise above you instead of falling away below
+} as const;
+
+/** A real city (src/three/meshes/city.ts): outlines and heights are data, these are its looks. Colours by kind: glass, concrete, brick, house, hall. */
+export const CITY = {
+  tile: 420,
+  lods: [
+    { within: 900, tallest: 0 }, // everything stands
+    { within: 2400, tallest: 4.6 }, // houses lose their roof slopes, sheds go
+    { within: 9000, tallest: 24 }, // the skyline
+  ],
+  bay: 2.6, // width of one window bay
+  storey: 2.7, // 3.3 m
+  windowLight: 0.8,
+  smoke: 0.35, // sea air: clear days, blue mountains
+  solid: {
+    radius: 4.6, // how near a wall the rotor gets before it touches: a little kinder than the real disc
+    tall: 4.2,
+    step: 0.5, // a roof this much above the skids is still landed on, not hit
+    rotor: 5, // the blades: anything within this, and as high as...
+    rotorLow: 2.7, // ...the bottom of the disc above the skids, is a rotor strike
+    body: 2.2, // the cabin: nothing taller than a doorstep may be this close
+    bounce: 0.35, // share of the speed into the wall that comes back
+    bridgeRoom: 11, // a bridge with less than this under it is no stunt
+    bridgeAgain: 20, // s before the same stunt pays again
+    eye: 7, // the camera never comes closer than this when a wall is behind you
+  },
+  yard: 22, // clear ground kept around a base's pad and hangar
+  pier: 2.2, // a building over water starts this far above it
+  walls: [
+    [0x7fa096, 0x6f8c98, 0x9db8ae, 0x5f7a88, 0xa9bcc0, 0x7d9c8c, 0x55686f, 0x8fa8b4],
+    [0xb9b4a8, 0xa9a59c, 0xc8c2b4, 0x9b9a96, 0xbfb3a2],
+    [0x8c5a45, 0xa0705a, 0xb39a80, 0x7a5a4c, 0xa8998a],
+    [0xc9c2b2, 0xa7b0b2, 0xb5a88f, 0x8f9a94, 0xd4cec2, 0x9a8a78],
+    [0xb5b6b4, 0xa6a9ab, 0xc2beb4],
+  ],
+  flatRoofs: [0x7c7c7a, 0x8e8c87, 0x6a6b6c, 0xa09d96],
+  houseRoofs: [0x4c4b4a, 0x5a524b, 0x64605a, 0x4a4f55, 0x6b5648],
+  traffic: {
+    cars: { low: 260, med: 440, high: 620 },
+    reach: 430, // kept within this of the helicopter
+    minWidth: 3, // half-width of the narrowest street that gets cars
+    speed: [8, 13],
+    paint: [0xd8d8d6, 0x1c1d20, 0x6f7378, 0x9ea3a8, 0x243a5e, 0x7c1f1c, 0xf0efe9, 0x33403a, 0xc9a227],
+  },
+  streetTrees: 1.5, // broadleaf trees along the streets, against the firs of the parks and mountains
+  deckRoad: 0x4a4b4d,
+  deckSide: 0xa3a09a,
+} as const;
+
 export const GROUND = {
   tileTexels: { low: { brush: 512, bedrock: 256 }, high: { brush: 1024, bedrock: 512 } }, // painted once at load
   shadeTexels: 1536, // resolution of the tree-shade map along the world's long side
   shadeSpread: 1.9, // shade radius as a multiple of the crown's collision radius
+  canopy: [0.6, 1.2], // ground takes on the dark, broken look of forest between these multiples of the tree view distance
   brushRelief: 0.55, // how strongly shrubs catch the light
   rockRelief: 0.6, // how strongly bedrock blocks and seams catch the light
   biomeHue: 0.22, // how far the biome map's own hue tints the vegetation (0 = none)
@@ -1507,7 +1625,7 @@ export const AIR = {
   loadBank: [0.32, 0.8], // bank (rad) where the rotor starts to load up → fully loaded
   loadPull: [0.1, 0.42], // nose-up angle (rad), the same
   loadEase: 5, // how fast the load follows, per second
-  shudder: 0.16, // camera tremble at full load (0..1 of the shake scale)
+  shudder: 0.08, // camera tremble at full load (0..1 of the shake scale)
   trailPoints: { low: 26, high: 48 },
   trailStep: 0.03, // seconds between trail points
   trailWidth: [0.1, 1.0], // half-width: fresh → fading out
@@ -1556,6 +1674,7 @@ export const GRADE = {
 export const TOD_ARC = {
   enabled: true,
   fullSec: 300, // shift-seconds to reach the dusk climax (= PROVINCE.fwiPeakSec — light tracks the weather)
+  citySec: 900, // a city's own clock: bright day, golden hour, then lit windows
   max: 1, // how far toward DUSK the arc reaches at peak (0..1) — 1 = land exactly on the dusk preset
 } as const;
 
@@ -1567,6 +1686,7 @@ export const SKY = {
   bounce: 0.028, // light scattered more than once; keeps the low sky from going black
   hazeForward: 0.76, // how tightly haze glows around the sun (0 = even, 1 = laser)
   ceiling: 0.8, // brightest the sky gets beside the sun; under the bloom threshold so only the disc flares
+  night: 0.09, // share of the sunset sky left once the sun is down (city maps only go that late)
   brightness: [0.25, 0.42], // average sky brightness with the sun on the horizon / well up
   sunDrop: 0.125, // radians: colour the sky as if the sun stood this much lower than it is drawn
   sunRadius: 0.014, // radians (the real sun is 0.0047; drawn larger so it reads on a phone)
@@ -1577,7 +1697,7 @@ export const SKY = {
   cloudScale: 0.11, // bigger = smaller clouds
   cloudDrift: [0.0011, 0.0005], // tile widths per second
   cloudShadeReach: 0.02, // how far toward the sun a cloud looks for its own shadow
-  rowsPerFrame: 3, // table rows recomputed each frame (48 = the whole sky)
+  rowsPerFrame: 1, // table rows recomputed each frame (48 = the whole sky)
   // Lakes mirror this sky, so their own colour can be the dark, clear water of the shield.
   waterShallow: 0x37696a,
   waterDeep: 0x15353f,
@@ -1886,21 +2006,28 @@ export const AUDIO = {
 // Chase camera: trails behind the heading, lifted up, looking slightly ahead —
 // the Forza/GTA follow-cam. Lerped so it eases rather than snapping.
 export const CAMERA = {
-  fov: 60,
-  distance: 28, // how far behind the heli
-  height: 15, // how far above
-  lookAhead: 10, // aim point ahead of the nose
-  posLerp: 0.08, // position smoothing (per 60fps frame)
-  lookLerp: 0.12, // aim smoothing
-  minGroundClearance: 8, // never let the cam dip below the ground at its XZ + this
+  fov: 72, // the same at every speed bar speedFovMax. Wider means a smaller helicopter: `distance` is set to match
+  distance: [16, 19], // how far behind the heli: nothing underneath, bucket on
+  height: [6.2, 7.6], // how far above, likewise
+  lookAhead: 12, // aim point ahead of the nose
+  lookUp: [0.5, -2.5], // ...and this far above it. Below, with a bucket on: that lifts the helicopter in the frame to fit it in
+  swing: 4.5, // per s: the camera comes round behind a turning nose on a damped spring, so a view swing never starts or stops sharply
+  rigEase: 0.03, // moving between the two framings
+  speedDistance: 1, // drops this much further back at top speed
+  surge: 4, // ...and this much per (top speed)/s of acceleration: left behind as you pull away...
+  surgeBrake: 0.25, // ...closing up as you brake, by this share of it (a flare points the tail at the lens)
+  surgeEase: 0.05,
+  heave: 0.05, // units left behind per u/s of climb or descent
+  liftEase: 0.12, // how smoothly ground behind the craft raises it
+  minGroundClearance: 5, // never let the cam dip below the ground at its XZ + this
   // --- Cold-start fly-in: every mission opens with the camera tucked CLOSE to the parked heli (a low
   // hero shot of the rotor spooling up), then pulls OUT to the normal trail as the engine tops out, so
   // the view "settles into" flight by the time the start cycle completes. Driven by spool RPM (0..1),
   // back-loaded (intro*PullStart) so it holds the close-up through most of the start. ChaseCamera eases
   // it MONOTONICALLY — a released START dial that bleeds RPM never yanks the camera back in. ---
-  introDistance: 12, // how far behind the heli at full close-up (vs `distance` 28)
-  introHeight: 6, // how far above at full close-up (vs `height` 15) — a low, close, cinematic angle
-  introLookAhead: 3, // aim point ahead of the nose at full close-up (vs `lookAhead` 10) — frames the airframe, not past it
+  introDistance: 9.5, // how far behind the heli at full close-up
+  introHeight: 3.6, // how far above at full close-up: a low, close, cinematic angle
+  introLookAhead: 3, // aim point ahead of the nose at full close-up — frames the airframe, not past it
   introPullStart: 0.55, // spool fraction (0..1) at which the pull-out BEGINS — the transition lands exactly at full RPM
   // Free-look (drag ANYWHERE on the flight view — the eye button was retired): the camera orbits the
   // heli 1:1 with the drag. Each dragged pixel adds this many radians of orbit; release eases the view
@@ -1914,14 +2041,14 @@ export const CAMERA = {
   // horizontal world, so the ground under the bucket vanishes. Hor+ derives a wider vertical fov in
   // portrait so a portrait player sees the same horizontal span a landscape player does. ALL no-ops in
   // landscape (aspect ≥ portraitFovBlendStart) → desktop framing is byte-identical. ---
-  portraitHorizFovRef: 88, // deg HORIZONTAL fov to preserve in portrait (≈ what a 1.78 landscape player sees)
-  portraitVfovMax: 95, // deg clamp on the derived vertical fov so an extreme-narrow phone doesn't fisheye
+  portraitHorizFovRef: 100, // deg HORIZONTAL fov to preserve in portrait (≈ what a 1.78 landscape player sees)
+  portraitVfovMax: 96, // deg clamp on the derived vertical fov so an extreme-narrow phone doesn't fisheye
   portraitFovBlendStart: 1.05, // aspect at/above which fov = CAMERA.fov exactly (landscape untouched)
   portraitFovBlendEnd: 0.72, // aspect at/below which full Hor+ applies; smoothstep across the band (no pop at aspect≈1)
   // --- Gentle "bombing-run" look-down assist: when low + slow + carrying water near a fire, lift the cam
   // and tilt it down so the impact zone shows. Additive on free-look, portrait-only, eases in/out. ---
   bombingRun: true, // master enable
-  bombingPortraitOnly: true, // engage only in portrait (aspect<1); landscape chase framing never changes
+  bombingPortraitOnly: true, // engage only in portrait (aspect<1); landscape framing never moves on its own
   bombingExtraHeight: 10, // extra cam height at full engage (on top of `height`)
   bombingExtraPitch: 0.32, // extra look-down (rad ≈18°) ADDED to free-look curPitch, clamped to lookPitchMax
   bombingExtraLookAhead: 14, // extra lookAhead at full engage — frame the impact zone, not the nose
@@ -1934,9 +2061,10 @@ export const CAMERA = {
   // every signal is a plain number Game already owns (sim boundary intact). Shake is ROTATION-ONLY —
   // the sky dome / forest cull / ambient embers read camera.position right after chase.update, so a
   // positional shake would jitter the culling. All of it scales to 0 under prefers-reduced-motion. ---
-  speedFovMax: 8, // extra vertical FOV (deg) at the top-speed cap — full throttle WIDENS the lens
+  speedFovMax: 6, // extra vertical FOV (deg) at the top-speed cap — full throttle WIDENS the lens
   speedFovEase: 0.06, // per-60fps ease of the FOV change (slow zoom, never a pump)
-  rollFollow: 0.22, // fraction of the airframe's visual bank the camera leans into a turn (0 = old flat
+  lookIntoTurn: 3, // units the aim slides toward the inside of a turn, per rad/s of turn
+  rollFollow: 0.14, // fraction of the airframe's visual bank the camera leans into a turn (0 = old flat
   // horizon). Negative flips the lean if a future model's pose reads mirrored.
   shakeAmp: 0.035, // peak shake rotation (rad) at full trauma — a violent kick, still readable
   shakeDecay: 1.7, // trauma shed per second (an impulse rings ~0.6s)
@@ -1947,7 +2075,7 @@ export const CAMERA = {
   kickDouse: 0.3, // impulse when the drop lands REAL water on fire (with the lens flash — the thump)
   kickLanding: 0.55, // impulse on a survivable hard landing (× severity)
   kickStrike: 0.7, // impulse at the instant of a tree/bridge strike (the airframe is going down)
-  kickCrash: 1.0, // impulse when the wreck detonates
+  kickCrash: 1.0, // scale of the camera knock when the helicopter hits and when its fuel goes up
 };
 
 // Free-for-all "Open Skies" — the endless, shared-map score race the planned co-op became. Everyone
@@ -1982,7 +2110,6 @@ export const FFA = {
   // against the ghost it renders → no host needed), then they respawn in flight.
   collideRadius: 9, // world units — centre-to-centre distance that counts as a collision (~an airframe length)
   collideMinAgl: 6, // both ships must be at least this high → helis parked at a base don't "collide"
-  respawnSec: 1.6, // how long the wreck burns before respawning airborne (the free-for-all death hold)
   respawnInvulnSec: 2.5, // collision immunity right after a respawn → can't be re-killed instantly by a ship camping the pad
 } as const;
 
@@ -2089,3 +2216,69 @@ export const CONFIG_DEFAULTS: Record<string, Record<string, unknown>> = JSON.par
 // Re-apply whatever the tuning panel saved last session, so load-time knobs (terrain, world-gen,
 // quality…) take effect too. No-op in the headless Node bundle and when nothing is stored.
 applyConfigOverrides(CONFIG_REGISTRY);
+
+/** Free roam (src/three/roam/): stunts, radio jobs, money. Distances in units (1u = 1.2 m), speeds in units/s, pay in dollars. */
+export const ROAM = {
+  stunts: {
+    lowSpeed: 30, // slower than this and flying low is just flying low
+    lowAgl: 14, // open ground, roads and water
+    forestAgl: 34, // over trees: about a rotor's height above the tops
+    skimAgl: 12,
+    holdSec: 1.6, // a run counts once it has lasted this long, then pays by the second
+    lowPay: 40,
+    skimPay: 50,
+    canyonPay: 90,
+    canyonReach: 95, // walls within this on both sides...
+    canyonWall: 22, // ...standing this far above the rotor
+    canyonSpeed: 26,
+    spinRate: 0.5, // rad/s of steady turn that keeps a spin going; every helicopter must beat it (FLIGHT.yawRate 0.72, keys give 0.9 of that)
+    spinSpeed: 14,
+    spinPay: 200,
+    diveRate: 12, // descending at least this fast...
+    diveDrop: 130, // ...for at least this much height...
+    diveOut: 45, // ...and levelling off below this
+    divePay: 350,
+    bridgePay: 600,
+    peakPay: 1000,
+    roofPay: 400, // landing on a tower, once each...
+    roofPer: 5, // ...and more for every unit of height
+    roofLevel: 40, // roofs lower than this above the street are just roofs
+    peakLevel: 720, // a landing counts as a summit above here
+    peakReach: 110, // nothing higher within this
+    comboSec: 5, // the pot is banked after this long without a stunt
+    comboMax: 5,
+  },
+  town: { speed: 30, agl: 48, sec: 1.8, fine: 250, coolSec: 25 }, // the aviation rule: not low and fast over people
+  jobs: {
+    firstSec: 14,
+    everySec: 22, // quiet between one job (or a missed call) and the next call
+    offerSec: 28, // how long a call stays open
+    near: 900, // sites are picked this far from the pilot...
+    far: 5200, // ...to this far
+    landRadius: 16,
+    cargoLoad: 0.45, // slung supplies weigh this share of a full bucket
+    roofHeight: 45, // towers at least this tall get rooftop rescues
+    gateRadius: 26,
+    gates: 9,
+    gateStep: 420,
+    gateHeight: 42, // above the highest ground on the way in
+    holdSec: 2.5,
+    pay: { fire: 1500, medevac: 900, supply: 600, race: 700 },
+    perUnit: 0.22, // added per unit of route
+    hurryBonus: 0.5, // share of the pay added for finishing instantly, falling to 0 at the limit
+    pace: 25, // units/s the time limits assume
+    slackSec: 45,
+    racePace: 31,
+    fireSec: 420,
+    fireStart: 26, // radius of a new fire
+    fireRadius: 330, // the fire is out when nothing burns within this of where it started
+  },
+  crash: { share: 0.1, max: 2500 }, // repair bill: this share of the cash on hand
+  shop: {
+    cost: [3000, 8000, 18000],
+    engine: { power: 0.12, speed: 0.07, climb: 0.12 }, // added per level
+    bucket: 0.25,
+    pump: 0.35,
+    frame: 0.4,
+  },
+} as const;

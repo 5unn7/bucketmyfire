@@ -260,6 +260,8 @@ export interface MissionDef {
   // a stood-down fail when the province is overrun). `Game` reads this to build a `ProvinceMode`. Omit →
   // a normal mission (the campaign/daily/FFA defs never set it). See docs plan + src/three/province/.
   living?: boolean;
+  /** Free roam (src/three/roam/): endless, private, with jobs, stunts and money in place of a shift. */
+  roam?: boolean;
   fuel?: boolean; // enable the FuelSim range model
   fires: FirePlacement[];
   structures?: StructureSpec;

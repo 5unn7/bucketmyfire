@@ -34,7 +34,7 @@ const params = new URLSearchParams(location.search);
 // Any of these params means "the visitor wants the GAME / a dev tool, not the front door" — hand the
 // page straight to the existing 3D entry so every deep link AND the headless QA harness (?autostart /
 // ?qa, the verify:render gate) boot exactly as before. A bare URL = the front door.
-const GAME_PARAMS = ['m', 'autostart', 'qa', 'ffa', 'province', 'daily', 'editor', 'dev', 'heliview', 'kit', 'tune'];
+const GAME_PARAMS = ['m', 'autostart', 'qa', 'ffa', 'province', 'roam', 'daily', 'editor', 'dev', 'heliview', 'kit', 'tune'];
 const wantsGame = GAME_PARAMS.some((p) => params.has(p));
 
 if (wantsGame) {
@@ -215,7 +215,7 @@ ${frontAppbar('home')}
           <span class="badge ok" id="fd-live">Live</span>
           <span class="fhome-fresh" id="fd-fresh">CIFFC + CWFIS</span>
         </div>
-        <h1 class="fhome-eyebrow fhome-hero-kick">Wildfires across Canada<br>Right now</h1>
+        <h1 class="fhome-eyebrow fhome-hero-kick">Wildfires across Canada <br>Right now</h1>
         <!-- The live figure — hydrated by paintNational(). Boots in .is-loading so the placeholder
              dashes read as "loading", not "zero"; paintNational drops the class once data resolves. -->
         <div id="fhome-live" class="is-loading">
@@ -229,6 +229,7 @@ ${frontAppbar('home')}
         </div>
         <!-- Honest fallback when both feeds are down (not "no fires") — shown by paintNational. -->
         <p class="fhome-sub" id="fhome-fallback" hidden>Live totals are offline. Check official sources for the current picture.</p>
+        <button class="btn primary fhome-hero-go" data-act="coop">${ic('play')}Play the game</button>
       </div>
     </section>
 
@@ -459,6 +460,7 @@ function injectHomeBentoStyles(): void {
 .bmf-app.front .fhome-hero .fhome-tx { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
 .bmf-app.front .fhome-hero-top { display: flex; align-items: center; gap: 10px; }
 .bmf-app.front .fhome-hero-top .badge { flex: 0 0 auto; }
+.bmf-app.front .fhome-hero-top .badge[hidden] { display: none; } /* nothing is "live" while the feeds are down */
 .bmf-app.front .fhome-fresh { font-family: var(--mono); font-size: var(--fs-micro); letter-spacing: .04em; color: var(--faint); }
 .bmf-app.front .fhome-fresh a { color: var(--ember-hi); text-decoration: none; }
 .bmf-app.front .fhome-hero-kick { margin: 18px 0 0; max-width: 22ch; }
@@ -480,6 +482,17 @@ function injectHomeBentoStyles(): void {
 .bmf-app.front .fhome-stat.hot b { color: var(--warn); }
 .bmf-app.front .fhome-stat span { font-family: var(--mono); font-size: var(--fs-micro); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
 .bmf-app.front .fhome-sub { margin-top: 13px; font-size: clamp(14px, 1.5vw, 17px); line-height: 1.5; color: var(--text-subtle); max-width: 40ch; text-shadow: 0 1px 8px rgba(0,0,0,0.7); }
+
+.bmf-app.front .fhome-hero-go { margin-top: 20px; align-self: flex-start; }
+@media (min-width: 880px) { .bmf-app.front .fhome-hero-go { display: none; } } /* the play tile stands right beside it there */
+/* A phone on its side: numbers and the way into the game together on the first screen. */
+@media (max-width: 879px) and (max-height: 480px) and (orientation: landscape) {
+  .bmf-app.front .fhome-hero { min-height: 0; padding: 8px 18px 14px; }
+  .bmf-app.front .fhome-hero-kick { margin-top: 10px; max-width: none; }
+  .bmf-app.front .fhome-hero-kick br { display: none; }
+  .bmf-app.front .fhome-stats { margin-top: 12px; }
+  .bmf-app.front .fhome-hero-go { margin-top: 14px; }
+}
 
 /* OPEN SKIES play tile — key-art backdrop + the same fade. The top overlay banner (profile + live
    presence) and the base copy split top/bottom via space-between, both above the art/fade. */

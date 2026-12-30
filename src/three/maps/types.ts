@@ -159,6 +159,26 @@ export interface RegionRoad {
  * the square world height and projects everything inside it; the outline (real corners, projected the
  * same way) bounds the in-province area so the map reads as the real place.
  */
+/**
+ * A square of real city, one unit to 1.21 m, set into a shrunken province. It needs far more room than the province has
+ * there, so the map is parted along a line through open water and the far side moved off (`placer` in World.ts): the
+ * stretching all happens at sea, and the land on both sides keeps its shape.
+ */
+export interface CityInset {
+  ground: string; // baked ground under public/, finer than the province's (maps/groundRaster.ts)
+  buildings: string; // the outline and height of every building and bridge deck (maps/cityData.ts)
+  lat: number; // centre of the square
+  lon: number;
+  half: number; // half its side (units)
+  shift: readonly [x: number, z: number]; // from its real place on the province's map to where it is drawn (units)
+  rift: {
+    line: readonly (readonly [lat: number, lon: number])[]; // south to north; what lies west of it moves
+    push: readonly [x: number, z: number]; // how far (units)
+    width: number; // half the width of the strip that takes up the stretch (units, before stretching)
+    fade: readonly [from: number, to: number]; // latitudes over which the push dies away
+  };
+}
+
 export interface GeoFrame {
   latMin: number; // south edge (°N)
   latMax: number; // north edge (°N)
@@ -176,6 +196,8 @@ export interface GeoFrame {
   fit?: 'square' | 'bounds';
   /** A file under public/ that supplies ground laid out ahead of time instead of noise. See maps/groundRaster.ts. */
   raster?: string;
+  /** A real city standing in this map at true size, however far the map around it is shrunk. */
+  city?: CityInset;
   /** With `fit: 'bounds'`: draw the whole region this many kilometres long (longest side) at the helicopter's own
    *  scale. The outline and the places are real; the distances between them are shortened. Scenery is real size. */
   mapKm?: number;

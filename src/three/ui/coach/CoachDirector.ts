@@ -20,7 +20,7 @@ export interface CoachSignals {
   inBriefing: boolean; // briefing card still showing
   frozen: boolean; // won || lost || crashed || !engineStarted — nothing to coach
   speed: number; // horizontal airspeed (world units/s)
-  yawRate: number; // |control.turn| this frame — "did they steer?"
+  yawRate: number; // the bigger of |bank| and |pedals| this frame — "did they steer?"
   overWater: boolean; // bucket/heli over a scoopable lake
   scooping: boolean; // bucket actively filling
   water: number; // current bucket water
@@ -72,7 +72,7 @@ const STEPS: Step[] = [
   {
     id: 'fly',
     title: 'Fly',
-    body: 'Push the stick to move. Ease off early.',
+    body: 'Left stick forward to go. Pull it back to flare and stop.',
     tone: 'cyan',
     highlight: 'stick',
     hold: 0.3,
@@ -81,7 +81,7 @@ const STEPS: Step[] = [
   {
     id: 'steer',
     title: 'Steer',
-    body: 'Find a lake on the radar. Blue. Head for it.',
+    body: 'Left stick sideways to bank into a turn. Head for a lake, blue on the radar.',
     tone: 'cyan',
     highlight: 'stick',
     hold: 0.2,

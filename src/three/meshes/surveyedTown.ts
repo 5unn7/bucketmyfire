@@ -1,15 +1,16 @@
 import * as THREE from 'three';
 import type { World } from '../World';
-import { BUILDINGS, ROADS, STREAMED } from '../config';
+import { BUILDINGS, STREAMED } from '../config';
 import type { FxLevel } from '../render/fxSettings';
 import { sceneScale } from '../render/realScale';
 import { TileStream } from '../render/TileStream';
-import { deckTopAt } from './bridges';
 import { BuildingKit, buildingMaterials, mkRng } from './buildingKit';
 import { townBlock, townHouse } from './buildings';
+import type { CitySolids } from '../sim/CitySolids';
+import type { RasterBuilding } from '../maps/groundRaster';
 
 /**
- * The real streets and buildings of a surveyed map: every footprint in its true place, size and direction. Near
+ * The real buildings of a surveyed map: every footprint in its true place, size and direction. Near
  * the player they are full buildings; further out, plain boxes with roofs, so a town reads as a town from the air.
  * Scenery only: the structures a shift defends are separate and do burn.
  */
@@ -17,9 +18,17 @@ export interface SurveyedTown {
   update(x: number, z: number, budgetMs: number): boolean;
 }
 
+const FOOT = 5; // how far a distant building's walls go into the ground, which is drawn coarser out there
 const BIG = 420; // footprint (square units) above which a building is a school, store or hangar, not a house
 
-export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLevel, clear: readonly { x: number; z: number; r: number }[]): SurveyedTown {
+/** Each building's own dice, whether it is a big one, and how high its walls go. */
+function plan(b: number, [, , len, wid, , tall]: RasterBuilding): { rnd: () => number; big: boolean; height: number } {
+  const rnd = mkRng(b * 7919 + 17);
+  const big = !!tall || len * wid > BIG;
+  return { rnd, big, height: tall ? tall : big ? 3 + Math.min(3, (len * wid) / 1500) + rnd() : 2.3 + rnd() * 0.7 };
+}
+
+export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLevel, clear: readonly { x: number; z: number; r: number }[], solids: CitySolids): SurveyedTown {
   const raster = world.raster!;
   const size = STREAMED.groundTile;
   const half = Math.floor((raster.half * 2) / size / 2) * size;
@@ -30,13 +39,15 @@ export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLe
     return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i;
   };
   const byTile = new Map<number, number[]>();
-  raster.buildings.forEach(([x, z, len], b) => {
+  raster.buildings.forEach((building, b) => {
+    const [x, z, len, wid, dir] = building;
     if (clear.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + len / 2) || world.isOverWater(x, z)) return;
     const k = cellOf(x, z);
-    if (k >= 0) byTile.set(k, [...(byTile.get(k) ?? []), b]);
+    if (k < 0) return;
+    byTile.set(k, [...(byTile.get(k) ?? []), b]);
+    const { big, height } = plan(b, building);
+    solids.house(x, z, len / 2, wid / 2, dir, big ? height : height + wid * 0.27); // nearly to the ridge
   });
-  const roads = roadTiles(world, cellOf);
-  const roadMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   const mats = level === 'off' ? null : buildingMaterials();
   const plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
   const scale = sceneScale();
@@ -49,20 +60,13 @@ export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLe
       const k = cellOf(cx, cz);
       const group = new THREE.Group();
       group.name = 'town';
-      const strips = roads.get(k);
-      if (strips) {
-        const mesh = yield* roadMesh(world, strips, roadMat);
-        if (mesh) group.add(mesh);
-      }
       const list = byTile.get(k) ?? [];
       const kit = lod === 0 ? new BuildingKit() : null;
       const boxes = kit ? null : new PlainBoxes();
       for (const b of list) {
-        const [x, z, len, wid, dir, tall] = raster.buildings[b];
-        const rnd = mkRng(b * 7919 + 17);
+        const [x, z, len, wid, dir] = raster.buildings[b];
+        const { rnd, big, height } = plan(b, raster.buildings[b]);
         const y = world.groundHeightAt(x, z);
-        const big = !!tall || len * wid > BIG;
-        const height = tall ? tall : big ? 3 + Math.min(3, (len * wid) / 1500) + rnd() : 2.3 + rnd() * 0.7;
         if (kit) {
           const s = big ? scale.block : scale.house;
           kit.at(x, y, z, dir, s);
@@ -82,84 +86,6 @@ export function createSurveyedTown(world: World, scene: THREE.Scene, level: FxLe
     },
   });
   return { update: (x, z, ms) => stream.update(x, z, ms) };
-}
-
-interface Strip {
-  pts: { x: number; z: number }[];
-  width: number;
-  paved: boolean;
-}
-
-/** Roads cut into short pieces at tile borders (each piece keeps one point of the next, so ribbons join up). */
-function roadTiles(world: World, cellOf: (x: number, z: number) => number): Map<number, Strip[]> {
-  const out = new Map<number, Strip[]>();
-  for (const road of world.roads) {
-    let strip: Strip | null = null;
-    let at = -2;
-    const push = (p: { x: number; z: number }): void => {
-      strip?.pts.push(p);
-      const k = cellOf(p.x, p.z);
-      if (k === at) return;
-      at = k;
-      strip = { pts: [p], width: road.width, paved: !!road.paved };
-      if (k >= 0) out.set(k, [...(out.get(k) ?? []), strip]);
-    };
-    for (let i = 1; i < road.pts.length; i++) {
-      const [a, b] = [road.pts[i - 1], road.pts[i]];
-      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / STREAMED.roadStep));
-      for (let s = i === 1 ? 0 : 1; s <= steps; s++) push({ x: a.x + ((b.x - a.x) * s) / steps, z: a.z + ((b.z - a.z) * s) / steps });
-    }
-  }
-  return out;
-}
-
-function* roadMesh(world: World, strips: readonly Strip[], material: THREE.Material): Generator<void, THREE.Mesh | null, void> {
-  const pos: number[] = [];
-  const col: number[] = [];
-  const index: number[] = [];
-  const gravel = new THREE.Color(ROADS.gravelColor);
-  const asphalt = new THREE.Color(STREAMED.asphalt);
-  const bridges = world.bridgeSites();
-  const deck = (x: number, z: number): number => {
-    const over = deckTopAt(bridges, x, z);
-    if (over !== null) return over + 0.04;
-    const water = world.waterLevelAt(x, z);
-    return Math.max(world.groundHeightAt(x, z), water === null ? -Infinity : water + ROADS.bridgeLift) + STREAMED.roadLift;
-  };
-  for (const s of strips) {
-    const base = s.paved ? asphalt : gravel;
-    const first = pos.length / 3;
-    s.pts.forEach((p, i) => {
-      const a = s.pts[Math.max(0, i - 1)];
-      const b = s.pts[Math.min(s.pts.length - 1, i + 1)];
-      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-      const nx = (-(b.z - a.z) / len) * s.width;
-      const nz = ((b.x - a.x) / len) * s.width;
-      const mid = deck(p.x, p.z);
-      for (const e of [1, 0, -1]) {
-        const x = p.x + nx * e;
-        const z = p.z + nz * e;
-        pos.push(x, e ? Math.max(deck(x, z), mid - 0.25) : mid, z);
-        const v = 0.88 + 0.2 * Math.abs((Math.sin(x * 12.9 + z * 78.2) * 43758.5) % 1);
-        col.push(base.r * v, base.g * v, base.b * v);
-      }
-      if (i) {
-        const q = first + i * 3;
-        for (const o of [0, 1]) index.push(q - 3 + o, q + o, q - 2 + o, q - 2 + o, q + o, q + 1 + o);
-      }
-    });
-    yield;
-  }
-  if (!index.length) return null;
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  geo.setIndex(index);
-  geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, material);
-  mesh.name = 'road';
-  mesh.receiveShadow = true;
-  return mesh;
 }
 
 /** Far buildings: walls and a gable (or flat) roof, eleven triangles or so each, merged per tile. */
@@ -185,7 +111,7 @@ class PlainBoxes {
     const side = [[-L, W], [L, W], [L, -W], [-L, -W]];
     side.forEach(([a, b], i) => {
       const [a2, b2] = side[(i + 1) % 4];
-      quad([p(a, b, -1), p(a2, b2, -1), p(a2, b2, h), p(a, b, h)], wall);
+      quad([p(a, b, -FOOT), p(a2, b2, -FOOT), p(a2, b2, h), p(a, b, h)], wall);
     });
     if (rise) for (const e of [-1, 1]) quad([p(e * L, e * W, h), p(e * L, -e * W, h), p(e * L, 0, h + rise), p(e * L, 0, h + rise)], wall);
     quad([p(-L, W, h), p(L, W, h), p(L, 0, h + rise), p(-L, 0, h + rise)], roof);

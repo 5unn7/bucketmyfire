@@ -30,7 +30,7 @@ export class HealthSim {
   private _dead = false;
   private _fatalImpact = false; // this frame's impact was an unsurvivable slam (explosion), not a dent
   /** Per-heli durability — incoming damage is divided by this (≥ small positive). */
-  private readonly toughness: number;
+  toughness: number;
 
   constructor(toughness = 1) {
     this.toughness = Number.isFinite(toughness) && toughness > 0 ? toughness : 1;

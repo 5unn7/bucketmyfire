@@ -112,6 +112,7 @@ const CSS = `
 .bmf-hud .dispatch, .bmf-hud .crew-bar{ display:none; width:max-content; min-width:min(170px,56vw); max-width:var(--dispatch-w);
   padding:7px 11px 8px; border-radius:var(--r-md); background:var(--panel); border:1px solid var(--stroke);
   box-shadow:var(--shadow); backdrop-filter:var(--blur); -webkit-backdrop-filter:var(--blur); }
+.bmf-hud .dispatch.slim{ min-width:0; }
 .bmf-hud .dispatch.show, .bmf-hud .crew-bar.show{ display:block; }
 
 /* ===== Caution annunciator — a persistent amber "heads up" under the strip. It pops EXPANDED (icon +
@@ -166,6 +167,23 @@ const CSS = `
   }
 }
 
+/* A phone on its side: the tapes stand clear of the aircraft, and the controls take less of the picture. */
+@media (max-height:480px) and (orientation:landscape){
+  .bmf-hud{ --tape-gap: clamp(92px, 15vw, 150px); --tape-scale: 0.66; --stick: clamp(96px, 27vh, 116px); --drop: clamp(72px, 21vh, 86px); }
+}
+
+/* Blurring the live 3D picture behind every panel costs a phone's graphics chip more than all the panels together. */
+@media (pointer:coarse){
+  .bmf-hud *:not(.keep-blur){ backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
+}
+
+/* HOLD TO START (hud/engineStart.ts): above the collective, under the thumb that will fly. A short landscape phone has no
+   room there below the radar and its buttons, so it goes to the bottom centre, between the stick and DROP. */
+.bmf-hud .hud-start{ right:calc(var(--bmf-safe-r) + var(--bmf-edge)); bottom:calc(var(--bmf-safe-b) + var(--bmf-edge) + 142px); }
+@media (max-height:480px) and (orientation:landscape){
+  .bmf-hud .hud-start{ left:0; right:0; bottom:calc(var(--bmf-safe-b) + var(--bmf-edge)); width:max-content; margin:0 auto; }
+}
+
 /* ===== Touch controls (Input.ts) — sized by vars; LOOK stays inline in Input (this is layout only). ===== */
 .bmf-hud .stick{ width:var(--stick); height:var(--stick); }
 .bmf-hud .stick-thumb{ width:calc(var(--stick) * 0.46); height:calc(var(--stick) * 0.46);
@@ -174,7 +192,7 @@ const CSS = `
 .bmf-hud .drop{ width:var(--drop); height:var(--drop); }
 .bmf-hud .drop .drop-label{ font-size:calc(var(--drop) * 0.18); }
 .bmf-hud .drop .drop-pct{ font-size:calc(var(--drop) * 0.15); }
-.bmf-hud .coll-slider{ width:var(--coll); height:var(--coll-h); } /* vertical collective lever */
+.bmf-hud .coll-slider{ width:calc(var(--coll) * 1.6); height:var(--coll-h); } /* right pad: climb / slide */
 .bmf-hud .coll-knob{ width:calc(var(--coll) * 0.74); height:calc(var(--coll) * 0.74); } /* the draggable knob (centred via inline transform) */
 .bmf-hud .detach-btn{ width:var(--detach); height:var(--detach); }
 .bmf-hud .help-btn{ width:var(--help); height:var(--help); } /* font-size set inline (theme.button() pins one a class can't beat) */

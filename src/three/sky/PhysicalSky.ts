@@ -16,7 +16,7 @@ export type SkyLevel = 'low' | 'high';
 /** Reads the sky toward a direction. Needs `skyUniforms` bound. */
 export const SKY_GLSL = /* glsl */ `
   uniform sampler2D uSkyTable;
-  uniform float uSkyExposure;
+  uniform float uSkyExposure, uSkyNight;
   uniform vec3 uSkySun;
   vec3 skyRadiance(vec3 d) {
     float up = clamp(d.y, 0.0, 1.0);
@@ -28,7 +28,10 @@ export const SKY_GLSL = /* glsl */ `
     vec3 haze = texture2D(uSkyTable, vec2(col, (row + ${SKY_H.toFixed(1)}) / ${(SKY_H * 2).toFixed(1)})).rgb;
     float g = ${SKY.hazeForward.toFixed(3)};
     float phase = 0.0795775 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * dot(normalize(d), uSkySun), 1.5);
-    return (air + haze * phase) * uSkyExposure;
+    vec3 c = (air + haze * phase) * uSkyExposure;
+    // Night: the last light goes blue, and a lit city puts a little of its own back near the horizon.
+    vec3 dark = vec3(0.45, 0.62, 1.1) * dot(c, vec3(0.2126, 0.7152, 0.0722)) + mix(vec3(0.034, 0.036, 0.05), vec3(0.006, 0.01, 0.024), sqrt(up));
+    return mix(c, dark, uSkyNight * 0.92);
   }
   // Roll bright sky off by its overall brightness, not per channel, so the glow round the sun stays gold.
   vec3 skyTone(vec3 c) { return c * ${SKY.ceiling.toFixed(3)} / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722))); }
@@ -38,7 +41,7 @@ export const SKY_GLSL = /* glsl */ `
 export class PhysicalSky {
   readonly mesh: THREE.Mesh;
   /** Shared by every material that reflects the sky. */
-  readonly uniforms: Record<'uSkyTable' | 'uSkyExposure' | 'uSkySun', THREE.IUniform>;
+  readonly uniforms: Record<'uSkyTable' | 'uSkyExposure' | 'uSkyNight' | 'uSkySun', THREE.IUniform>;
   private readonly air = new Atmosphere();
   private readonly tex: THREE.DataTexture;
   private readonly half = new Uint16Array(this.air.table.length);
@@ -46,10 +49,11 @@ export class PhysicalSky {
   private readonly look = new THREE.Vector3();
   private readonly sunlight = new THREE.Color();
 
-  constructor(frame: FrameContext, sunDir: THREE.Vector3, level: SkyLevel) {
+  constructor(frame: FrameContext, sunDir: THREE.Vector3, level: SkyLevel, smoke: number = SKY.smoke) {
+    this.air.smoke = smoke;
     this.tex = new THREE.DataTexture(this.half, SKY_W, SKY_H * 2, THREE.RGBAFormat, THREE.HalfFloatType);
     this.tex.minFilter = this.tex.magFilter = THREE.LinearFilter;
-    this.uniforms = { uSkyTable: { value: this.tex }, uSkyExposure: { value: 1 }, uSkySun: frame.uSunDir };
+    this.uniforms = { uSkyTable: { value: this.tex }, uSkyExposure: { value: 1 }, uSkyNight: { value: 0 }, uSkySun: frame.uSunDir };
     this.air.solve(litElevation(sunDir));
     this.publish();
 
@@ -69,7 +73,7 @@ export class PhysicalSky {
         varying vec3 vDir;
         void main() {
           vDir = position;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww; // on the far plane
         }`,
       fragmentShader: /* glsl */ `
         varying vec3 vDir;
@@ -101,7 +105,7 @@ export class PhysicalSky {
               shade = cloudAt(p + uSkySun.xz / max(length(uSkySun.xz), 1e-4) * ${SKY.cloudShadeReach.toFixed(4)}) * 0.75;
             #endif
             float silver = pow(max(toSun, 0.0), 24.0) * (1.0 - cover);
-            vec3 lit = uSunlight * (0.62 + 1.1 * silver) * mix(1.0, 0.32, shade);
+            vec3 lit = uSunlight * (0.62 + 1.1 * silver) * mix(1.0, 0.32, shade) * (1.0 - 0.975 * uSkyNight);
             vec3 fill = skyColor(normalize(vec3(d.x, d.y + 0.5, d.z))) * 0.5;
             vec3 cloud = skyTone((lit + fill) * ${SKY.cloudBright.toFixed(3)});
             float a = cover * ${SKY.cloudOpacity.toFixed(3)} * smoothstep(0.015, 0.2, d.y);
@@ -119,7 +123,7 @@ export class PhysicalSky {
     });
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1500, 48, 24), material);
     this.mesh.name = 'skyDome';
-    this.mesh.renderOrder = -1000;
+    this.mesh.renderOrder = 1000; // last of the solid things: only the pixels nothing covers are worked out
     this.mesh.frustumCulled = false;
   }
 
@@ -129,6 +133,12 @@ export class PhysicalSky {
     camera.getWorldDirection(this.look);
     const turn = Math.atan2(this.look.z, this.look.x) - Math.atan2(sunDir.z, sunDir.x);
     this.air.horizon(Math.acos(Math.cos(turn)), this.fogColor);
+    // Below the horizon the solver has no light left to scatter: hold its last sunset and let it sink into night.
+    const set = THREE.MathUtils.smoothstep(-sunDir.y, -0.06, 0.045);
+    const left = 1 - set * (1 - SKY.night);
+    this.uniforms.uSkyExposure.value = this.air.exposure * left;
+    this.uniforms.uSkyNight.value = set;
+    if (set > 0) this.fogColor.multiplyScalar(left).lerp(NIGHT_AIR, set * 0.92);
     if (scene.fog) scene.fog.color.copy(this.fogColor);
     if (scene.background instanceof THREE.Color) scene.background.copy(this.fogColor);
   }
@@ -148,6 +158,8 @@ export class PhysicalSky {
  * The sky is lit as if the sun stood a little lower than it is drawn. The game keeps its sun high enough to throw
  * usable shadows at dusk; this gives that hour the colour it should have.
  */
+const NIGHT_AIR = new THREE.Color(0x2b2f3c);
+
 function litElevation(sunDir: THREE.Vector3): number {
   return Math.max(0.01, Math.asin(Math.min(1, Math.max(-1, sunDir.y))) - SKY.sunDrop);
 }

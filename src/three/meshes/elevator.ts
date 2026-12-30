@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { CitySolids } from '../sim/CitySolids';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PRAIRIE } from '../config';
 import type { World } from '../World';
@@ -8,7 +9,7 @@ import { BuildingKit, buildingMaterials, mkRng } from './buildingKit';
  * Prairie grain elevators: the tall painted wooden "sentinels" beside every southern Saskatchewan town, with a
  * drive shed, an annex and a row of steel bins. Scenery only, like the rest of the town skyline.
  */
-export function createElevator(world: World, town: { name: string; x: number; z: number }, avoid: readonly { x: number; z: number; r: number }[], drawOffset: (x: number, z: number) => number, ring: readonly [number, number] = PRAIRIE.elevatorRing): THREE.Group | null {
+export function createElevator(world: World, town: { name: string; x: number; z: number }, avoid: readonly { x: number; z: number; r: number }[], drawOffset: (x: number, z: number) => number, ring: readonly [number, number] = PRAIRIE.elevatorRing, solids?: CitySolids): THREE.Group | null {
   const mats = buildingMaterials();
   const site = mats && findSite(world, town, avoid, ring);
   if (!mats || !site) return null;
@@ -41,6 +42,11 @@ export function createElevator(world: World, town: { name: string; x: number; z:
     const x = 7.4 + i * 4.3;
     k.bar([x, -2, -0.6], 1, 6.2, 1.9, 'ribbed', new THREE.Color(0xbfc4c6), 16);
     k.bar([x, 4.2, -0.6], 1, 1.1, 2, 'seam', new THREE.Color(0xa9afb2), 16, 0.25);
+  }
+  // Main house, drive shed, annex and the row of bins: what you can hit.
+  const [c, s] = [Math.cos(site.yaw), Math.sin(site.yaw)];
+  for (const [x, z, along, across, tall] of [[0, 0, 3.5, 3, 17.5], [0, 5, 2.3, 2, 4.4], [-6.4, 0, 2.7, 2.7, 9.4], [11.7, -0.6, 6.3, 1.9, 5]]) {
+    solids?.house(site.x + x * c + z * s, site.z - x * s + z * c, along, across, site.yaw, tall);
   }
   const g = k.build(mats);
   const sign = townSign(town.name);

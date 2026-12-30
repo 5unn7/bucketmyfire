@@ -6,6 +6,7 @@
  * all three so every existing `import … from './HUD'` keeps working unchanged.
  */
 
+import type { RoamHud } from '../roam/RoamMode';
 import type { TrackerItem, ScoreBreakdown, ScoreGrade } from '../missions/types';
 
 export interface HudState {
@@ -47,6 +48,9 @@ export interface HudState {
   // checklist for the live panel (pilots + an animated points count-up) — this replaced the old province
   // "DISPATCH" shift readout. The radar still draws a ring per town coloured by status (townPins).
   live?: { pilots: number; points: number };
+  /** Free roam: money, the current call or job, the stunt pot. Takes the live panel's place. */
+  roam?: RoamHud;
+  atBase?: boolean; // free roam: set down at a base, so the workshop is open
   townPins?: { x: number; z: number; status: 'standing' | 'threatened' | 'damaged' }[];
   // Living Province end-of-shift DEBRIEF (the achievement payoff). Present only when a province shift has
   // ended (won = rode out the quota; lost = overrun) → the end screen renders the SHIFT REPORT (grade,
@@ -77,7 +81,7 @@ export interface HudState {
     breakdown?: ScoreBreakdown; // line-itemed score + grade (absent on a crash → plain score shown)
     // Why the run ended in failure → picks the blunt, cause-specific banner sub-line (so a crash
     // doesn't read "the fire won"). Set on a loss; ignored on a win. 'fire' is the catch-all.
-    cause?: 'tree' | 'impact' | 'airframe' | 'bridge' | 'fuel' | 'casualty' | 'timeout' | 'structures' | 'fire';
+    cause?: 'tree' | 'building' | 'impact' | 'airframe' | 'bridge' | 'fuel' | 'casualty' | 'timeout' | 'structures' | 'fire';
   };
   // Aircraft whose campaign gate this WIN just crossed — drives the end-screen "NEW AIRCRAFT
   // UNLOCKED" callout (the progression payoff, otherwise invisible until the menu). Empty/undefined

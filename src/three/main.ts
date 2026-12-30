@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { loadMapData } from './maps/loadMap';
 import { Game } from './Game';
+import { FramePacer } from './render/framePacer';
+import { FrameReadout } from './render/frameReadout';
 import { QualityTier } from './render/QualityTier';
 import { Composer } from './postfx/Composer';
 import { loadEnvironment, applyEnvironment } from './render/Environment';
@@ -11,6 +13,7 @@ import { NewPilotScreen } from './ui/home/NewPilot';
 import { TitleScreen } from './ui/title/TitleScreen';
 import { CAMPAIGN, missionById } from './missions/catalog';
 import { buildFreeForAll, isFfaId } from './missions/freeforall';
+import { buildRoam, isRoamId } from './roam/buildRoam';
 import { buildProvince, isProvinceId } from './province/buildProvince';
 import { isOnboarded } from './province/career';
 import { HELI_MODELS } from './meshes/heliModels';
@@ -39,6 +42,12 @@ import type { EndScreenHooks } from './HUD';
  * `window.__game`); `?m=<id>` deep-links a specific mission.
  */
 const container = document.getElementById('game') as HTMLDivElement;
+
+// Blurring what is behind a panel means blurring the moving game again for every panel, every frame. Phones can't spare it:
+// in flight the panels keep their dark fill and lose the blur. Menus, where nothing moves, keep it.
+const noBlur = document.createElement('style');
+noBlur.textContent = '@media (pointer: coarse) { body > :not(.bmf-app), body > :not(.bmf-app) :not(.bmf-app, .bmf-app *) { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; } }';
+document.head.appendChild(noBlur);
 
 // Brand type — inject the self-hosted JetBrains Mono @font-face before any UI paints, so the
 // title/hub/HUD render in the real face (font-display:swap keeps the first paint instant on a cold cache).
@@ -133,6 +142,11 @@ function routeMission(): void {
   // round (`?solo=1`). Dispatch calls emerge over a climbing fire-weather curve and you hold the province's
   // towns. `?region=` picks the map (default SK). Like Open Skies it's a shared daily seed (fair board +
   // ghosts), re-enterable anytime. Name-gated (bootNamed): no callsign → the New Pilot screen pops first.
+  if (params.has('roam')) {
+    bootNamed(() => buildRoam(new Date(), params.get('region') ?? undefined));
+    return;
+  }
+
   if (params.has('province')) {
     bootNamed(() => buildProvince(new Date(), params.get('region') ?? undefined));
     return;
@@ -221,6 +235,7 @@ function gotoCampaign(missionId: string | null): void {
   const url = new URL(location.href);
   url.searchParams.delete('daily'); // leaving Daily Burn → never carry ?daily into a campaign/menu nav
   url.searchParams.delete('ffa'); // leaving Open Skies → never carry ?ffa into a campaign/menu nav
+  url.searchParams.delete('roam');
   url.searchParams.delete('province'); // leaving the Living Province → never carry ?province into a campaign/menu nav
   url.searchParams.delete('solo'); // a solo flag is per-session — never leak it onto the menu/home URL
   url.searchParams.delete('region'); // drop the picked map too; the home/menu is map-agnostic
@@ -241,6 +256,7 @@ function gotoFfa(): void {
   url.searchParams.delete('autostart');
   url.searchParams.delete('daily');
   url.searchParams.delete('province');
+  url.searchParams.delete('roam');
   url.searchParams.delete('solo');
   url.searchParams.delete('region');
   url.searchParams.set('ffa', '1');
@@ -420,7 +436,7 @@ function buildAndRunMission(mission: MissionDef): Game {
   const onboardParam = params.get('onboard');
   // Solo session (the map-pick "fly alone" path): `?solo=1` runs the province dispatch PRIVATELY — no
   // ghost pilots, no shared board. Read once and passed to every (re)built Game so a retry stays solo.
-  const soloParam = params.get('solo') === '1';
+  const soloParam = params.get('solo') === '1' || isRoamId(mission.id); // free roam is private too
   let profile = defaultProfile();
   if (heliOverride && HELI_MODELS[heliOverride]) profile = { ...profile, heliId: heliOverride };
   if (regionOverride) profile = { ...profile, mapId: regionOverride };
@@ -432,6 +448,7 @@ function buildAndRunMission(mission: MissionDef): Game {
   const tBoot = performance.now();
   let game = buildGame(mission);
   let firstFrameLogged = false;
+  let aroundLoaded = false; // the world waits, clock and all, behind the loading screen
   let buildComplete = false; // deferred (lakes/rivers/roads) scene build — pumped a few ms/frame after first frame
   if (params.has('qa')) console.log('[boot] Game constructed in', Math.round(performance.now() - tBoot), 'ms');
 
@@ -490,6 +507,8 @@ function buildAndRunMission(mission: MissionDef): Game {
   // dt is derived from the rAF timestamp Three hands the loop. The first frame only seeds the
   // clock and bails: dt must be > 0 or the sim's acceleration term (Δvel / dt) divides by zero.
   let prevTime = 0;
+  const pacer = new FramePacer();
+  const readout = params.has('fps') ? new FrameReadout(renderer, document.body) : null; // test flights on a real phone
   let loopErrorReported = false; // surface a frame-throw to the beacon ONCE, then keep going
   let consecutiveThrows = 0; // a PERSISTENT throw (NaN-poisoned sim / broken pass) → recover screen
   const LOOP_FATAL_AFTER = 60; // ~1s of solid throwing = unrecoverable; reload beats a silent 60fps spin
@@ -502,7 +521,9 @@ function buildAndRunMission(mission: MissionDef): Game {
       prevTime = time;
       return;
     }
-    const dt = Math.min((time - prevTime) / 1000, 1 / 20); // clamp big stalls so physics stays sane
+    const raw = Math.min((time - prevTime) / 1000, 1 / 10); // clamp big stalls so physics stays sane
+    const dt = pacer.next(raw);
+    const gap = time - prevTime;
     prevTime = time;
     // GUARD THE LOOP. A throw escaping this rAF callback kills setAnimationLoop forever — the scene
     // freezes, audio keeps playing, controls go dead (the prod-freeze class: a bad mesh merge, a NaN,
@@ -513,13 +534,20 @@ function buildAndRunMission(mission: MissionDef): Game {
     // at 60fps on a black canvas, which is no better than the old freeze — so after ~1s of solid
     // throwing, stop the loop and show a tap-to-reload screen (mirrors the context-loss recovery).
     try {
-      tier.sample(dt); // adaptive frame-time watchdog (scales DPR down under load, up under headroom)
+      if (!aroundLoaded) {
+        aroundLoaded = game.loadAround(40) || performance.now() - tBoot > 12000; // never hold a slow phone for good
+        if (!aroundLoaded) return;
+      }
+      tier.sample(raw); // adaptive frame-time watchdog (scales DPR down under load, up under headroom)
+      const t0 = performance.now();
       game.update(dt);
+      const t1 = performance.now();
       // Reactive lens: exposure rides the renderer (all tiers — smoke dims, a douse pops); the
       // flash/warm/vignette signals ride the composer's grade uniforms (med/high).
       renderer.toneMappingExposure =
         BASE_EXPOSURE * game.lens.exposure * (1 + game.lens.flash * GRADE.flashExposure);
       composer.render(renderer, game.scene, game.camera, game.sunDir, game.hazeSources, game.lens, game.exhaust);
+      readout?.frame(gap, t1 - t0, performance.now() - t1);
       if (params.has('qa') && !firstFrameLogged) {
         firstFrameLogged = true;
         console.log('[boot] first frame at', Math.round(performance.now() - tBoot), 'ms (since Game ctor start)');

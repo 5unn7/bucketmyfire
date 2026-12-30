@@ -140,21 +140,20 @@ export function createWaterMaterial(frame: FrameContext, ripples: Ripples, sky?:
         // Perturb the (flat +Y) surface normal with two scrolling wave gradients plus
         // the ripple rings — this is what makes the sun sparkle and rings read.
         {
-          // Fine, multi-octave ripples (short wavelengths ~6–12 units) so the water
-          // reads as rippling texture rather than a couple of giant stripes across a
-          // small lake. Each octave is gentler than the last.
-          // Wave-normal gradient. The axis-aligned terms are kept SMALL (they were the main
-          // cause of the white-grey streaking — strong single-axis cosines tilt the normal in
-          // long stripes that the fresnel sky-tint then smears); the cross/diagonal terms carry
-          // more of the texture so the surface reads as organic chop, not banding.
           vec2 p = vWorldPos.xz;
+          // Six wave trains at unrelated angles, each bent by slow noise so crests wander instead of lining up in
+          // a grid. The short ones fade with distance: smaller than a pixel they only make moire.
           vec2 g = vec2(0.0);
-          g.x += cos(p.x * 0.55 + uTime * 1.3) * 0.15;
-          g.y += cos(p.y * 0.62 - uTime * 1.1) * 0.15;
-          g.x += cos((p.x + p.y) * 0.90 + uTime * 1.9) * 0.13;
-          g.y += cos((p.x - p.y) * 1.05 - uTime * 1.7) * 0.13;
-          g.x += cos(p.y * 1.7 + uTime * 2.6) * 0.06;
-          g.y += cos(p.x * 1.9 - uTime * 2.3) * 0.06;
+          vec2 bend = vec2(wvnoise(p * 0.045 + uTime * 0.05), wvnoise(p.yx * 0.052 - uTime * 0.04)) * 9.0;
+          float away = distance(cameraPosition, vWorldPos);
+          float chop = 1.0 - smoothstep(60.0, 320.0, away);
+          float swellFar = 1.0 - 0.75 * smoothstep(180.0, 900.0, away);
+          g += vec2(0.83, 0.56) * cos(dot(p, vec2(0.83, 0.56)) * 0.47 + bend.x + uTime * 1.2) * 0.13 * swellFar;
+          g += vec2(-0.34, 0.94) * cos(dot(p, vec2(-0.34, 0.94)) * 0.61 + bend.y - uTime * 1.0) * 0.13 * swellFar;
+          g += vec2(0.97, -0.24) * cos(dot(p, vec2(0.97, -0.24)) * 1.07 - bend.y + uTime * 1.8) * 0.11 * chop;
+          g += vec2(0.42, -0.91) * cos(dot(p, vec2(0.42, -0.91)) * 1.31 + bend.x * 1.4 - uTime * 1.6) * 0.10 * chop;
+          g += vec2(0.68, 0.73) * cos(dot(p, vec2(0.68, 0.73)) * 2.1 - bend.x * 1.8 + uTime * 2.5) * 0.06 * chop;
+          g += vec2(-0.77, 0.64) * cos(dot(p, vec2(-0.77, 0.64)) * 2.6 + bend.y * 1.7 - uTime * 2.3) * 0.05 * chop;
           float crest = rippleField(p, g);
 
           vec3 perturbed = normalize(vec3(-g.x, 1.0 / max(uNormalStrength, 0.001), -g.y));
@@ -204,6 +203,6 @@ export function createWaterMaterial(frame: FrameContext, ripples: Ripples, sky?:
   };
 
   // Stable cache key so the patched program compiles exactly once.
-  material.customProgramCacheKey = () => 'bmf-water-v5';
+  material.customProgramCacheKey = () => 'bmf-water-v6';
   return material;
 }

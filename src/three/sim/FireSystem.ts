@@ -141,9 +141,15 @@ export interface FireFieldView {
   readonly halfZ: number; // half the Z extent — the grid spans [-halfZ, halfZ] in world Z
   readonly heat: Float32Array; // live fire 0..1 per cell (the actively-burning region), row-major cz*nx+cx
   readonly scorch: Uint8Array; // 1 once a cell has burned out (the lasting burn scar)
+  readonly liveLo: Int32Array; // per row, the first and last cell fire has ever reached (hi < lo = untouched)
+  readonly liveHi: Int32Array;
 }
 
+const BLOCK = 16; // cells along a side of one surveyed block
+
 export class FireSystem {
+  private readonly known: Uint8Array; // 1 per block whose fuel + height have been read
+  private readonly blocksX: number;
   // --- The field (fixed-size grids over [-halfX,halfX] × [-halfZ,halfZ]) ------
   private readonly nx: number; // cells along X
   private readonly nz: number; // cells along Z
@@ -170,6 +176,7 @@ export class FireSystem {
   private readonly bZ: Float32Array;
   private readonly bFuel: Float32Array;
   private readonly bCnt: Int32Array;
+  private readonly bUsed: number[] = []; // blobs holding fire right now
   private readonly reps: FireState[]; // reused pool (no per-frame object alloc)
   private repCount = 0;
 
@@ -235,16 +242,11 @@ export class FireSystem {
     this.scorch = new Uint8Array(N);
     this.cellY = new Float32Array(N);
 
-    // Sample fuel + ground height per cell ONCE (the field's static terrain frame).
-    for (let cz = 0; cz < this.nz; cz++) {
-      for (let cx = 0; cx < this.nx; cx++) {
-        const i = cz * this.nx + cx;
-        const wx = -this.halfX + (cx + 0.5) * this.cellSize;
-        const wz = -this.halfZ + (cz + 0.5) * this.cellSize;
-        this.cellY[i] = this.deps.groundHeightAt(wx, wz);
-        this.fuel[i] = this.deps.isOverWater(wx, wz) ? 0 : Math.max(0, Math.min(1, this.deps.fuelAt(wx, wz)));
-      }
-    }
+    // Sample fuel + ground height per cell ONCE (the field's static terrain frame): up front, or on a map of
+    // millions of cells a block at a time as fire first reaches it.
+    this.blocksX = Math.ceil(this.nx / BLOCK);
+    this.known = new Uint8Array(this.blocksX * Math.ceil(this.nz / BLOCK));
+    if (N <= FIRE3D.surveyAtLoad) for (let cz = 0; cz < this.nz; cz += BLOCK) for (let cx = 0; cx < this.nx; cx += BLOCK) this.survey(cx, cz);
 
     const B = this.bn * this.bn;
     this.bHeat = new Float32Array(B);
@@ -265,6 +267,8 @@ export class FireSystem {
       halfZ: this.halfZ,
       heat: this.heat,
       scorch: this.scorch,
+      liveLo: this.liveLo,
+      liveHi: this.liveHi,
     };
   }
 
@@ -413,6 +417,7 @@ export class FireSystem {
           if (nx < 0 || nx >= gnx) continue;
           const j = nz * gnx + nx;
           if (this.scorch[j] === 1) continue;
+          this.survey(nx, nz);
           const fj = this.fuel[j];
           if (fj < FIRE3D.minFuel) continue;
           if (this.heat[j] >= fj) continue; // already as lit as its fuel allows
@@ -445,6 +450,7 @@ export class FireSystem {
         const sx = -this.halfX + (cx + 0.5) * this.cellSize + Math.cos(ang) * dist;
         const sz = -this.halfZ + (cz + 0.5) * this.cellSize + Math.sin(ang) * dist;
         const sj = this.cellIndex(sx, sz);
+        if (sj >= 0) this.survey(sj % gnx, (sj / gnx) | 0);
         if (sj >= 0 && this.scorch[sj] === 0 && this.fuel[sj] >= FIRE3D.minFuel) {
           this.preheat[sj] += FIRE3D.igniteThreshold * 1.3; // very likely to catch next pass
           this.touch(sj % gnx, (sj / gnx) | 0);
@@ -612,6 +618,19 @@ export class FireSystem {
     return { x: -this.halfX + (cx + 0.5) * this.cellSize, z: -this.halfZ + (cz + 0.5) * this.cellSize };
   }
 
+  /** Is anything still alight within `radius` of a point? */
+  burningNear(x: number, z: number, radius: number): boolean {
+    const r = Math.ceil(radius / this.cellSize);
+    const cx = Math.floor((x + this.halfX) / this.cellSize);
+    const cz = Math.floor((z + this.halfZ) / this.cellSize);
+    for (let row = Math.max(0, cz - r); row <= Math.min(this.nz - 1, cz + r); row++) {
+      const lo = Math.max(cx - r, this.liveLo[row]);
+      const hi = Math.min(cx + r, this.liveHi[row]);
+      for (let i = row * this.nx + lo; i <= row * this.nx + hi; i++) if (this.heat[i] >= FIRE3D.repCellMin) return true;
+    }
+    return false;
+  }
+
   /** True once a cell has burned out (fuel consumed) — a tree there should be a charred snag. */
   scorchedAt(x: number, z: number): boolean {
     const i = this.cellIndex(x, z);
@@ -635,6 +654,7 @@ export class FireSystem {
         if (cx < 0 || cx >= this.nx) continue;
         if (ox * ox + oz * oz > radiusCells * radiusCells) continue;
         const i = cz * this.nx + cx;
+        this.survey(cx, cz);
         if (this.scorch[i] === 1 || this.fuel[i] < FIRE3D.minFuel) continue;
         this.heat[i] = Math.max(this.heat[i], Math.min(this.fuel[i], heat));
         this.touch(cx, cz);
@@ -642,6 +662,24 @@ export class FireSystem {
       }
     }
     return caught;
+  }
+
+  /** Make sure the ground under this cell has been read. */
+  private survey(cx: number, cz: number): void {
+    const b = ((cz / BLOCK) | 0) * this.blocksX + ((cx / BLOCK) | 0);
+    if (this.known[b] === 1) return;
+    this.known[b] = 1;
+    const x0 = cx - (cx % BLOCK);
+    const z0 = cz - (cz % BLOCK);
+    for (let z = z0; z < Math.min(this.nz, z0 + BLOCK); z++) {
+      for (let x = x0; x < Math.min(this.nx, x0 + BLOCK); x++) {
+        const i = z * this.nx + x;
+        const wx = -this.halfX + (x + 0.5) * this.cellSize;
+        const wz = -this.halfZ + (z + 0.5) * this.cellSize;
+        this.cellY[i] = this.deps.groundHeightAt(wx, wz);
+        this.fuel[i] = this.deps.isOverWater(wx, wz) ? 0 : Math.max(0, Math.min(1, this.deps.fuelAt(wx, wz)));
+      }
+    }
   }
 
   private touch(cx: number, cz: number): void {
@@ -665,12 +703,9 @@ export class FireSystem {
   private rebuildReps(): void {
     const gnx = this.nx;
     const bn = this.bn;
-    const B = bn * bn;
-    this.bHeat.fill(0);
-    this.bX.fill(0);
-    this.bZ.fill(0);
-    this.bFuel.fill(0);
-    this.bCnt.fill(0);
+    // Only blobs that held fire last time need clearing: on a big map almost none of them do.
+    for (const b of this.bUsed) this.bHeat[b] = this.bX[b] = this.bZ[b] = this.bFuel[b] = this.bCnt[b] = 0;
+    this.bUsed.length = 0;
     // Per-axis blob cell size so the coarse cluster grid spans a rectangular world (square → WORLD3D.size/bn).
     const bcellX = (this.halfX * 2) / bn;
     const bcellZ = (this.halfZ * 2) / bn;
@@ -685,6 +720,7 @@ export class FireSystem {
       const bx = clampInt(Math.floor((wx + this.halfX) / bcellX), 0, bn - 1);
       const bz = clampInt(Math.floor((wz + this.halfZ) / bcellZ), 0, bn - 1);
       const b = bz * bn + bx;
+      if (this.bCnt[b] === 0) this.bUsed.push(b);
       this.bHeat[b] += h;
       this.bX[b] += wx * h;
       this.bZ[b] += wz * h;
@@ -696,9 +732,8 @@ export class FireSystem {
     // (The cap only limits how many qualifying blobs get a FireState — the zero-fires WIN condition is
     // unaffected: when no blob clears `repMinHeat`, repCount is 0 regardless of the cap.)
     const picked: number[] = [];
-    for (let b = 0; b < B; b++) {
-      if (this.bHeat[b] >= FIRE3D.repMinHeat) picked.push(b);
-    }
+    this.bUsed.sort((a, c) => a - c);
+    for (const b of this.bUsed) if (this.bHeat[b] >= FIRE3D.repMinHeat) picked.push(b);
     picked.sort((a, c) => this.bHeat[c] - this.bHeat[a]);
     if (picked.length > this.activeCap) picked.length = this.activeCap;
     picked.sort((a, c) => a - c);

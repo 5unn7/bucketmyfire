@@ -29,7 +29,7 @@ export function createSkyDome(frame: FrameContext, preset: SkyPreset): THREE.Mes
       varying vec3 vDir;
       void main() {
         vDir = normalize(position); // dome is camera-centered → local dir = view dir
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww; // on the far plane
       }
     `,
     fragmentShader: /* glsl */ `
@@ -58,7 +58,7 @@ export function createSkyDome(frame: FrameContext, preset: SkyPreset): THREE.Mes
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'skyDome';
-  mesh.renderOrder = -1000; // draw first, behind everything
+  mesh.renderOrder = 1000; // last of the solid things: only the pixels nothing covers are worked out
   mesh.frustumCulled = false;
   return mesh;
 }

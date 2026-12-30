@@ -116,6 +116,7 @@ export const UI = {
   // Effects
   blur: 'blur(12px) saturate(120%)',
   shadow: '0 6px 28px rgba(0,0,0,0.32)', // HUD panels (subtle, in-world)
+  textLift: '0 1px 4px rgba(0,0,0,0.75)', // words laid straight over the world, with no panel behind them
   shadowBtn: '0 6px 22px rgba(0,0,0,0.40)', // touch buttons
   shadowCard: '0 8px 30px rgba(0,0,0,0.45)', // overlay cards — stronger, lifts off a busy backdrop
   // The `shadowCard` lift expressed as a FILTER, for surfaces that carry a `clip-path` (the corner-cut
@@ -143,7 +144,8 @@ export const UI = {
   warmText: '#ffe7df', // warm off-white glyph text on the DROP / RELEASE-bucket touch controls
   dropGlow: 'drop-shadow(0 0 13px rgba(255,90,60,0.42)) drop-shadow(0 3px 6px rgba(0,0,0,0.45))', // DROP hero hex glow
   detachGlow: 'drop-shadow(0 0 10px rgba(255,90,60,0.34)) drop-shadow(0 2px 5px rgba(0,0,0,0.4))', // RELEASE-bucket hex glow (slightly smaller)
-  knobHi: 'rgba(150,182,202,0.24)', // cool metallic lowlight in the joystick knob's radial highlight
+  knob: 'rgba(214,234,244,0.30)', // the thumb pads you drag: a flat, see-through disc
+  padGlass: 'rgba(8,14,20,0.26)', // the wells they move in: light enough to fly through
   // Type — JetBrains Mono Variable is the voice (self-hosted latin woff2 via ui/fonts.ts; tokens.ts
   // emits it as BOTH `--font` and `--mono`): wordmark, headlines, UI, buttons, HUD numerals, eyebrows,
   // tags, rail, pills — tabular by construction. Saira retired. System monospace stacks trail as the

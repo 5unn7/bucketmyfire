@@ -24,6 +24,7 @@ export const DEFAULT_REGION_ID = 'saskatchewan';
 const fallback = (): MapModule => BY_ID.get(DEFAULT_REGION_ID)!; // SK always has region + terrain
 
 export function getMap(id?: string): MapModule {
+  if (id === 'vancouver') id = 'british-columbia'; // the city was briefly a map of its own
   return (id ? BY_ID.get(id) : undefined) ?? fallback();
 }
 /** Resolve a region by id, falling back to Saskatchewan for an unknown/missing id (legacy signature). */
