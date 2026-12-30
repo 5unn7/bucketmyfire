@@ -1,6 +1,6 @@
 /*
  * Live render / boot / shader smoke gate — the ONLY level that catches GLSL-compile errors, which pass
- * tsc + vite build + verify:campaign and only fail in a real WebGL context. Boots the production build
+ * tsc + vite build + verify:sims and only fail in a real WebGL context. Boots the production build
  * (vite preview, no HMR) in headless swiftshader Chromium across three routes and fails on any shader
  * error, page error, or console error (minus a benign allowlist), plus a couple of "did it actually
  * render" DOM checks:
@@ -80,6 +80,22 @@ const ROUTES = [
     },
   },
   {
+    // The Play page: MENU lands here, so a broken one strands every pilot.
+    name: 'play page',
+    url: `${BASE}/campaign/`,
+    ready: () => document.querySelectorAll('.helicard').length > 0,
+    settle: 500,
+    check: async (page) => {
+      const errs = [];
+      const has = async (sel, what) => { if (!(await page.$(sel))) errs.push(`play page: no ${what}`); };
+      await has('a.flight[href="/?roam=1&region=british-columbia"]', 'link into British Columbia');
+      await has('a.flight[href="/?roam=1&region=saskatchewan"]', 'link into Saskatchewan');
+      await has('a.flight[href="/?province=1"]', 'link into the shared shift');
+      await has('.helicard.sel', 'chosen helicopter');
+      return errs;
+    },
+  },
+  {
     // The live-fire tracker is the flat Leaflet map (FireMap) — a LAZY chunk built only when the map
     // opens (the game routes never pull it). No GLSL here (the 3D globe was retired), so this route is a
     // boot/render smoke: the Leaflet container must mount cleanly. Live tile/data fetches are allowlisted
@@ -96,45 +112,23 @@ const ROUTES = [
     },
   },
   {
-    // NEXT and RETRY rebuild the Game in place, and a Game is built paused. Both must end in a running mission.
+    // A Game is built paused, so check that a flight started from the Play page really runs.
     // Low picture: this is about the clock starting, and a build machine draws the high one at under a frame a second.
-    name: 'mission NEXT and RETRY',
-    url: `${BASE}/?m=first-bucket&qa&quality=low`,
+    name: 'free roam starts',
+    url: `${BASE}/?roam=1&region=british-columbia&qa&quality=low`,
     ready: () => window.__game && window.__game.debug,
     settle: 0,
     check: async (page) => {
-      const errs = [];
-      const running = async (what) => {
-        try {
-          await page.waitForFunction(() => window.__game.missionElapsed > 0 && !document.getElementById('bmf-loader'), null, { timeout: START_MS });
-        } catch {
-          errs.push(`${what}: the mission loaded but never started`);
-        }
-      };
-      await running('first launch');
-      await page.evaluate(() => {
-        window.__was = window.__game;
-        window.__switchMission('boots-on-the-ground', true);
-      });
-      await page.waitForFunction(() => window.__game !== window.__was, null, { timeout: START_MS });
-      const flown = await page.evaluate(() => {
-        const fly = [...document.querySelectorAll('button')].find((b) => /^fly/i.test(b.textContent || ''));
-        fly?.click();
-        return !!fly;
-      });
-      if (!flown) errs.push('NEXT: no briefing for the next mission');
-      await running('NEXT');
-      await page.evaluate(() => {
-        window.__was = window.__game;
-        window.__switchMission('boots-on-the-ground');
-      });
-      await page.waitForFunction(() => window.__game !== window.__was, null, { timeout: START_MS });
-      await running('RETRY');
-      return errs;
+      try {
+        await page.waitForFunction(() => window.__game.missionElapsed > 0, null, { timeout: START_MS });
+        return [];
+      } catch {
+        return ['free roam loaded but never started'];
+      }
     },
   },
   {
-    name: 'mission (autostart + scoop→drop)',
+    name: 'shift (autostart + scoop→drop)',
     url: `${BASE}/?autostart&qa`,
     ready: () => window.__game && window.__game.debug,
     settle: 2500, // fire keeps burning; any late program compile surfaces

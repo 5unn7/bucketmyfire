@@ -1,177 +1,93 @@
 /**
- * The Campaign page controller (`/campaign/`) — the eight missions, then SOLO flying. Built on the SAME glass-cockpit branding
- * as the home front door (src/hub.ts) and the Prepare page: the real in-game component vocabulary
- * (injectHomeStyles → `.card`/`.cut`, `.brand`/`.iconbtn`, `.sec`/`.tag`/`.line`, `.eyebrow`) inside the
- * shared front-door chrome (frontShell → the `.bmf-app.front` scroll shell + `.fhome-bar` appbar + the
- * ambient `.scene`/`.embers`), plus the shared poster-card vocabulary (shell → `.fd-mcard`/`.fd-mgrid`,
- * corner-cut to match the in-game mission cards). One visual language across all three front pages.
- *
- * The missions (shared ui/missionList) boot `/?m=<id>`. Below them, solo: a two-step picker (choose a MAP, then an
- * AIRCRAFT) that launches a private round on the open-world province —
- * `/?province=1&region=<map>&solo=1&heli=<heli>`, which the home origin boots end-to-end. Reuses the
- * REAL catalog data (MAPS + HELIS + the unlock gate from ui/profile). Pure data + DOM, no Three.
+ * The Play page: pick a map, pick a helicopter, fly. Served at `/campaign/` and `/open-skies/` (both boot this file), and
+ * a flight's MENU button comes back here. The maps are plain links into free roam, where radio jobs come up as you fly.
+ * Pure DOM, no Three.
  */
-import { ROAM_MAPS } from '../three/roam/buildRoam';
 import { injectFonts } from '../three/ui/fonts';
 import { injectKitStyles } from '../three/ui/components/base';
 import { injectHomeStyles } from '../three/ui/home/styles';
 import { DEFS, ic } from '../three/ui/home/icons';
-import { injectShellStyles, applyMotionPref, buildFooter, tabbarMarkup, openNotify } from '../site/shell';
-import { esc } from '../site/siteNav.mjs';
+import { currentHeli, mountHeliGrid } from '../three/ui/home/heliGrid';
+import { injectShellStyles, applyMotionPref, buildFooter, tabbarMarkup } from '../site/shell';
 import { injectFrontShell, frontScene, frontAppbar, spawnFrontEmbers, wireFrontAppbar } from '../site/frontShell';
-import { pickCard, wireFlyPicker, injectFlyPickerStyles } from '../site/flyPicker';
+import { MAPS, OPEN_SKIES, flightCard, injectFlightStyles } from '../site/flights';
 import { resetStaleStorage } from '../three/storage/reset';
-import { injectMissionListStyles, missionListHtml, missionsDone } from '../three/ui/missionList';
-import { MAPS, HELIS, isHeliUnlocked, firstAvailable, availablePoints, buyHeli } from '../three/ui/profile';
+import { availablePoints } from '../three/ui/profile';
 
 applyMotionPref();
 injectFonts();
-injectKitStyles(); // theme.ts tokens at :root + the .btn/.badge of record
-injectHomeStyles(); // the REAL component vocabulary (.card/.cut/.brand/.iconbtn/.sec/.tag/.line/.scene/.embers)
-injectShellStyles(); // the shared footer, mobile tab bar, the corner-cut .fd-mcard/.fd-mgrid poster cards
-injectFrontShell(); // the front-door chrome (.bmf-app.front scroll shell + .fhome-bar appbar)
-injectFlyPickerStyles(); // the SHARED pick-poster carousel (.fly-strip/.fly-dots + image-forward .fd-m-* overrides)
-injectMissionListStyles(); // the mission rows, shared with the in-game Missions panel
-injectCampaignStyles(); // this page's small content layout (hero + the two-step wizard chrome)
-
-let mapId = firstAvailable(MAPS).id;
+injectKitStyles();
+injectHomeStyles();
+injectShellStyles();
+injectFrontShell();
+injectFlightStyles();
+injectPlayStyles();
 
 const game = document.getElementById('game');
 if (game) {
-  resetStaleStorage(); // the list below reads the save, and this page can be the first one opened
+  resetStaleStorage(); // the helicopters below read the save, and this page can be the first one opened
   const app = document.createElement('div');
   app.className = 'bmf-app front';
-  app.innerHTML = DEFS + campaignMarkup();
-  game.innerHTML = '';
-  game.appendChild(app);
+  app.innerHTML = DEFS + markup();
+  game.replaceChildren(app);
   document.getElementById('fd-boot')?.remove();
-
-  spawnFrontEmbers(app, 13); // the ambient ember field, same as the home + Prepare
-  wireFrontAppbar(app); // trophy → leaderboard, gear → settings (same panels as the home)
-
-  renderMaps(app);
+  spawnFrontEmbers(app, 13);
+  wireFrontAppbar(app);
+  wire(app);
+  // Back from a flight can restore this page as it was left, before the jobs just flown.
+  window.addEventListener('pageshow', (e) => e.persisted && location.reload());
 }
 
-function campaignMarkup(): string {
-  const { done, total } = missionsDone();
+function markup(): string {
   return `
 ${frontScene()}
 ${frontAppbar('campaign')}
 <div class="pad fhome">
-  <header class="fcamp-hero fd-hero rise">
-    <div class="fd-hero-main">
-      <p class="fd-hero-eyebrow">Campaign</p>
-      <h1 class="fd-hero-head">Eight missions.</h1>
-      <p class="fd-hero-sub">Water drops, crew landings, rescues and a burn line. Finish one to open the next, and earn new helicopters on the way.</p>
-    </div>
+  <header class="pl-head">
+    <h1>Pick a map.</h1>
+    <p>Fly anywhere. Fires, rescues and supply runs come in on the radio.</p>
   </header>
-
-  <section class="fcamp-wizard" aria-label="Missions">
-    <div class="fcamp-whead"><h2>Missions</h2><span class="fcamp-step">${done} of ${total} done</span></div>
-    ${missionListHtml()}
+  <section class="pl-maps" aria-label="Maps">${MAPS.map((m) => flightCard(m)).join('')}</section>
+  <section class="pl-hangar" id="helicopter" aria-label="Your helicopter">
+    <div class="sec"><span class="tag">Your helicopter</span><span class="line"></span><span class="pts-bal"></span></div>
+    <div class="pl-grid"></div>
   </section>
-
-  <section class="fcamp-solo" aria-label="Fly solo">
-    <h2>Or fly solo.</h2>
-    <p>Pick your ground and aircraft, then fly a private round: just you, the fire, and the towns to hold.</p>
-  </section>
-  <section class="fcamp-wizard" id="fd-wizard"></section>
-
+  <section class="pl-skies" aria-label="Open Skies">${flightCard(OPEN_SKIES)}</section>
   ${buildFooter()}
 </div>
 ${tabbarMarkup('campaign')}`;
 }
 
-function renderMaps(app: HTMLElement): void {
-  const wizard = app.querySelector<HTMLElement>('#fd-wizard');
-  if (!wizard) return;
-  const cards = MAPS.map((m) =>
-    m.available
-      ? pickCard(m, `<span class="badge fire">Fly here</span>`, { pick: m.id })
-      : pickCard(m, `<span class="badge locked">Soon</span>`, { locked: true }),
-  ).join('');
-  wizard.innerHTML =
-    `<div class="fcamp-whead"><h2>Choose your ground</h2></div>` +
-    `<div class="fly-strip">${cards}</div>` +
-    `<div class="fly-dots" aria-hidden="true"></div>`;
-  wizard.querySelectorAll<HTMLButtonElement>('[data-pick]').forEach((b) =>
-    b.addEventListener('click', () => {
-      mapId = b.dataset.pick || mapId;
-      renderHelis(app);
-      app.querySelector('.fcamp-solo')?.scrollIntoView({ behavior: 'smooth' });
-    }),
-  );
-  // Upcoming (locked) maps carry a "Notify me" CTA → the front-door capture modal (same shell as Contact).
-  wizard.querySelectorAll<HTMLElement>('[data-notify-map]').forEach((b) =>
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      openNotify(b.dataset.notifyMap!);
-    }),
-  );
-  wireFlyPicker(wizard);
+function wire(app: HTMLElement): void {
+  const q = <T extends HTMLElement>(sel: string): T => app.querySelector<T>(sel)!;
+  const label = (): void => {
+    const pts = availablePoints();
+    q('.pts-bal').hidden = pts === 0;
+    q('.pts-bal').innerHTML = `${ic('spark')}<b>${pts.toLocaleString('en-US')}</b><span>pts</span>`;
+    q('.pl-hangar .tag').textContent = `Flying the ${currentHeli().name}`;
+  };
+  mountHeliGrid(q('.pl-grid'), label);
+  label();
 }
 
-function renderHelis(app: HTMLElement): void {
-  const wizard = app.querySelector<HTMLElement>('#fd-wizard');
-  if (!wizard) return;
-  // Gate on the REAL progress defaults (not a hard-coded 0) so the display agrees with buyHeli: a
-  // pilot whose legacy campaign clears already earned an airframe sees it Ready, never a dead buy.
-  const wallet = availablePoints(); // pre-read once for the whole grid + the balance chip
-  const cards = HELIS.map((h) => {
-    const unlocked = isHeliUnlocked(h);
-    const launch = `/?${ROAM_MAPS.includes(mapId) ? 'roam' : 'province'}=1&region=${encodeURIComponent(mapId)}&solo=1&heli=${encodeURIComponent(h.id)}`;
-    return unlocked
-      ? pickCard(h, `<span class="badge ok">Ready</span>`, { href: launch })
-      : pickCard(h, `<span class="badge locked">Locked</span>`, { locked: true, wallet });
-  }).join('');
-  const mapName = MAPS.find((m) => m.id === mapId)?.name ?? '';
-  wizard.innerHTML =
-    `<div class="fcamp-whead"><button class="fcamp-back" id="fd-back">← Maps</button>` +
-    `<h2>Choose your aircraft</h2><span class="fcamp-step">${esc(mapName)}</span>` +
-    `<span class="pts-bal">${ic('spark')}<b>${wallet.toLocaleString()}</b><span>pts</span></span></div>` +
-    `<div class="fly-strip">${cards}</div>` +
-    `<div class="fly-dots" aria-hidden="true"></div>` +
-    `<p class="fcamp-note">Locked aircraft unlock with career points earned in Open Skies and solo flights. Earn enough and unlock them right here.</p>`;
-  wizard.querySelector('#fd-back')?.addEventListener('click', () => {
-    renderMaps(app);
-    app.querySelector('.fcamp-solo')?.scrollIntoView({ behavior: 'smooth' });
-  });
-  // Live unlock: spend the wallet right here (buyHeli enforces the whole gate — a blocked buy is a
-  // no-op), then re-render so the card flips to Ready and the balance chip drains.
-  wizard.querySelectorAll<HTMLButtonElement>('[data-buy-heli]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const h = HELIS.find((x) => x.id === b.dataset.buyHeli);
-      if (h && buyHeli(h).ok) renderHelis(app);
-    }),
-  );
-  wireFlyPicker(wizard);
-}
-
-/** This page's content layout only — the hero + the two-step wizard chrome (whead / step / back / note).
- *  The poster cards + their carousel come from the SHARED injectFlyPickerStyles() (`.fly-strip`/`.fly-dots`);
- *  the components + front-door chrome come from the injected stylesheets above. */
-function injectCampaignStyles(): void {
-  if (document.getElementById('fd-camp-css')) return;
+function injectPlayStyles(): void {
   const s = document.createElement('style');
-  s.id = 'fd-camp-css';
   s.textContent = `
-.bmf-app.front .fcamp-hero { padding: 2px 2px 0; }
-.bmf-app.front .fcamp-solo { margin-top: 12px; }
-.bmf-app.front .fcamp-solo h2 { font-size: var(--fs-display); font-weight: var(--fw-black); }
-.bmf-app.front .fcamp-solo p { margin-top: 6px; font-size: var(--fs-md); line-height: 1.5; color: var(--dim); }
-.bmf-app.front .fcamp-wizard { display: flex; flex-direction: column; gap: 16px; }
-.bmf-app.front .fcamp-whead { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; }
-/* Caption-style step header (mirrors .fd-sec-tag): a compact mono kicker, not a display heading — so
-   the pick cards ride higher up the screen and their full detail clears the fold without scrolling. */
-.bmf-app.front .fcamp-whead h2 { font-family: var(--mono); font-size: var(--fs-sm); font-weight: var(--fw-bold);
-  letter-spacing: .2em; text-transform: uppercase; color: var(--menu); }
-/* The step name rides inline after the heading; the .pts-bal balance chip (margin-left:auto from the
-   home styles) anchors the row's right edge — don't double up the auto margin or the space splits. */
-.bmf-app.front .fcamp-step { font-family: var(--mono); font-size: var(--fs-meta); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
-.bmf-app.front .fcamp-back { appearance: none; background: none; border: 0; padding: 0 4px 0 0; cursor: pointer; font: inherit;
-  font-family: var(--mono); font-size: var(--fs-meta); letter-spacing: .06em; text-transform: uppercase; color: var(--ember-hi); min-height: 36px; display: inline-flex; align-items: center; }
-.bmf-app.front .fcamp-back:hover { color: var(--menu); }
-.bmf-app.front .fcamp-note { margin-top: 4px; font-size: var(--fs-sm); line-height: 1.5; color: var(--faint); }
+.bmf-app.front .pl-head { padding: 4px 2px 0; }
+.bmf-app.front .pl-head h1 { margin: 0; font-size: var(--fs-banner); font-weight: var(--fw-black); line-height: 1.08; }
+.bmf-app.front .pl-head p { margin: 6px 0 0; font-size: var(--fs-md); line-height: 1.45; color: var(--dim); }
+.bmf-app.front .pl-maps { display: grid; gap: 12px; }
+.bmf-app.front .pl-maps .flight { min-height: 200px; }
+.bmf-app.front .pl-skies .flight { min-height: 170px; gap: 20px; }
+.bmf-app.front .pl-hangar { margin-top: 6px; scroll-margin-top: 80px; }
+.bmf-app.front .pl-hangar .sec { margin: 0; }
+.bmf-app.front .pts-bal[hidden] { display: none; }
+.bmf-app.front .pl-grid .hc-art { flex: none; aspect-ratio: 1; }
+@media (min-width: 760px) {
+  .bmf-app.front .pl-maps { grid-template-columns: 1fr 1fr; }
+  .bmf-app.front .pl-maps .flight { min-height: 330px; }
+  .bmf-app.front .pl-grid .hc-art { aspect-ratio: 16 / 9; }
+}
 `;
   document.head.appendChild(s);
 }

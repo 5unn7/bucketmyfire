@@ -31,6 +31,7 @@ interface Car {
  */
 export function createCityTraffic(world: World, city: Pick<CityData, 'buildings' | 'decks'>, scene: THREE.Scene, frame: FrameContext, count: number): { update(dt: number, x: number, z: number): void } {
   const T = CITY.traffic;
+  const narrowest = world.city ? T.minWidth : T.minTown;
   const lanes: Lane[] = [];
   const ends = new Map<string, number[]>();
   const add = (pts: number[], w: number, open: Lane['open'] = null): void => {
@@ -44,7 +45,7 @@ export function createCityTraffic(world: World, city: Pick<CityData, 'buildings'
   };
   const flat = (pts: readonly { x: number; z: number }[]): number[] => pts.flatMap((p) => [p.x, NaN, p.z]);
   for (const r of world.roads) {
-    if (r.width < T.minWidth) continue;
+    if (r.width < narrowest) continue;
     const road = r.pts.some((p) => !world.cityAt(p.x, p.z)) ? drivenRoad(world, r) : null;
     add(flat(road?.pts ?? r.pts), r.width, road);
   }

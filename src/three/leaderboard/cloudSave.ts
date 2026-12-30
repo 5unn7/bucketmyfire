@@ -20,6 +20,7 @@
 import { isConfigured, restBase, restHeaders, withTimeout, getClientId } from './client';
 import { exportProgress, importProgress, type Progress } from '../missions/progress';
 import { HELIS, MAPS, findItem, firstAvailable, loadProfile, saveProfile, type Profile } from '../ui/profile';
+import { loadSavings, mergeSavings, readSavings, saveSavings, type Savings } from '../roam/wallet';
 import { cleanCallsign } from '../ui/callsign';
 
 export { isConfigured };
@@ -110,6 +111,7 @@ interface CloudBlob {
   v: 1;
   progress: Progress;
   profile: Profile | null;
+  roam?: Savings; // jobs flown open helicopters; missing in saves from before free roam counted
 }
 
 function buildBlob(pilot: string): CloudBlob {
@@ -119,7 +121,7 @@ function buildBlob(pilot: string): CloudBlob {
     mapId: cur?.mapId ?? firstAvailable(MAPS).id,
     heliId: cur?.heliId ?? firstAvailable(HELIS).id,
   };
-  return { v: 1, progress: exportProgress(), profile };
+  return { v: 1, progress: exportProgress(), profile, roam: loadSavings() };
 }
 
 export type CloudResult = { ok: true; detail?: string } | { ok: false; reason: string };
@@ -185,7 +187,8 @@ export async function loadFromCloud(pilot: string, email: string): Promise<Cloud
 
   const blob = rows[0].save;
   if (blob?.progress) importProgress(blob.progress);
-  applyProfile(blob?.profile, name);
+  if (blob?.roam) saveSavings(mergeSavings(loadSavings(), readSavings(JSON.stringify(blob.roam))));
+  applyProfile(blob?.profile, name); // after both: it checks which helicopters are open
   setCloudLink({ email: email.trim(), pilot: name });
   return { ok: true, detail: 'Progress restored.' };
 }

@@ -5,8 +5,8 @@
  *   - `injectHomeStyles()` gives the real glass-cockpit components — `.card`/`.cut`, the dossier
  *     `.helmet`+`.sheen`, the `.shopbanner` specular swipe, squared `.badge`/`.rank`, `.btn ember`.
  *   - the rich SURFACES are the same builders the game uses: the full live-fire tracker with its layer
- *     toggles + smoke scrubber + detail sheet (`openLiveFires`), the F1 leaderboard (`openBoard`), the
- *     settings panel (`openSettings`), and the Open Skies / Solo / Shop modes (`navigateRail`).
+ *     toggles + smoke scrubber + detail sheet (`openLiveFires`), the F1 leaderboard (`openBoard`), and the
+ *     settings panel (`openSettings`). What to fly is chosen on the Play page (/campaign/, /open-skies/).
  * The front door composes those into the marketing bento (positioning hero, live national-data grid,
  * OPEN SKIES, Map, Wear the fight, Hall of Fame) and adds the sitemap nav. Pure DOM, Three-free: the
  * ~1 MB game bundle downloads ONLY when a play link (?ffa / ?province / …) is followed.
@@ -15,7 +15,8 @@ import { injectFonts } from './three/ui/fonts';
 import { injectKitStyles } from './three/ui/components/base';
 import { injectHomeStyles } from './three/ui/home/styles';
 import { attachCardGlow } from './three/ui/fx/cardGlow';
-import { navigateRail, openLiveFires, setMenuCatalog } from './three/ui/home/menus';
+import { openLiveFires, setMenuCatalog } from './three/ui/home/menus';
+import { openStore } from './three/ui/storeLink';
 import { DEFS, ic } from './three/ui/home/icons';
 import { loadProfile, availablePoints } from './three/ui/profile';
 import { careerScore, rankFor } from './three/missions/rank';
@@ -248,12 +249,12 @@ ${frontAppbar('home')}
       <span class="fhome-map-go">${ic('chevron-right')}</span>
     </button>
 
-    <!-- OPEN SKIES — the play CTA over the live-fire key-art. A top OVERLAY banner carries the slimmed
+    <!-- OPEN WORLD — the play CTA over the live-fire key-art. A top OVERLAY banner carries the slimmed
          dossier (the pilot's identity: callsign + rank + points) on the left and the live presence
-         ("N Pilots Live") on the right; the Open Skies copy + Fly CTA stay at the base. The banner's
+         ("N Pilots Live") on the right; the open-world copy + Fly CTA stay at the base. The banner's
          profile slot is populated by mountPilotBanner() (an invite line when first-run); the live count
          by hydratePilotsLive(). -->
-    <button class="card warm cut fhome-play" data-act="coop" aria-label="Play Open Skies">
+    <button class="card warm cut fhome-play" data-act="coop" aria-label="Play the game">
       <div class="fhome-art"><img src="/images/halloffame/homescreen-bg.webp" alt="A Bell helicopter with a slung Bambi bucket dropping water on a wildfire over boreal lake country" /></div>
       <div class="fhome-art-fade"></div>
       <div class="fhome-play-banner">
@@ -261,8 +262,8 @@ ${frontAppbar('home')}
         <span class="fpb-live" id="fhome-pilots-live" aria-live="polite"><i class="fpb-dot"></i><b>—</b><span>Pilots Live</span></span>
       </div>
       <div class="fhome-tx fhome-play-tx">
-        <span class="h-big fhome-play-h">Open Skies</span>
-        <span class="fhome-play-sub">Fly helicopters and fight the fire.</span>
+        <span class="h-big fhome-play-h">Open world</span>
+        <span class="fhome-play-sub">Fly anywhere in British Columbia or Saskatchewan. Fires and rescues come in on the radio.</span>
         <span class="btn primary fhome-play-go">${ic('play')}Fly now</span>
       </div>
     </button>
@@ -308,14 +309,13 @@ function wire(app: HTMLElement): void {
       e.stopPropagation();
       switch (el.dataset.act) {
         case 'coop':
-          // Open Skies is its own front-door PAGE now (open-skies/index.html → src/openskies/main.ts), built
-          // in the same .fd-card system as Campaign — not an in-game overlay bolted under site chrome.
-          location.assign('/open-skies/');
+          // The Play page: pick a map and a helicopter (Open Skies is on it too).
+          location.assign('/campaign/');
           return;
         case 'fires':
           return openMap(); // the full live-fire tracker, as a front-door page (brand bar + nav, Map active)
         case 'shop':
-          return navigateRail('shop'); // the standalone storefront (same tab)
+          return openStore('home-rail'); // the standalone storefront (same tab)
       }
     });
   });

@@ -1,11 +1,10 @@
-import type { MissionDef, CompletionRecord } from './types';
+import type { CompletionRecord } from './types';
 import { isDailyId } from './daily';
 
 /**
- * Campaign progress persistence — a tiny localStorage wrapper. The campaign unlocks linearly:
- * mission 0 is always open, and finishing mission k unlocks k+1. We also keep the best score
- * per mission for the menu. Everything degrades gracefully if storage is unavailable (private
- * mode / blocked) — the campaign just won't remember between sessions.
+ * What the pilot has done, in localStorage: best scores, scenarios won and helicopters bought. The missions this began
+ * with are gone, but wins on them are kept because they still count toward helicopters and points. If storage is
+ * unavailable (private mode) nothing is remembered between sessions.
  */
 
 const KEY = 'bmf.campaign.v1';
@@ -108,11 +107,6 @@ export function resetProgress(): void {
   }
 }
 
-/** The persisted sub-task breakdown of a mission's best run (or null if never cleared). */
-export function getCompletion(id: string): CompletionRecord | null {
-  return load().completions[id] ?? null;
-}
-
 /**
  * Clear ALL campaign progress — unlocks, best scores, and completion ledgers. Used by the one-time
  * storage reset when the campaign itself is RESTRUCTURED (mission ids changed), so stale ids can't
@@ -196,24 +190,7 @@ export function importProgress(incoming: Partial<Progress>): void {
   save(out);
 }
 
-/** Linear unlock: a mission opens once every mission before it has been completed. */
-export function isUnlocked(def: MissionDef, catalog: MissionDef[]): boolean {
-  const { completed } = load();
-  return catalog.every((m) => m.index >= def.index || completed.includes(m.id));
-}
-
 export function bestScore(id: string): number | null {
   const b = load().best[id];
   return b ?? null;
-}
-
-/**
- * Best-run star medal for a mission: 0 if never cleared, else 1..3. A completion persisted before
- * the `stars` field existed has no count — but any persisted completion means the mission was WON,
- * so it backfills to 1★ (cleared) until the player replays for a fresh rating.
- */
-export function bestStars(id: string): number {
-  const rec = load().completions[id];
-  if (!rec) return 0;
-  return rec.stars ?? 1;
 }

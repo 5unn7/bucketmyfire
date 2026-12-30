@@ -20,7 +20,7 @@ export interface RoamHooks {
 export class RoamPanel {
   private readonly pot = el('div', { fontSize: FS.sm, fontWeight: FW.bold, color: UI.emberHi, marginTop: '5px' });
   private readonly title = el('div', { fontSize: FS.md, fontWeight: FW.bold, color: UI.text, lineHeight: '1.25' });
-  private readonly step = el('div', { fontSize: FS.sm, color: UI.textCool, marginTop: '2px', lineHeight: '1.3' });
+  private readonly step = el('div', { fontSize: FS.sm, color: UI.textCool, marginTop: '2px', lineHeight: '1.3', whiteSpace: 'pre-line' });
   private readonly head = el('div', {});
   private readonly far = el('div', {}); // how far, how long
   private readonly bar = el('div', { height: '3px', marginTop: '6px', background: UI.track, overflow: 'hidden' });
@@ -81,7 +81,7 @@ export class RoamPanel {
     const { offer, job } = s;
     text(this.title, job?.title ?? offer?.title ?? '');
     text(this.step, job?.step ?? '');
-    text(this.far, job ? `${job.km.toFixed(1)} km   ${clock(job.left)}` : offer ? `${offer.km.toFixed(1)} km   ${dollars(offer.pay)}` : '');
+    text(this.far, job ? `${job.km === null ? '' : `${job.km.toFixed(1)} km   `}${clock(job.left)}` : offer ? `${offer.km.toFixed(1)} km   ${dollars(offer.pay)}` : '');
     this.far.style.color = job && job.left < 20 ? UI.warn : UI.text;
     const share = job ? job.hold : (offer?.left ?? 0);
     show(this.bar, share > 0);

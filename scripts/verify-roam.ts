@@ -12,9 +12,11 @@ import { World } from '../src/three/World';
 import { getMap } from '../src/three/maps/registry';
 import { buildRoam, isRoamId, ROAM_MAPS } from '../src/three/roam/buildRoam';
 import { JobBoard, type Job, type JobFrame, type JobLand } from '../src/three/roam/JobBoard';
+import { FireCalls, FIRE_KINDS } from '../src/three/roam/fireJobs';
+import { flyFireJob } from './firePilot';
 import { RoamMode, type RoamFrame } from '../src/three/roam/RoamMode';
 import { StuntSim, type StuntFrame } from '../src/three/roam/StuntSim';
-import { buyPart, fitted, nextCost, readSavings, repairBill } from '../src/three/roam/wallet';
+import { buyPart, fitted, mergeSavings, nextCost, readSavings, repairBill } from '../src/three/roam/wallet';
 
 let failed = 0;
 const check = (ok: boolean, what: string): void => {
@@ -47,8 +49,13 @@ for (const id of ROAM_MAPS) {
   check(silent.length === 0, `work comes in at every town (${jobs.length} jobs drawn${silent.length ? `; quiet: ${silent.join(', ')}` : ''})`);
   const seen = new Set(jobs.map((j) => j.job.kind));
   check(seen.size === 4, `all four kinds turn up (${[...seen].join(', ')})`);
+  const fires = jobs.filter((j) => j.job.blaze);
+  const mix = new Map<string, number>();
+  for (const { job } of fires) mix.set(job.blaze!.kind, (mix.get(job.blaze!.kind) ?? 0) + 1);
+  check(mix.size === FIRE_KINDS.length && Math.min(...mix.values()) >= 4, `every kind of fire comes up in play: ${[...mix].map(([k, n]) => `${k} ${n}`).join(', ')}`);
   const bad: string[] = [];
-  for (const { job, from } of jobs) {
+  for (const { job } of fires) if (job.pay < 500 || job.pay > 6000) bad.push(`${job.title}: pays ${job.pay}`);
+  for (const { job, from } of jobs.filter((j) => !j.job.blaze)) {
     // A steady pilot: straight lines at 70% of top speed, climbing over whatever is in the way, half a minute a landing.
     let t = 0;
     let p = from;
@@ -64,6 +71,10 @@ for (const id of ROAM_MAPS) {
     }
     if (t > job.limit) bad.push(`${job.title}: ${t.toFixed(0)} s to fly, ${job.limit} s allowed`);
     if (job.pay < 500 || job.pay > 6000) bad.push(`${job.title}: pays ${job.pay}`);
+  }
+  if (land.outback) {
+    const calls = new Set(jobs.filter((j) => j.job.kind === 'medevac').map((j) => j.job.title.split(' near ')[0].split(' above ')[0].split(' on ')[0]));
+    check(calls.size >= 5, `rescues from all over: ${[...calls].join(', ')}`);
   }
   // Road rescues wait beside the road: a landing mark in the traffic is no place to set down.
   const rescues = jobs.filter((j) => /^Crash on/.test(j.job.title)).map((j) => j.job.stops[0]);
@@ -81,19 +92,39 @@ for (const id of ROAM_MAPS) {
   check(rescues.length > 5 && Math.min(...gaps) > 10, `${rescues.length} road rescues, all beside the road (nearest ${Math.min(...gaps).toFixed(0)} u from the asphalt)`);
   check(bad.length === 0, `every job can be flown in time (${bad.length} bad)${bad.slice(0, 6).map((b) => `\n         ${b}`).join('')}`);
 
+  // Every kind of fire, fought with the real fire by a slow pilot with the smallest bucket; left alone, each must be lost.
+  const calls = new FireCalls(land, rng);
+  for (const kind of FIRE_KINDS) {
+    const ends: string[] = [];
+    const idle: string[] = [];
+    let least = 1;
+    for (const c of land.places) {
+      if (ends.length >= 8) break;
+      const job = calls.draw(kind, c);
+      if (!job) continue;
+      const r = flyFireJob(w, land, job, c, rng);
+      ends.push(r.end);
+      least = Math.min(least, r.left);
+      if (idle.length < 2) idle.push(flyFireJob(w, land, job, c, rng, true).end);
+    }
+    const won = ends.filter((e) => e === 'paid').length;
+    check(ends.length >= 5 && won >= ends.length - 1 && !idle.includes('paid'), `fire, ${kind}: won ${won} of ${ends.length}, closest with ${Math.round(least * 100)}% of the time left; never by doing nothing`);
+  }
+
   // Fly one of each through the board itself.
   for (const kind of seen) {
     const b = new JobBoard(land, rng);
-    const job = jobs.find((j) => j.job.kind === kind)!.job;
+    const job = jobs.find((j) => j.job.kind === kind && (kind !== 'fire' || j.job.blaze!.kind === 'spot'))!.job;
     b.offer = job;
     const events = b.accept();
     let paid = 0;
     let burning = true;
     for (let t = 0; t < 60 && b.active; t += DT) {
       const s = b.stop!;
-      const f: JobFrame = { x: s.x, y: s.y ?? 0, z: s.z, yaw: 0, landed: s.kind === 'land', burning: () => burning };
+      const f: JobFrame = { x: s.x, y: s.y ?? 0, z: s.z, yaw: 0, agl: 5, landed: s.kind === 'land', trigger: s.kind === 'torch', pour: s.kind === 'fill' ? { x: s.x, z: s.z, agl: 5, litres: 100 } : null, burning: () => burning };
       if (t > 10) burning = false;
       for (const e of b.update(DT, f)) if (e.is === 'paid') paid = e.pay;
+        else events.push(e);
     }
     check(paid >= job.pay && (kind !== 'fire' || events.some((e) => e.is === 'ignite')), `${kind}: flown and paid ${paid}`);
   }
@@ -241,6 +272,9 @@ for (const [id, cls] of Object.entries(HELI_CLASSES)) {
 // --- Money ---
 {
   check(readSavings('not json').cash === 0 && readSavings('null').cash === 0 && readSavings('{"cash":-5,"parts":{"engine":99}}').parts.engine === ROAM.shop.cost.length, 'a damaged save is survivable');
+  const [fresh, cloud] = [readSavings('{"cash":50,"parts":{"pump":1}}'), readSavings('{"cash":900,"jobs":7,"parts":{"engine":2}}')];
+  const both = mergeSavings(fresh, cloud);
+  check(both.jobs === 7 && both.cash === 900 && both.parts.engine === 2 && both.parts.pump === 1 && mergeSavings(cloud, fresh).jobs === 7, 'a cloud save brings back jobs flown, cash and parts, whichever side is newer');
   const s = readSavings(JSON.stringify({ cash: 3500 }));
   check(!buyPart({ ...s, cash: 10, parts: { ...s.parts } }, 'engine') && buyPart(s, 'engine') && s.cash === 3500 - ROAM.shop.cost[0] && s.parts.engine === 1, 'parts cost what they say');
   s.parts = { engine: 3, bucket: 3, pump: 3, frame: 3 };
@@ -257,7 +291,7 @@ for (const [id, cls] of Object.entries(HELI_CLASSES)) {
   const said = b.decline();
   check(said.length === 1 && said[0].is === 'declined' && !b.offer && !b.active && b.decline().length === 0, 'a job on offer can be turned down');
   const m = new RoamMode(land, () => 0.5, readSavings('{"cash":1000}'), 827);
-  const frame: RoamFrame = { ...base, burning: () => false };
+  const frame: RoamFrame = { ...base, trigger: false, pour: null, burning: () => false };
   const run = (secs: number, f: Partial<RoamFrame>): string[] => {
     const said: string[] = [];
     for (let t = 0; t < secs; t += DT) for (const c of m.update(DT, { ...frame, ...f })) if (c.do === 'say' && /fine/.test(c.text)) said.push(c.text);

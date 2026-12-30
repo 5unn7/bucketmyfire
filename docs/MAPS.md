@@ -30,7 +30,7 @@ without breaking the procedural-first ethos or the locked `World` API.
 > reads as Saskatchewan. The whole province (49°–60°N) is framed; the **open southern third is reserved
 > for v2** (Prince Albert / Hudson Bay are placed as markers but carry no campaign content yet).
 > `Game`/`verify-campaign` were untouched — the reprojection lives entirely behind the `World` API
-> (`verify:campaign` still 42/42). The normalized-`x`/`y` model in the sections below is **superseded**.
+> (`verify:sims` still 42/42). The normalized-`x`/`y` model in the sections below is **superseded**.
 
 ## The one capability we add
 
@@ -144,7 +144,7 @@ forest, now naturally *around* the anchored towns.
 ## Verification
 
 - `npm run build` — type gate.
-- `npm run verify:campaign` — every mission still completable; each home base must have a
+- `npm run verify:sims` — every mission still completable; each home base must have a
   reachable scoop lake (the anchor guarantee makes this deterministic).
 - Headless (`?m=<id>&qa`): assert `__game.debug.lakes` contains the anchored lake near
   `homeAnchor`, and `__game.heliSim.position` cold-starts at it. (See the `bmf-verify` skill.)

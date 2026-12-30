@@ -53,7 +53,7 @@ export class StuntSim {
   private wasLanded = true;
   private readonly touched = new Set<string>();
 
-  constructor(private readonly ground: (x: number, z: number) => number) {}
+  constructor(private readonly ground: (x: number, z: number) => number, private readonly peak: number = S.peakLevel) {}
 
   get worth(): number {
     return Math.round(this.pot * Math.max(1, Math.min(S.comboMax, this.chain)));
@@ -168,7 +168,7 @@ export class StuntSim {
 
   private isSummit(f: StuntFrame): boolean {
     const here = this.ground(f.x, f.z);
-    if (here < S.peakLevel) return false;
+    if (here < this.peak) return false;
     for (let a = 0; a < 8; a++) {
       if (this.ground(f.x + Math.cos((a * Math.PI) / 4) * S.peakReach, f.z + Math.sin((a * Math.PI) / 4) * S.peakReach) > here + 4) return false;
     }

@@ -496,7 +496,7 @@ export class World {
 
   /** How high the mountains stand between here and the sun, as rise over run: the sun is hidden when it is lower. */
   ridgeToSun(x: number, z: number, y: number): number {
-    if (!this.raster || !this.hasSnow) return 0;
+    if (!this.raster) return 0;
     const [ux, uz] = MOUNTAIN.sunBearing;
     const len = Math.hypot(ux, uz);
     let top = 0;
@@ -519,9 +519,12 @@ export class World {
   prairieAt(x: number, z: number): number {
     const band = this.region.prairie;
     if (!band || !this.geo) return 0;
-    const lat = this.toLatLon(x, z).lat + 0.22 * Math.sin(x * 0.012 + 0.6) + 0.11 * Math.sin(x * 0.031 + z * 0.017);
+    const g = this.toLatLon(x, z);
+    const lat = g.lat - band.lean * (g.lon - band.about) + 0.16 * Math.sin(x * 0.0021 + 0.6) + 0.07 * Math.sin(x * 0.0064 + z * 0.0035);
     const t = Math.min(1, Math.max(0, (band.north - lat) / (band.north - band.south)));
-    return t * t * (3 - 2 * t);
+    if (t <= 0) return 0;
+    const high = this.raster ? smoothstep((this.raster.rough(x, z) - band.woods[0]) / (band.woods[1] - band.woods[0])) : 0;
+    return t * t * (3 - 2 * t) * (1 - high);
   }
 
   /** 1 where a baked town stands (streets, yards, houses), fading to 0 at its edge; 0 on grown maps. */

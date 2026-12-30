@@ -76,7 +76,7 @@ const STRUCTURED_DATA = {
       name: 'Bucket My Fire',
       url: 'https://bucketmyfire.com/',
       description:
-        'A live window onto real wildfire across Saskatchewan and Canada — agency-reported fires, area burned, and fire weather from CIFFC and CWFIS — plus a helicopter you can fly into the fight.',
+        'A live window onto real wildfire across Canada (agency-reported fires, area burned, and fire weather from CIFFC and CWFIS), plus a helicopter you can fly into the fight.',
       inLanguage: 'en',
       publisher: { '@id': 'https://bucketmyfire.com/#org' },
     },
@@ -89,7 +89,7 @@ const STRUCTURED_DATA = {
       url: 'https://bucketmyfire.com/',
       image: 'https://bucketmyfire.com/og-image.jpg',
       description:
-        'Fly a helicopter, fill from the lakes, and fight the fire before it reaches the town. A real-feel helicopter flight sim, free in your browser.',
+        'Fly a helicopter, fill from the lakes, and fight the fire before it reaches the town. An open-world helicopter flight sim over British Columbia and Saskatchewan, free in your browser.',
       genre: ['Flight simulator', 'Helicopter game', 'Wildfire firefighting game'],
       gamePlatform: 'Web browser',
       applicationCategory: 'GameApplication',
@@ -110,7 +110,7 @@ const STRUCTURED_DATA = {
           name: 'What is Bucket My Fire?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Bucket My Fire is a free browser-based helicopter wildfire flight sim. You fly a helitanker, fill a slung bucket from lakes, and fight a spreading fire before it reaches the town.',
+            text: 'Bucket My Fire is a free browser-based helicopter wildfire flight sim. You fly a helitanker, fill a slung bucket from lakes, and fight spreading fires anywhere in British Columbia or Saskatchewan.',
           },
         },
         {
@@ -126,7 +126,7 @@ const STRUCTURED_DATA = {
           name: 'How do you play Bucket My Fire?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Fly the helicopter low over a lake to fill your slung bucket, then drop the water on the fire. Keep the fire off the towns — it is an open-world fight where the fires keep coming, not a fixed set of levels.',
+            text: 'Fly the helicopter low over a lake to fill your slung bucket, then drop the water on the fire. It is an open world: pick British Columbia or Saskatchewan, fly where you like, and take the fires, rescues and supply runs that come in on the radio.',
           },
         },
         {
@@ -142,7 +142,7 @@ const STRUCTURED_DATA = {
           name: 'Is there multiplayer?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'You can fly the same live map alongside other pilots in Open Skies, or fly solo. Full co-op is in development. A global leaderboard tracks every pilot.',
+            text: 'Yes. In Open Skies every pilot fights the same fires on the same map each day, with one leaderboard. British Columbia and Saskatchewan can also be flown on your own.',
           },
         },
         {
@@ -150,7 +150,7 @@ const STRUCTURED_DATA = {
           name: 'Does Bucket My Fire show real wildfire data?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Yes. The front page is a live window onto real wildfire across Saskatchewan and Canada — agency-reported active fires, area burned this year, and fire weather, sourced from CIFFC and CWFIS (Natural Resources Canada). It is an honest view, not an emergency tool; always follow official sources.',
+            text: 'Yes. The front page is a live window onto real wildfire across Canada: agency-reported active fires, area burned this year, and fire weather, sourced from CIFFC and CWFIS (Natural Resources Canada). It is an honest view, not an emergency tool; always follow official sources.',
           },
         },
       ],
@@ -193,9 +193,8 @@ export default defineConfig({
     sourcemap: false, // don't ship 3.9 MB of source maps (or full source) to prod
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
-      // Multi-page front door (clean URLs): the home (index.html → src/hub.ts), Open Skies — the shared
-      // live shift (open-skies/index.html → src/openskies/main.ts), the Campaign/Solo picker
-      // (campaign/index.html → src/campaign/main.ts), and the Hall of Fame tribute
+      // Multi-page front door (clean URLs): the home (index.html → src/hub.ts), the Play page (campaign/index.html, and
+      // open-skies/index.html for the shared shift, both → src/campaign/main.ts), and the Hall of Fame tribute
       // (fireline/index.html → src/halloffame/main.ts).
       // Each is a light, crawlable static page that lazy-loads the ~1 MB game only on a play link. The
       // merch store will be a standalone site at shop.bucketmyfire.com — until that domain is live,

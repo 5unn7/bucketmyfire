@@ -30,6 +30,11 @@ export function jobLand(w: World, city: CityData | null, solids: CitySolids | nu
       if (flat && w.isInProvince(b.x, b.z)) roofs.push({ x: b.x, y, z: b.z });
     }
   }
+  // Water that really takes a bucket, looked for in widening rings. (The map's own distance to water stops counting at 300.)
+  const water = (x: number, z: number): boolean => {
+    for (let r = 0; r <= 700; r += 35) for (let a = 0; a < 6.28; a += r ? 35 / r : 7) if (w.isOverWater(x + Math.cos(a) * r, z + Math.sin(a) * r)) return true;
+    return false;
+  };
   return {
     // A base is met on its own helipad; a town on the nearest open ground.
     places: w.communities.map((c) => {
@@ -38,13 +43,23 @@ export function jobLand(w: World, city: CityData | null, solids: CitySolids | nu
     }),
     roads: w.roads.filter((r) => r.name && r.pts.length > 2),
     roofs,
+    peak: w.hasSnow ? ROAM.stunts.peakLevel : ROAM.stunts.hillLevel,
+    outback: !w.hasSnow,
+    prairie: (x, z) => w.prairieAt(x, z),
+    shore: (x, z) => {
+      const lake = w.raster && w.raster.shore(x, z) < 45 ? w.raster.nearLake(x, z) : null;
+      return lake && (lake.name || 'water');
+    },
     steep: (x, z) => w.slopeAt(x, z),
     groundAt: (x, z) => Math.max(w.groundHeightAt(x, z), solids ? solids.top(x, z, 9) : -Infinity),
     // Room for the rotor too: no more than a stray tree's chance of anything growing within reach of the blades.
     landable: (x, z) => !w.isOverWater(x, z) && w.slopeAt(x, z) < 0.8 && open(x, z, clear) && offRoad(x, z, clear) && [0, 1, 2, 3, 4, 5].every((k) => growth(x + Math.cos(k * 1.05) * 10, z + Math.sin(k * 1.05) * 10) < 0.12),
+    clearable: (x, z) => w.slopeAt(x, z) < 0.35 && !w.isOverWater(x, z) && open(x, z, clear) && offRoad(x, z, clear),
     burnable: (x, z) => !w.isOverWater(x, z) && w.placement.fuelAt(x, z) > 0.35 && w.slopeAt(x, z) < 0.7,
-    waterNear: (x, z) => w.isScoopWaterWithin(x, z, 700),
+    waterNear: water,
     inside: (x, z) => w.isInProvince(x, z),
+    city: (x, z) => w.cityAt(x, z) > 0.02,
+    built: (x, z) => w.builtAt(x, z) > 0.05,
   };
 }
 

@@ -225,6 +225,7 @@ export const BIOMES = {
 // the existing per-chunk frustum cull + distance LOD + the DPR watchdog hold 60fps. Revert to the
 // old stylized look in one place: densityMul 1, canopyTiers 3, aoGradient 0, topLift 1.
 export const FOREST = {
+  leafy: 0.4, // share of birch and aspen on a baked boreal map, against the small maps
   baseCandidates: 2800, // tree candidates at the 600u reference size (Game scales by world AREA). Bumped back UP
   // (2000→2800) now that the forest is DEFERRED (streamed a few ms/frame post-first-frame, see Game.deferredBuild) —
   // the candidate cost no longer freezes the boot, so we can afford a fuller forest again.
@@ -1500,7 +1501,8 @@ export const CITY = {
     cars: { low: 260, med: 440, high: 620 },
     reach: 430, // kept within this of the helicopter
     gap: [14, 55], // street length per car, in the city and out on the highway: few roads means few cars
-    minWidth: 3, // half-width of the narrowest street that gets cars
+    minWidth: 3, // half-width of the narrowest street that gets cars...
+    minTown: 2.4, // ...and on maps of small towns
     speed: [8, 13],
     paint: [0xaeaeac, 0x1c1d20, 0x6f7378, 0x9ea3a8, 0x243a5e, 0x7c1f1c, 0xbcbbb6, 0x33403a, 0xc9a227],
   },
@@ -2283,6 +2285,7 @@ export const ROAM = {
     roofPer: 5, // ...and more for every unit of height
     roofLevel: 40, // roofs lower than this above the street are just roofs
     peakLevel: 720, // a landing counts as a summit above here
+    hillLevel: 100, // and on a map with no mountains
     peakReach: 110, // nothing higher within this
     comboSec: 5, // the pot is banked after this long without a stunt
     comboMax: 5,
@@ -2305,7 +2308,7 @@ export const ROAM = {
     gateStep: 420,
     gateHeight: 42, // above the highest ground on the way in
     holdSec: 2.5,
-    pay: { fire: 1500, medevac: 900, supply: 600, race: 700 },
+    pay: { medevac: 900, supply: 600, race: 700 },
     perUnit: 0.22, // added per unit of route
     hurryBonus: 0.5, // share of the pay added for finishing instantly, falling to 0 at the limit
     pace: 25, // units/s the time limits assume
@@ -2314,6 +2317,67 @@ export const ROAM = {
     fireSec: 420,
     fireStart: 26, // radius of a new fire
     fireRadius: 330, // the fire is out when nothing burns within this of where it started
+    fireAgain: 0.35, // chance that the call after a fire is another fire
+  },
+  // Fire jobs (roam/fireJobs.ts). A fire that is running at something moves one step along its path every so many
+  // seconds, and only from ground still burning: put its front out and it stops.
+  fires: {
+    pay: { spot: 1500, town: 2400, strikes: 2000, hidden: 1700, cutoff: 1900, tank: 1600, burnout: 1900, sprinklers: 1700, tanker: 1600 },
+    settle: 3, // s before a new fire is asked whether it is out
+    spotRadius: 62, // a spot is out when nothing burns within this
+    headRadius: 28, // a step of the run counts as burning only when fire is this near it, or it would skip steps
+    mopSec: 300, // time allowed for the last of it once the run would have ended
+    step: 78, // town: units the front moves at a time...
+    townSteps: 6,
+    townEvery: 40, // ...this often in forest...
+    grassEvery: 28, // ...and on open farmland
+    townEdge: 90, // no closer to the middle of a town than this, however small it is
+    lead: 60, // s to fill a bucket before it starts to move
+    front: 42, // spacing of the fires that make a front
+    small: 14, // radius of a lightning strike or a hot spot when it shows itself
+    strikes: 4,
+    strikeSec: 105,
+    hidden: 3,
+    searchRadius: 260,
+    hiddenSec: 130,
+    scanAgl: 45, // the heat camera reads nothing from higher
+    scanReach: 240,
+    scanFind: 34,
+    crewGap: 70, // cut-off crew: the last step of the fire before their landing spot
+    crewSteps: 4,
+    crewStep: 70,
+    crewEvery: 20,
+    crewLead: 12,
+    flat: 0.14, // steepest ground a tank or a cabin stands on
+    tankLitres: 250,
+    tankSec: 330,
+    tankGap: 170, // how far off the fire they are fighting is
+    tankReach: 11, // water has to land this close to go in...
+    tankAgl: 26, // ...from no higher than this
+    linePoints: 7,
+    lineStep: 48,
+    lineGap: 90,
+    lineRunSteps: 4,
+    lineRunStep: 60,
+    lineEvery: 18,
+    lineLead: 15,
+    torchAgl: 42,
+    torchReach: 20,
+    cabins: 3,
+    cabinGap: 90,
+    cabinSteps: 4,
+    cabinStep: 70,
+    cabinEvery: 30,
+    cabinLead: 40,
+    cabinSec: 60,
+    leadGates: 6,
+    leadStep: 170,
+    leadHeight: 34, // above the highest ground on the way
+    leadSlope: 0.2, // steepest the line goes, up or down
+    leadHigh: 60, // and the most that may lift it off the ground
+    leadOff: 42, // the fire burns this far to the side of the line
+    leadPace: 24,
+    mopUpSec: 14, // ground crews take this long to put out what a job leaves behind
   },
   crash: { share: 0.1, max: 2500 }, // repair bill: this share of the cash on hand
   shop: {

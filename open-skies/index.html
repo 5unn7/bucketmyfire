@@ -6,21 +6,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#05080b" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <title>Open Skies: Fly the Live Shift · Bucket My Fire</title>
+    <title>Play: British Columbia and Saskatchewan · Bucket My Fire</title>
     <meta
       name="description"
-      content="Fly Open Skies in Bucket My Fire: everyone flies the same live wildfire province. Pick your helicopter and hold the towns as the fires keep coming. Free in your browser."
+      content="Fly a firefighting helicopter anywhere in British Columbia or Saskatchewan, or join Open Skies, where every pilot fights the same fires. Free in your browser."
     />
-    <link rel="canonical" href="https://bucketmyfire.com/open-skies/" />
+    <link rel="canonical" href="https://bucketmyfire.com/campaign/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Bucket My Fire" />
     <meta property="og:url" content="https://bucketmyfire.com/open-skies/" />
-    <meta property="og:title" content="Open Skies: Fly the Live Shift · Bucket My Fire" />
-    <meta property="og:description" content="Everyone flies the same live wildfire province. Pick your helicopter and hold the towns." />
+    <meta property="og:title" content="Play: British Columbia and Saskatchewan · Bucket My Fire" />
+    <meta property="og:description" content="Fly anywhere in British Columbia or Saskatchewan, or join Open Skies with other pilots." />
     <meta property="og:image" content="https://bucketmyfire.com/og-image.jpg" />
 
     <!-- Critical paint: the cockpit backdrop, so the FIRST frame is the ember-lit glass scene before
-         src/openskies/main.ts injects the REAL theme.ts tokens + the in-game component vocabulary
+         src/campaign/main.ts injects the REAL theme.ts tokens + the in-game component vocabulary
          (injectHomeStyles) + the front-door chrome (frontShell). Same boot-backdrop pattern as
          index.html / campaign/index.html / fireline/index.html. This page SCROLLS (a marketing content
          page), so the body clips only the horizontal axis — never the vertical. -->
@@ -41,13 +41,12 @@
          Open Skies is one click away without it. -->
     <noscript>
       <div style="position:relative;z-index:1;padding:28px 18px;max-width:680px;margin:0 auto;line-height:1.6">
-        <h1 style="color:#ff6a2c">Open Skies.</h1>
-        <p>Everyone flies the same live wildfire province. Pick your helicopter and hold the towns as the
-          fires keep coming. The picker needs JavaScript; please enable it and reload, or jump straight in
-          with <a style="color:#ffc24a" href="/?province=1">Open Skies</a>.</p>
+        <h1 style="color:#ff6a2c">Pick a map.</h1>
+        <p>Fly anywhere in British Columbia or Saskatchewan. Fires, rescues and supply runs come in on the radio. This page
+          needs JavaScript; please enable it and reload.</p>
         <p>
           <a style="color:#ffc24a" href="/">Home</a> ·
-          <a style="color:#ffc24a" href="/campaign/">Solo</a> ·
+          <a style="color:#ffc24a" href="/campaign/">Play</a> ·
           <a style="color:#ffc24a" href="/fireline/">The Fireline</a> ·
           <a style="color:#ffc24a" href="/shop/">Shop</a>
         </p>
@@ -58,6 +57,6 @@
     <!-- The Open Skies controller mounts the glass-cockpit aircraft picker here (no Three, no game bundle). -->
     <div id="game"></div>
 
-    <script type="module" src="/src/openskies/main.ts"></script>
+    <script type="module" src="/src/campaign/main.ts"></script>
   </body>
 </html>

@@ -1,5 +1,5 @@
 /*
- * Control-feel golden-trace verifier — locks how the aircraft HANDLES, which `verify:campaign`
+ * Control-feel golden-trace verifier — locks how the aircraft HANDLES, which `verify:sims`
  * (completability) is blind to. A stray edit to a FLIGHT/BUCKET3D constant or to the integrator in
  * `sim/HelicopterSim.ts` / `sim/BucketSim.ts` silently changes the feel; the perfect player still
  * wins, so nothing catches it. Both sims are engine-agnostic + RNG-free (they import only three's
@@ -20,7 +20,6 @@ import { fileURLToPath } from 'node:url';
 import { HelicopterSim, type FlightInput } from '../src/three/sim/HelicopterSim';
 import { BucketSim } from '../src/three/sim/BucketSim';
 import { BUCKET3D, FLIGHT, HEALTH, HELI_CLASSES } from '../src/three/config';
-import { PACED } from '../src/three/missions/oracle';
 
 const DT = 1 / 30; // fixed step — deterministic; finer than the campaign verifier's 0.1 so banks/dives read
 const FLOOR = 0; // flat floor under the whole maneuver (no terrain coupling — we're testing the airframe)
@@ -254,7 +253,8 @@ for (const id of Object.keys(HELI_CLASSES)) {
   fly(jump, DT, {}, 0);
   ok('it jumps when the load goes', jump.vertSpeed > before + 2);
 }
-// The missions are proven with a paced pilot covering ground at PACED.speed. The real aircraft has to be able to.
+// Radio jobs give time for a steady pilot covering ground at about this pace, stops included. The real aircraft has to be able to.
+const PACED = { speed: 27, settleSec: 3 }; // units/s; s to line up at the end of a leg
 for (const easy of [true, false])
  for (const load of [0, 1])
   for (const dist of [60, 150, 400, 1000]) {

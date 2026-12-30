@@ -27,7 +27,7 @@ export class JobMarker {
     if (stop !== this.shown) {
       this.shown = stop;
       for (const z of [this.ring, this.column]) {
-        z.group.visible = stop?.kind === 'land' && z === (stop.pad ? this.column : this.ring);
+        z.group.visible = (stop?.kind === 'land' && z === (stop.pad ? this.column : this.ring)) || (stop?.kind === 'fill' && z === this.column);
         if (z.group.visible) z.group.position.set(stop!.x, stop!.y ?? this.groundAt(stop!.x, stop!.z), stop!.z);
       }
       const size = stop?.y === undefined ? 1 : ROOF_RING; // drawn to fit on the roof

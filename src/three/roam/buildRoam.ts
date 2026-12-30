@@ -7,7 +7,10 @@ import { getMap } from '../maps/registry';
 import { dailySeed } from '../missions/daily';
 
 /** The maps built for roaming: their picker cards open this mode instead of a solo shift. */
-export const ROAM_MAPS: readonly string[] = ['british-columbia'];
+export const ROAM_MAPS: readonly string[] = ['british-columbia', 'saskatchewan'];
+
+/** The link that starts free roam. */
+export const ROAM_HREF = `/?roam=1&region=${ROAM_MAPS[0]}`;
 
 export function isRoamId(id: string): boolean {
   return id.startsWith('roam-');
@@ -25,11 +28,11 @@ export function buildRoam(date: Date, region = ROAM_MAPS[0]): MissionDef {
     difficulty: 1,
     seed: (dailySeed(date) ^ 0x2b0a57) >>> 0,
     map: map.id,
-    timeOfDay: map.region.geo?.city ? 'day' : 'golden',
+    timeOfDay: 'day',
     endless: true, // respawn after a crash, no end screen
     roam: true,
     fuel: false,
-    fire: { spreadScale: 0.7 },
+    fire: { spreadScale: 0.45 },
     fires: [],
     structures: { depot: true },
     script: [{ id: 'hello', trigger: { at: 'start' }, actions: [{ do: 'comms', speaker: 'dispatch', urgency: 'info', text: 'Dispatch. The sky is yours. Calls will come in on the radio.' }] }],

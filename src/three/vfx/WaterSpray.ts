@@ -107,10 +107,10 @@ export class WaterSpray {
   /**
    * Spawn a burst of droplets from world (x, y, z), inheriting some horizontal heli
    * velocity so the column smears in the direction of travel. Recycles the oldest
-   * slots via the ring buffer.
+   * slots via the ring buffer. `up` throws it upwards instead, `big` makes bigger drops, `last` longer-lived ones.
    */
-  emit(x: number, y: number, z: number, heliVx: number, heliVz: number): void {
-    for (let k = 0; k < SPRAY.perEmit; k++) {
+  emit(x: number, y: number, z: number, heliVx: number, heliVz: number, count: number = SPRAY.perEmit, up = 0, big = 1, last = 1): void {
+    for (let k = 0; k < count; k++) {
       const i = this.cursor;
       this.cursor = (this.cursor + 1) % SPRAY.max;
       const p = i * 3;
@@ -118,12 +118,21 @@ export class WaterSpray {
       this.positions[p + 1] = y;
       this.positions[p + 2] = z + (Math.random() - 0.5) * 1.2;
       this.velocities[p] = heliVx * SPRAY.inherit + (Math.random() - 0.5) * SPRAY.spread;
-      this.velocities[p + 1] = -SPRAY.speedDown * (0.6 + Math.random() * 0.6);
+      this.velocities[p + 1] = up || -SPRAY.speedDown * (0.6 + Math.random() * 0.6);
       this.velocities[p + 2] = heliVz * SPRAY.inherit + (Math.random() - 0.5) * SPRAY.spread;
-      this.life[i] = SPRAY.life * (0.8 + Math.random() * 0.4);
-      this.aSize[i] = SPRAY.size * (0.7 + Math.random() * 0.6);
+      this.life[i] = last * SPRAY.life * (0.8 + Math.random() * 0.4);
+      this.aSize[i] = big * SPRAY.size * (0.7 + Math.random() * 0.6);
       this.aMist[i] = 0;
     }
+  }
+
+  setColor(c: THREE.Color): void {
+    ((this.points.material as THREE.ShaderMaterial).uniforms.uColor.value as THREE.Color).copy(c);
+  }
+
+  /** For something that burns: the same brightness day and night. */
+  setFlat(level: number): void {
+    this.light.value.setScalar(level);
   }
 
   /** Light the water like everything else in the scene, so it is white at noon and dim at dusk instead of glowing. */

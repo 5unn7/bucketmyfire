@@ -8,14 +8,15 @@ import { StuntSim, type StuntFrame, type StuntKind } from './StuntSim';
 import { repairBill, type Savings } from './wallet';
 
 /** What a job hangs on the aircraft; nothing the rest of the time. */
-export type Rig = 'bucket' | 'cargo' | 'stretcher' | null;
+export type Rig = 'bucket' | 'cargo' | 'stretcher' | 'torch' | null;
 
 export interface RoamFrame extends StuntFrame, JobFrame {}
 
 export type RoamCue =
   | { do: 'say'; text: string; tone: 'info' | 'warn' | 'alert' }
   | { do: 'pop'; text: string; sub?: string; good: boolean } // the big line in the middle of the screen
-  | { do: 'ignite'; x: number; z: number }
+  | { do: 'ignite'; x: number; z: number; r?: number }
+  | { do: 'mop'; x: number; z: number; r: number }
   | { do: 'save' };
 
 /** Everything the HUD shows for this mode. */
@@ -25,7 +26,7 @@ export interface RoamHud {
   chain: number;
   running: string | null;
   offer: { title: string; pay: number; km: number; left: number } | null;
-  job: { title: string; step: string; km: number; left: number; hold: number; pay: number } | null;
+  job: { title: string; step: string; km: number | null; left: number; hold: number; pay: number } | null;
 }
 
 const NAMES: Record<StuntKind, string> = { low: 'Low pass', trees: 'Treetop run', skim: 'Water skim', canyon: 'Canyon run', spin: '360 spin', dive: 'Dive and pull out', bridge: 'Under the bridge', summit: 'Summit landing', roof: 'Rooftop landing' };
@@ -39,7 +40,7 @@ export class RoamMode {
   private cool = 0; // s before the next fine
 
   constructor(land: JobLand, rng: () => number, readonly savings: Savings, private readonly unitsPerKm: number) {
-    this.stunts = new StuntSim(land.groundAt);
+    this.stunts = new StuntSim(land.groundAt, land.peak);
     this.jobs = new JobBoard(land, rng);
   }
 
@@ -47,10 +48,13 @@ export class RoamMode {
     return this.jobs.stop;
   }
 
-  /** The bucket for a fire; crates and patients from where they are picked up. */
+  /** The bucket for water, the torch for a burn; crates and patients from where they are picked up. */
   get rig(): Rig {
     const { active: job, at } = this.jobs;
-    if (job?.kind === 'fire') return 'bucket';
+    const kind = job?.blaze?.kind;
+    if (kind === 'burnout') return 'torch';
+    if (kind === 'sprinklers') return at === 0 ? null : 'cargo';
+    if (kind) return kind === 'cutoff' || kind === 'tanker' ? null : 'bucket'; // the crew ride in the cabin
     if (!job || at === 0) return null;
     return job.kind === 'supply' ? 'cargo' : job.kind === 'medevac' ? 'stretcher' : null;
   }
@@ -119,8 +123,21 @@ export class RoamMode {
       chain: this.stunts.chain,
       running: this.stunts.running && NAMES[this.stunts.running],
       offer: offer && { title: offer.title, pay: offer.pay, km: km(offer.stops[0]), left: this.jobs.offerLeft / ROAM.jobs.offerSec },
-      job: job && stop && { title: job.title, step: stop.label, km: km(stop), left: this.jobs.left, hold: this.jobs.hold, pay: job.pay },
+      job: job && stop && { title: job.title, step: this.step(stop), km: stop.area ? this.toSearch(stop.area, f) : km(stop), left: this.jobs.left, hold: this.jobs.hold, pay: job.pay },
     };
+  }
+
+  /** How far to the ground to search; nothing once over it, since the rest is up to the heat camera. */
+  private toSearch(a: { x: number; z: number; r: number }, f: { x: number; z: number }): number | null {
+    const d = Math.hypot(a.x - f.x, a.z - f.z);
+    return d < a.r ? null : d / this.unitsPerKm;
+  }
+
+  /** What to do now, with whatever the fire has to add. */
+  private step(s: Stop): string {
+    const { watch } = this.jobs;
+    const gap = watch?.ahead ? `Fire ${Math.round((watch.ahead / this.unitsPerKm) * 100) * 10} m from ${this.jobs.active!.blaze!.run!.what}` : '';
+    return [s.label, watch?.note || gap].filter(Boolean).join('\n');
   }
 
   private pay(n: number): void {
@@ -130,15 +147,18 @@ export class RoamMode {
   private tell(events: JobEvent[], cues: RoamCue[]): void {
     for (const e of events) {
       if (e.is === 'offer') cues.push({ do: 'say', text: `${e.job.call} Pays ${dollars(e.job.pay)}.`, tone: 'info' });
-      else if (e.is === 'ignite') cues.push({ do: 'ignite', x: e.x, z: e.z });
+      else if (e.is === 'ignite') cues.push({ do: 'ignite', x: e.x, z: e.z, r: e.r });
+      else if (e.is === 'mop') cues.push({ do: 'mop', x: e.x, z: e.z, r: e.r });
+      else if (e.is === 'stop' && e.next.kind === 'torch' && e.job.stops[0] !== e.next) cues.push({ do: 'pop', text: 'Lit', good: true });
+      else if (e.is === 'stop' && e.next.kind === 'fire' && e.next.spark) cues.push({ do: 'pop', text: 'Hot spot found', sub: 'Drop on the smoke', good: true });
       else if (e.is === 'declined') cues.push({ do: 'say', text: "Copy. We'll give that one to someone else.", tone: 'info' });
-      else if (e.is === 'stop' && e.next.kind !== 'gate') cues.push({ do: 'say', text: `${e.next.label}.`, tone: 'info' });
+      else if (e.is === 'stop' && e.next.kind !== 'gate') cues.push({ do: 'say', text: e.next.label.endsWith('.') ? e.next.label : `${e.next.label}.`, tone: 'info' });
       else if (e.is === 'stop' && e.job.stops[0] !== e.next) cues.push({ do: 'pop', text: e.next.label, good: true });
       else if (e.is === 'paid') {
         this.pay(e.pay);
         this.savings.jobs++;
         cues.push({ do: 'pop', text: 'Job done', sub: `+${dollars(e.pay)}`, good: true }, { do: 'say', text: e.hurry > 50 ? `Good work. ${dollars(e.hurry)} extra for being quick.` : 'Good work.', tone: 'info' }, { do: 'save' });
-      } else if (e.is === 'failed') cues.push({ do: 'say', text: e.why === 'time' ? 'Too late on that one. Someone else has it.' : e.why === 'crash' ? "You're down. We'll send someone else." : "Copy, we'll find someone else.", tone: 'warn' });
+      } else if (e.is === 'failed') cues.push({ do: 'say', text: e.why === 'lost' ? e.job.blaze!.run!.lost : e.why === 'time' ? 'Too late on that one. Someone else has it.' : e.why === 'crash' ? "You're down. We'll send someone else." : "Copy, we'll find someone else.", tone: 'warn' });
     }
   }
 }

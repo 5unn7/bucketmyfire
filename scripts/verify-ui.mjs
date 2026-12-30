@@ -1,6 +1,6 @@
 /*
  * UI design-token guard — catches REGRESSIONS away from the one design system, which neither tsc nor
- * verify:campaign can see. DESIGN.md + CLAUDE.md make `src/three/ui/theme.ts` the single source of the
+ * verify:sims can see. DESIGN.md + CLAUDE.md make `src/three/ui/theme.ts` the single source of the
  * visual language: one `UI` token object, and modules read tokens (UI.accent, UI.blur, setBlur(), …)
  * instead of hard-coding colours/blur. Two checks:
  *

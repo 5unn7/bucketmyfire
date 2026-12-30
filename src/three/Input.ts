@@ -268,6 +268,7 @@ export class Input {
       this.dropWaterActive = opts.active;
       this.dropWater.style.display = opts.active ? 'block' : 'none';
       this.dropPct.style.display = opts.active ? 'block' : 'none';
+      this.dropBtn.style.opacity = '1';
     }
     if (!opts.active) return;
     if (opts.detached) {

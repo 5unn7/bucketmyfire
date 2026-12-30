@@ -16,7 +16,8 @@
 /** The top-level sitemap (real anchors — crawlable, middle-clickable). */
 export const NAV = [
   { key: 'home', label: 'Home', href: '/' },
-  { key: 'campaign', label: 'Campaign', href: '/campaign/' },
+  // The game page: pick a map and a helicopter. Its address and key stay `campaign` so old links keep working.
+  { key: 'campaign', label: 'Play', href: '/campaign/' },
   // "The Fireline" — the tribute timeline (renamed from "Hall of Fame" 2026-06-12; the internal
   // `halloffame` key survives so the FrontPage/ShellPage types + active-tab wiring don't churn).
   { key: 'halloffame', label: 'Fireline', href: '/fireline/' },
@@ -48,8 +49,8 @@ export const NAV_DEFS = `<svg width="0" height="0" style="position:absolute" ari
 // brand flame (FLAME_ONLY), filled.
 const TAB = {
   home: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>`,
-  // Campaign = the mission ladder → a planted-objective flag (Lucide `flag`).
-  campaign: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22V4"/></svg>`,
+  // Play = pick a map and fly (Lucide `play`).
+  campaign: `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>`,
   // Hall of Fame = the honour-roll medal (Lucide `award`).
   halloffame: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>`,
   // Map = the brand flame, chevron dropped (mirrors icons.ts FLAME_ONLY). Filled (not stroked)
@@ -96,7 +97,7 @@ export function appbarHtml({ active = '', actions = 'app' } = {}) {
       ? `<button class="iconbtn" data-front="board" type="button" aria-label="Leaderboard">${TROPHY}</button>` +
         `<button class="iconbtn" data-front="settings" type="button" aria-label="Settings">${SETTINGS}</button>`
       : actions === 'play'
-        ? `<a class="fhome-cta" href="/?province=1">Fight the fire</a>`
+        ? `<a class="fhome-cta" href="/campaign/">Fight the fire</a>`
         : ''; // 'none' → brand + nav only (editorial content pages that don't nudge readers into the game)
   return `<header class="fhome-bar">` + brandNavHtml(active) + `<span class="fhome-grow"></span>` + shopLink + right + `</header>`;
 }
@@ -106,7 +107,7 @@ export function tabbarHtml(active = '') {
   const shop = NAV.find((n) => n.key === 'shop');
   const items = [
     { key: 'home', label: 'Home', href: '/', icon: TAB.home },
-    { key: 'campaign', label: 'Campaign', href: '/campaign/', icon: TAB.campaign },
+    { key: 'campaign', label: 'Play', href: '/campaign/', icon: TAB.campaign },
     { key: 'map', label: 'Map', href: '/?map', icon: TAB.map },
     // The mobile tab wears the short word (the 12-char "Hall of Fame" wraps in a 5-col bar on small
     // phones); the desktop nav + the page itself carry the full "Hall of Fame" name.
@@ -232,14 +233,14 @@ export const navCss = `
 @media (prefers-reduced-motion: reduce) { .fd-tab .flame { animation: none; } }
 .fd-tab span { font-family: var(--mono); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
 /* On the narrowest phones the 5-col bar squeezes each cell hard — shrink the label a hair so the longest
-   word ("Campaign"/"Fireline") stays on ONE line instead of wrapping the icon out of alignment. */
+   word ("Fireline") stays on ONE line instead of wrapping the icon out of alignment. */
 @media (max-width: 360px) { .fd-tab span { font-size: 8px; letter-spacing: .03em; } .fd-tab { padding-left: 2px; padding-right: 2px; } }
 .fd-tab[aria-current="page"] { color: var(--ember-hi); }
 /* Clear the fixed tab bar on static pages (blog/legal use body.fn). The front door pads its own column. */
 @media (max-width: 759px) { body.fn { padding-bottom: calc(72px + env(safe-area-inset-bottom)); } }
 
 /* ── Page title card "hero" — the ONE first-card / page-title standard, shared by the front-door first
-   cards (Home dossier, Campaign intro, Prepare checklist head) AND the blog + legal page titles. Every
+   cards (Home dossier, Prepare checklist head) AND the blog + legal page titles. Every
    one leads with the same anatomy: an eyebrow, a headline, and a sub, with an optional lead slot
    (brand glyph / helmet / progress ring) and an optional trailing slot (rank pill / chevron). ─── */
 .fd-hero { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; }

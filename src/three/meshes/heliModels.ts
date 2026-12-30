@@ -281,7 +281,7 @@ ${shader.fragmentShader.replace(
  * Keep the whole airframe below the level the bloom picks up. With a low sun ahead, the roof and blades glance back
  * light far brighter than white, and the bloom turned that into a helicopter on fire.
  */
-function calmGlint(shader: { fragmentShader: string }): void {
+export function calmGlint(shader: { fragmentShader: string }): void {
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <opaque_fragment>',
     'outgoingLight /= max(1.0, dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)) / 0.6);\n#include <opaque_fragment>',
