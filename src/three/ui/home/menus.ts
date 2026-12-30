@@ -47,7 +47,8 @@ import { rankThreats, type ThreatRow } from '../../livefire/triage';
 import { esc } from '../../../site/siteNav.mjs';
 import { makeTabs } from '../components/Tabs';
 import { handlingTabs } from '../../handling';
-import { FX, fxLevel, setFxLevel, type FxLevel } from '../../render/fxSettings';
+import { FX, clearFxLevels, fxLevel, setFxLevel, type FxLevel } from '../../render/fxSettings';
+import { chooseQuality, quality, type TierName } from '../../render/quality';
 
 const MUTE_KEY = 'bmf.audio.muted.v1';
 
@@ -1661,11 +1662,12 @@ function openCredits(host: HTMLElement): void {
 function openVisualEffects(host: HTMLElement): void {
   const levels: readonly FxLevel[] = ['off', 'low', 'high'];
   const { card, close } = bmfModal(host, {
-    title: 'Visual effects',
+    title: 'Picture quality',
     sub: 'Changes show on your next flight',
     glyph: ic('spark'),
     body:
-      `<div class="fxgrid">` +
+      `<div class="srow fxrow"><div class="ic">${ic('spark')}</div><div class="grow"><div class="t">Overall quality</div><div class="s">High is standard. Lower it if flying stutters</div></div>` +
+      `<div data-quality></div></div><div class="fxgrid">` +
       FX.map(
         (f) =>
           `<div class="srow fxrow"><div class="ic">${ic(f.icon)}</div><div class="grow"><div class="t">${f.label}</div><div class="s">${f.sub}</div></div>` +
@@ -1673,9 +1675,25 @@ function openVisualEffects(host: HTMLElement): void {
       ).join('') +
       `</div><div class="modal-actions"><button class="btn primary" data-fx-ok>${ic('check')}Done</button></div>`,
   });
+  const rows = new Map<string, ReturnType<typeof makeTabs>>();
+  const sync = (): void => FX.forEach((f) => rows.get(f.id)?.select(levels.indexOf(fxLevel(f.id))));
+  const tiers: readonly TierName[] = ['low', 'med', 'high'];
+  const overall = makeTabs(
+    ['Low', 'Medium', 'High'],
+    (i) => {
+      chooseQuality(tiers[i]);
+      clearFxLevels();
+      sync();
+    },
+    'fight',
+  );
+  overall.el.setAttribute('aria-label', 'Overall quality');
+  overall.select(tiers.indexOf(quality()));
+  card.querySelector('[data-quality]')?.appendChild(overall.el);
   for (const f of FX) {
     const tabs = makeTabs(['Off', 'Low', 'High'], (i) => setFxLevel(f.id, levels[i]), 'fight');
     tabs.el.setAttribute('aria-label', `${f.label} level`);
+    rows.set(f.id, tabs);
     tabs.select(levels.indexOf(fxLevel(f.id)));
     card.querySelector(`[data-fx-level="${f.id}"]`)?.appendChild(tabs.el);
   }
@@ -1693,7 +1711,7 @@ export function openSettings(): void {
       <div class="toggle" data-rm role="switch" tabindex="0"><span class="knob"></span></div></div>
     <div class="srow"><div class="ic">${ic('heli')}</div><div class="grow"><div class="t">Handling</div><div class="s">Easy stops and steadies for you</div></div>
       <div data-handling></div></div>
-    <div class="srow"><div class="ic">${ic('spark')}</div><div class="grow"><div class="t">Visual effects</div><div class="s">Detail vs. speed, per effect</div></div>
+    <div class="srow"><div class="ic">${ic('spark')}</div><div class="grow"><div class="t">Picture quality</div><div class="s">Overall level and each effect</div></div>
       <button class="btn ghost sm" data-fx aria-label="Open visual effects">${ic('chevron-right')}</button></div>
   </div>
   <div class="card" style="margin-top:12px;">

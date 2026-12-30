@@ -11,7 +11,7 @@
  * / pinch zoom; the heli is a moving marker and the cities read in their true orientation.
  */
 
-import { UI, R, makeCanvas } from '../ui/theme';
+import { UI, R as UI_R, makeCanvas } from '../ui/theme';
 import type { FireFieldView } from '../sim/FireSystem';
 import type { HudState, MapLabels } from './types';
 
@@ -67,7 +67,7 @@ export class Radar {
     this.labels = labels;
 
     const radar = makeCanvas(this.radarBase, this.radarBase, {
-      borderRadius: R.xl,
+      borderRadius: UI_R.xl,
       background: UI.panel,
       border: `1px solid ${UI.stroke}`,
       boxShadow: UI.shadow,
@@ -205,6 +205,7 @@ export class Radar {
     const size = this.radarExpanded ? this.radarMax : this.radarBase;
     this.canvas.width = Math.round(size * this.dpr);
     this.canvas.height = Math.round(size * this.dpr);
+    this.canvas.style.borderRadius = this.radarExpanded ? UI_R.xl : UI_R.round;
     this.canvas.style.width = `${size}px`;
     this.canvas.style.height = `${size}px`;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -431,7 +432,7 @@ export class Radar {
     const effReach = exp ? d * 4 : reach;
 
     ctx.save();
-    roundRectPath(ctx, 1, 1, d - 2, d - 2, 15);
+    roundRectPath(ctx, 1, 1, d - 2, d - 2, exp ? 15 : R);
     ctx.clip();
 
     // --- Satellite terrain backdrop: blit the baked world map through the SAME affine, so map + blips
@@ -482,7 +483,7 @@ export class Radar {
       ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.13)';
       ctx.lineWidth = 1;
-      for (const rr of [0.5, 1]) {
+      for (const rr of [0.5]) {
         ctx.beginPath();
         ctx.arc(R, R, reach * rr, 0, Math.PI * 2);
         ctx.stroke();
@@ -769,18 +770,20 @@ export class Radar {
     // Place names (A5) — drawn screen-UPRIGHT (the map under them is rotated, but text
     // must read level). Communities always; lake names only on the expanded radar (they'd
     // clutter the tight local view). A dark stroke keeps them legible over any terrain.
-    const placed: { x: number; y: number }[] = []; // de-collide: skip a label that overlaps an earlier one
+    const north = { x: R - (cos / (Math.hypot(cos, sin) || 1)) * (reach - 4), y: R - (sin / (Math.hypot(cos, sin) || 1)) * (reach - 4) };
+    const placed: { x: number; y: number }[] = exp ? [] : [north]; // de-collide: skip a label that overlaps an earlier one
     const drawLabel = (wx: number, wz: number, text: string, color: string, dy: number, size: number): void => {
       if (!text) return;
       const p = local(wx, wz);
       if (Math.hypot(p.x - R, p.y - R) > effReach - 6) return; // off-radar
       const ly = p.y + dy;
-      ctx.font = `600 ${size}px ${UI.font}`;
+      ctx.font = `600 ${size}px ${UI.fontRead}`;
       const half = ctx.measureText(text).width / 2;
       if (!exp) {
         // The little scope: only whole names, and never across the aircraft.
-        if (half > R - 8) return;
-        p.x = Math.min(d - 8 - half, Math.max(8 + half, p.x));
+        const chord = Math.sqrt(Math.max(0, (R - 5) ** 2 - (Math.abs(ly - R) + 5) ** 2)); // the round scope is narrower up here
+        if (half > chord) return;
+        p.x = Math.min(R + chord - half, Math.max(R - chord + half, p.x));
         if (Math.abs(ly - R) < 13 && Math.abs(p.x - R) < half + 8) return;
         if (placed.some((q) => Math.abs(ly - q.y) < 12)) return;
       }
@@ -842,23 +845,20 @@ export class Radar {
     }
     ctx.shadowBlur = 0;
 
-    // Rounded-square rim + north marker (expanded map is north-up → N pinned top; local scope tracks heading).
+    // Rim (round while flying, square when opened as a map) + north marker (expanded map is north-up → N pinned top; local scope tracks heading).
     ctx.strokeStyle = 'rgba(255,255,255,0.18)';
     ctx.lineWidth = 1;
-    roundRectPath(ctx, 1, 1, d - 2, d - 2, 15);
+    roundRectPath(ctx, 1, 1, d - 2, d - 2, exp ? 15 : R);
     ctx.stroke();
-    ctx.fillStyle = UI.accent;
-    ctx.font = '700 9px ' + UI.font;
+    ctx.fillStyle = UI.text;
+    ctx.font = '700 11px ' + UI.fontRead;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (exp) {
       ctx.fillText('N', R, 11);
       this.drawZoomButtons(ctx, d); // +/− zoom controls (also wheel + pinch)
     } else {
-      const nx = -cos; // local screen dir of north (0,−Z)
-      const ny = -sin;
-      const nlen = Math.hypot(nx, ny) || 1;
-      ctx.fillText('N', R + (nx / nlen) * (reach - 4), R + (ny / nlen) * (reach - 4));
+      ctx.fillText('N', north.x, north.y);
     }
     // (Wind moved to the top instrument strip's wind cell — no longer drawn on the radar.)
   }

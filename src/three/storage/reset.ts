@@ -1,4 +1,4 @@
-import { clearCampaign } from '../missions/progress';
+import { clearCampaign, retireStoredOldWins } from '../missions/progress';
 
 /**
  * One-time campaign-progress reset (the clean-slate switch).
@@ -25,12 +25,16 @@ const EPOCH_KEY = 'bmf.epoch';
 // at Once down. Because the linear unlock walks `index-1`, a returning pilot's stored ids would leave
 // a beaten mission re-locked (its new predecessor is an uncleared new id) — so wipe campaign progress
 // once and let everyone fly the eight in order.
-const DATA_EPOCH = 4; // bump to force a one-time campaign-progress reset for every player
+// Epoch 5: the missions of 2026-12 reused two ids from that campaign, so an old win on "hold-the-line" opened the new
+// mission 4 to pilots who had not cleared 2 or 3. Nothing is wiped: those two old wins move to ids of their own.
+const DATA_EPOCH = 5; // bump to force a one-time campaign-progress reset for every player
 
 export function resetStaleStorage(): void {
   try {
-    if (localStorage.getItem(EPOCH_KEY) === String(DATA_EPOCH)) return; // already on this epoch
-    clearCampaign(); // restructured campaign: wipe stale unlocks + scores; keep profile / cloud link
+    const seen = localStorage.getItem(EPOCH_KEY);
+    if (seen === String(DATA_EPOCH)) return; // already on this epoch
+    if (seen === '4') retireStoredOldWins();
+    else clearCampaign(); // restructured campaign: wipe stale unlocks + scores; keep profile / cloud link
     localStorage.setItem(EPOCH_KEY, String(DATA_EPOCH)); // stamp so the reset runs only once
   } catch {
     /* storage unavailable — nothing persisted, nothing to clear */

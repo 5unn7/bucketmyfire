@@ -276,9 +276,8 @@ export function creditsFooter(): HTMLElement {
 
   const body = div({ marginTop: '12px' });
   const credits: Array<[string, string]> = [
-    ['Bell UH-1 Iroquois (Huey)', 'helijah, Sketchfab Standard'],
-    ['Bell 212', 'Vahid Heidari, CC-BY-4.0'],
-    ['UH-60M Black Hawk (low poly)', 'Yi Tsung Lee, CC-BY-4.0'],
+    ['Bell 205A-1 and 212, adapted from Bell UH-1 Iroquois (Huey)', 'helijah, Sketchfab Standard'],
+    ['UH-60 Black Hawk, adapted from UH-60M Black Hawk low poly model', 'Yi Tsung Lee, CC-BY-4.0'],
     ['Ultimate 3D Animal Pack', 'WildMesh 3D, CC-BY-4.0'],
     ['British Columbia elevation', 'contains information licensed under the Open Government Licence - Canada; NOAA; USGS'],
     ['Rotor audio loop', 'Mixkit (no-attribution license)'],

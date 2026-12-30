@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { loadMapData } from './maps/loadMap';
+import { getRegion } from './maps/registry';
+import { LandCrew } from './render/landCrew';
 import { Game } from './Game';
 import { FramePacer } from './render/framePacer';
 import { FrameReadout } from './render/frameReadout';
 import { QualityTier } from './render/QualityTier';
+import { lowerQuality } from './render/quality';
 import { Composer } from './postfx/Composer';
 import { loadEnvironment, applyEnvironment } from './render/Environment';
 import { ENV, GRADE } from './config';
@@ -323,7 +326,9 @@ function bootMission(mission: MissionDef): void {
     signalFirstFrame();
     requestAnimationFrame(async () => {
       try {
-        await loadMapData(mission.map ?? params.get('region') ?? defaultProfile().mapId); // surveyed maps ship their ground as a file
+        const map = mission.map ?? params.get('region') ?? defaultProfile().mapId;
+        // Surveyed maps ship their ground as a file, and a background worker that builds it.
+        await Promise.all([loadMapData(map), getRegion(map).geo?.raster && LandCrew.early(mission.seed, { regionId: map, pins: mission.places, homeBase: mission.homeBase })]);
       } catch (err) {
         console.error('[bmf:map]', err);
         showFatalMessage(container, 'MAP DID NOT LOAD', 'The land data for this map could not be downloaded. Check your connection and reload the page.');
@@ -392,6 +397,7 @@ function buildAndRunMission(mission: MissionDef): Game {
     (e) => {
       e.preventDefault();
       renderer.setAnimationLoop(null);
+      lowerQuality('crash'); // come back with a lighter picture
       showFatalMessage(
         container,
         'Graphics paused',
@@ -445,12 +451,14 @@ function buildAndRunMission(mission: MissionDef): Game {
   // renderer, composer, window listeners, and the render loop below are created ONCE and reused, and
   // only the Game (scene graph + sims + HUD) is torn down and rebuilt. Every closure below reads
   // `game` from this scope, so a reassignment is picked up transparently on the next frame.
-  const tBoot = performance.now();
+  let tBoot = performance.now(); // restarted by switchMission: the loading grace below is per mission
   let game = buildGame(mission);
   let firstFrameLogged = false;
   let aroundLoaded = false; // the world waits, clock and all, behind the loading screen
+  let switching = false; // a RETRY/NEXT is being built
   let buildComplete = false; // deferred (lakes/rivers/roads) scene build — pumped a few ms/frame after first frame
-  if (params.has('qa')) console.log('[boot] Game constructed in', Math.round(performance.now() - tBoot), 'ms');
+  let tBuilt = performance.now(); // also restarted by switchMission: how long the land around you may hold the loader
+  if (params.has('qa')) console.log('[boot] Game constructed in', Math.round(tBuilt - tBoot), 'ms');
 
   // Bloom post-process (B3) — fire/sun glow, render path chosen by tier at load. Re-aimed at the
   // new scene/camera on each in-place switch via composer.setScene (see switchMission).
@@ -535,8 +543,9 @@ function buildAndRunMission(mission: MissionDef): Game {
     // throwing, stop the loop and show a tap-to-reload screen (mirrors the context-loss recovery).
     try {
       if (!aroundLoaded) {
-        aroundLoaded = game.loadAround(40) || performance.now() - tBoot > 12000; // never hold a slow phone for good
+        aroundLoaded = game.loadAround(40) || performance.now() - tBuilt > 9000; // never hold a slow phone for good
         if (!aroundLoaded) return;
+        hideLoading(); // a RETRY waits behind the loader; no-op otherwise
       }
       tier.sample(raw); // adaptive frame-time watchdog (scales DPR down under load, up under headroom)
       const t0 = performance.now();
@@ -599,36 +608,48 @@ function buildAndRunMission(mission: MissionDef): Game {
    *  its listeners + DOM overlays, frees its GPU resources), build the new one, re-aim the composer
    *  at its scene/camera, and rewrite the `?m=` deep link so a refresh resumes the right mission. This
    *  is the Phase-2 win — it removes a full bundle re-parse + renderer rebuild from every retry/advance. */
-  function switchMission(m: MissionDef): void {
-    // The new Game's constructor regenerates the World (terrain + forest) synchronously — a multi-
-    // second frame freeze with no static splash to hide it (this path never reloads). Show the
-    // ember-rise loader, then yield two frames so it actually paints before the heavy ctor blocks
-    // the thread; otherwise the overlay node is mounted but never composited before the stall.
-    showLoading();
+  function switchMission(m: MissionDef, brief: boolean): void {
+    if (switching) return; // a double tap must not build two games
+    switching = true;
+    // Every Game is built PAUSED and stays so until begin(), so each switch has to call it: from the briefing's
+    // Fly button on a new mission, by itself on a retry. A switch that never does leaves a frozen picture.
+    let built: Game | null = null;
+    let flyNow = !brief;
+    let dismissBriefing: () => void = () => {};
+    const start = (): void => {
+      flyNow = true;
+      if (!built || !aroundLoaded) showLoading(); // tapped before the land is in: the loop hides it again
+      built?.begin();
+      dismissBriefing();
+    };
+    if (brief) dismissBriefing = showBriefing(container, m, defaultProfile().name, start);
+    else showLoading();
+    // Two frames so the briefing or loader paints before the constructor blocks the thread.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         game.dispose();
-        game = buildGame(m);
+        game = built = buildGame(m);
         buildComplete = false; // the new Game has its own deferred queue to pump
+        aroundLoaded = false; // and its own land to load before the first frame
+        tBoot = tBuilt = performance.now();
         composer.setScene(game.scene, game.camera);
         applyEnvironment(game.scene, envTex); // re-point the cached env map at the freshly built scene
         const url = new URL(location.href);
         url.searchParams.delete('daily'); // a campaign switch never carries a stale ?daily
         url.searchParams.set('m', m.id);
         history.replaceState(null, '', url.toString());
-        // Hide once the new scene has composited at least one frame (the render loop draws it on the
-        // next tick after setScene), so the loader hands off to real pixels, not a black flash.
-        requestAnimationFrame(() => requestAnimationFrame(() => hideLoading()));
+        switching = false;
+        if (flyNow) game.begin();
       }),
     );
   }
 
   // Dev/QA hook (gated exactly like __game): drive an in-place mission switch headlessly, e.g.
-  // `window.__switchMission('after-burn')`, so the dispose→rebuild path can be exercised without
+  // `window.__switchMission('three-towns', true)` (true = with its briefing, as NEXT does), so the dispose→rebuild path can be exercised without
   // playing a mission to its end screen. Never present in a normal player's prod bundle.
   if (import.meta.env.DEV || params.has('qa')) {
-    (window as unknown as Record<string, unknown>).__switchMission = (id: string): void =>
-      switchMission(missionById(id) ?? mission);
+    (window as unknown as Record<string, unknown>).__switchMission = (id: string, brief = false): void =>
+      switchMission(missionById(id) ?? mission, brief);
   }
 
   /** End-banner + in-game buttons. RETRY and NEXT rebuild in place (instant — no reload); MENU still
@@ -662,9 +683,9 @@ function buildAndRunMission(mission: MissionDef): Game {
     return {
       hasNext: !!next,
       onNext: () => {
-        if (next) switchMission(next); // in-place advance — no reload
+        if (next) switchMission(next, true); // in-place advance, briefing first
       },
-      onRetry: () => switchMission(m), // in-place restart of the same mission
+      onRetry: () => switchMission(m, false), // in-place restart, straight back into flight
       onMenu: () => gotoCampaign(null), // drop ?m= (+ autostart) so the router lands on the home screen
       onLeaderboard: () => openLeaderboard(CAMPAIGN, m.id),
     };

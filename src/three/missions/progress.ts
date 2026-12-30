@@ -123,6 +123,30 @@ export function clearCampaign(): void {
   save({ completed: [], best: {}, completions: {}, purchasedHelis: [] });
 }
 
+/**
+ * Two of today's missions share an id with a mission from the first campaign (retired 2026-06): each is listed with
+ * the mission that comes before it today. A win on one without the other is from the old campaign.
+ */
+const REUSED_IDS: Record<string, string> = { 'hold-the-line': 'boots-on-the-ground', 'three-towns': 'light-the-line' };
+
+/**
+ * Move first-campaign wins off the reused ids, so they can't pass for wins today. They are renamed, not deleted:
+ * the points they earned and the count that opens helicopters stay with the pilot.
+ */
+export function retireOldWins(p: Progress): Progress {
+  const old = Object.keys(REUSED_IDS).filter((id) => p.completed.includes(id) && !p.completed.includes(REUSED_IDS[id]));
+  if (!old.length) return p;
+  const name = (id: string): string => (old.includes(id) ? `first-campaign:${id}` : id);
+  const rename = <T>(rec: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(rec).map(([id, v]) => [name(id), v]));
+  return { ...p, completed: p.completed.map(name), best: rename(p.best), completions: rename(p.completions) };
+}
+
+/** `retireOldWins` on this device's save. Run once (storage/reset.ts). */
+export function retireStoredOldWins(): void {
+  save(retireOldWins(load()));
+}
+
 /** The full progress snapshot (for cloud-save upload). Same shape `recordWin` maintains. */
 export function exportProgress(): Progress {
   return load();
@@ -137,13 +161,18 @@ export function exportProgress(): Progress {
  */
 export function importProgress(incoming: Partial<Progress>): void {
   const cur = load();
-  const inCompleted = Array.isArray(incoming.completed) ? incoming.completed : [];
-  const inBest = incoming.best && typeof incoming.best === 'object' ? incoming.best : {};
-  const inCompletions = incoming.completions && typeof incoming.completions === 'object' ? incoming.completions : {};
+  // An old cloud save still carries first-campaign wins under ids that mean other missions now.
+  const inc = retireOldWins({
+    completed: Array.isArray(incoming.completed) ? incoming.completed.filter((id) => typeof id === 'string') : [],
+    best: incoming.best && typeof incoming.best === 'object' ? incoming.best : {},
+    completions: incoming.completions && typeof incoming.completions === 'object' ? incoming.completions : {},
+    purchasedHelis: [],
+  });
+  const { completed: inCompleted, best: inBest, completions: inCompletions } = inc;
   const inPurchased = Array.isArray(incoming.purchasedHelis) ? incoming.purchasedHelis : [];
 
   const out: Progress = {
-    completed: Array.from(new Set([...cur.completed, ...inCompleted.filter((id) => typeof id === 'string')])),
+    completed: Array.from(new Set([...cur.completed, ...inCompleted])),
     best: { ...cur.best },
     completions: { ...cur.completions },
     // Heli purchases are additive (union): a cloud restore can only ever ADD unlocks, never revoke a
@@ -167,12 +196,10 @@ export function importProgress(incoming: Partial<Progress>): void {
   save(out);
 }
 
-/** Linear unlock: the first mission, or any whose predecessor (by index) has been completed. */
+/** Linear unlock: a mission opens once every mission before it has been completed. */
 export function isUnlocked(def: MissionDef, catalog: MissionDef[]): boolean {
-  if (def.index <= 0) return true;
-  const prev = catalog.find((m) => m.index === def.index - 1);
-  if (!prev) return true;
-  return load().completed.includes(prev.id);
+  const { completed } = load();
+  return catalog.every((m) => m.index >= def.index || completed.includes(m.id));
 }
 
 export function bestScore(id: string): number | null {

@@ -286,7 +286,7 @@ export class CrashScene {
 function meshesOf(root: THREE.Object3D, except?: THREE.Object3D): THREE.Mesh[] {
   const out: THREE.Mesh[] = [];
   const walk = (o: THREE.Object3D): void => {
-    if (o === except) return;
+    if (o === except || o.userData.ghost) return;
     if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).geometry.getAttribute('position')) out.push(o as THREE.Mesh);
     o.children.forEach(walk);
   };

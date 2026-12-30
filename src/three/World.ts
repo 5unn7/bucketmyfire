@@ -398,6 +398,8 @@ export class World {
         trees: (x, z) => this.raster!.trees(x, z),
         wetland: (x, z) => this.raster!.wetland(x, z),
         built: (x, z) => this.raster!.built(x, z),
+        steep: (x, z) => this.raster!.steepness(x, z),
+        talus: (x, z) => this.slopeAbove(x, z),
         open: (x, z) => this.prairieAt(x, z),
       },
     );
@@ -499,6 +501,17 @@ export class World {
     let top = 0;
     for (const d of MOUNTAIN.shadeSteps) top = Math.max(top, (this.raster.rough(x + (ux / len) * d, z + (uz / len) * d) - y) / d);
     return top;
+  }
+
+  /** How steep the ground is a little way uphill of here (baked maps). */
+  private slopeAbove(x: number, z: number): number {
+    const r = this.raster!;
+    const gx = r.rough(x + 16, z) - r.rough(x - 16, z);
+    const gz = r.rough(x, z + 16) - r.rough(x, z - 16);
+    const len = Math.hypot(gx, gz);
+    if (len < 1e-3) return 0;
+    const [ux, uz] = [gx / len, gz / len];
+    return (r.rough(x + ux * 105, z + uz * 105) - r.rough(x + ux * 40, z + uz * 40)) / 65;
   }
 
   /** 0 in the northern forest, 1 on the open southern prairie (0 everywhere on maps without one). */

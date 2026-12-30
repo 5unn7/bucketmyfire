@@ -44,13 +44,13 @@ export interface HelicopterMesh {
   group: THREE.Group; // the whole aircraft
   rotor: THREE.Object3D; // MAIN rotor — caller spins this about its local Y each frame
   tailRotor: THREE.Object3D; // tail rotor — caller spins this about its local X each frame
-  /** Visual roll sign (+1 normal, −1 for a chirality-MIRRORED glTF whose left/right is flipped, so the
-   *  shared flight `bank` would roll it backwards). Game multiplies `bank` by this when posing. Set by
-   *  swapInModel once the real model is in; stays +1 for the procedural Bell 205 fallback. */
-  bankSign: number;
+  /** Main and tail rotor speed, 0..1: fades the blades into a blur. Set once the real model is in. */
+  setRpm?: (rpm: number) => void;
+  /** Where the exhaust leaves the engine: [toward the nose, up]. */
+  exhaust?: readonly [number, number];
 }
 
-export function createHelicopter(heliId?: string, sheen?: Sheen): HelicopterMesh {
+export function createHelicopter(heliId?: string, sheen?: Sheen, sheetSize?: number): HelicopterMesh {
   const group = new THREE.Group();
   group.name = 'helicopter';
 
@@ -285,11 +285,11 @@ export function createHelicopter(heliId?: string, sheen?: Sheen): HelicopterMesh
   navGreen.position.set(-1.1, 1.55, 1.18);
   group.add(navGreen);
 
-  const heli: HelicopterMesh = { group, rotor, tailRotor, bankSign: 1 };
+  const heli: HelicopterMesh = { group, rotor, tailRotor };
   // Try to swap in the selected downloaded glTF behind this same contract; the
   // procedural model above stays visible as the instant fallback if the load fails
   // (or if the chosen heli has no model — it falls back to the hero Bell 205A-1).
-  swapInModel(heli, heliId, undefined, sheen);
+  swapInModel(heli, heliId, undefined, sheen, sheetSize);
   return heli;
 }
 

@@ -29,8 +29,6 @@ const VARS = `.bmf-hud{
   --pod: clamp(26px, 6.4vw, 38px);            /* instrument-cell scale; icon + number derive from it */
   --pod-ic: calc(var(--pod) * 0.46);
   --pod-fs: calc(var(--pod) * 0.52);
-  --tape-scale: 0.82;                          /* flight-tape CSS scale (backing store stays crisp) */
-  --tape-gap: clamp(50px, 9vw, 84px);          /* px from screen centre to each tape's inner edge */
   --stick: clamp(116px, 33vw, 140px);          /* joystick DISH diameter (pointer math reads it live) */
   --drop: clamp(86px, 25vw, 104px);            /* DROP hero diameter */
   --detach: clamp(46px, 13vw, 56px);           /* RELEASE-bucket button */
@@ -38,12 +36,12 @@ const VARS = `.bmf-hud{
   --coll-h: clamp(122px, 32vw, 156px);         /* collective slider HEIGHT — the lever's vertical travel */
   --help: clamp(22px, 5vw, 27px);               /* "?" help — the smallest detail in the cockpit (under the radar) */
   --comms-max: min(520px, 92vw);               /* advisory / comms bar max width */
-  --dispatch-w: min(190px, 60vw);              /* DISPATCH / objective panel width cap in the left column */
+  --dispatch-w: min(236px, 60vw);              /* DISPATCH / objective panel width cap in the left column */
 }`;
 
 const CSS = `
 /* Both overlay roots: a click-through layer carrying the cockpit type + tokens. */
-.bmf-hud{ font-family:var(--font); color:var(--text); -webkit-tap-highlight-color:transparent;
+.bmf-hud{ font-family:var(--font-read); color:var(--text); -webkit-tap-highlight-color:transparent;
   -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
 .bmf-hud *{ box-sizing:border-box; }
 
@@ -68,20 +66,19 @@ const CSS = `
 
 /* ===== Instrument strip — one frosted pill of bezelled chambers. flex-wrap is the graceful fallback if a
    runtime readout widens it (a named threatened town); clamp() keeps it one row on phones ≥360px. ===== */
-.bmf-hud .strip{ display:flex; flex-flow:row wrap; align-items:stretch; padding:0; border-radius:var(--r-md);
-  max-width:100%; background:var(--panel); border:1px solid var(--stroke); box-shadow:var(--shadow);
+.bmf-hud .topbar{ display:flex; flex-flow:row wrap; align-items:center; gap:8px; max-width:100%; }
+.bmf-hud .strip, .bmf-hud .menu-cell, .bmf-hud .purse{ min-height:calc(var(--pod) * 1.1); border-radius:var(--r-md); background:var(--panel); }
+.bmf-hud .strip{ display:flex; flex-flow:row wrap; align-items:center; padding:0 calc(var(--pod) * 0.12); max-width:100%;
   backdrop-filter:var(--blur); -webkit-backdrop-filter:var(--blur); }
-
-/* Bezelled CHAMBER — a recessed well grouping gauge pods (AIRCRAFT / FIRE / WIND). */
-.bmf-hud .chamber{ display:flex; flex-direction:row; align-items:stretch; margin:3px; overflow:hidden;
-  background:var(--bezel); border:1px solid var(--hair); border-radius:var(--r-sm); }
+.bmf-hud .chamber{ display:contents; }
+.bmf-hud .purse{ display:flex; align-items:center; padding:0 calc(var(--pod) * 0.34); font-size:var(--pod-fs); font-weight:var(--fw-bold);
+  color:var(--menu); font-variant-numeric:tabular-nums; }
+.bmf-hud .purse:empty{ display:none; }
 
 /* One gauge POD — a stroked icon + a bold numeric readout. The hairline divider lives on the cell's left
    edge; the chamber edge separates the first cell, so the leading pod drops its divider (was a JS write). */
 .bmf-hud .pod{ position:relative; display:flex; align-items:center; line-height:1;
-  gap:calc(var(--pod) * 0.16); padding:calc(var(--pod) * 0.21) calc(var(--pod) * 0.28);
-  box-shadow:inset 1px 0 0 var(--stroke); }
-.bmf-hud .chamber > .pod:first-child{ box-shadow:none; }
+  gap:calc(var(--pod) * 0.16); padding:calc(var(--pod) * 0.21) calc(var(--pod) * 0.24); }
 .bmf-hud .pod[hidden]{ display:none; }
 .bmf-hud .pod .icon{ flex:0 0 auto; display:flex; align-items:center; justify-content:center; }
 .bmf-hud .pod .icon svg{ width:var(--pod-ic); height:var(--pod-ic); display:block; }
@@ -92,9 +89,9 @@ const CSS = `
 .bmf-hud .pod.fire .num{ font-size:calc(var(--pod-fs) * 1.28); font-weight:var(--fw-heavy); }
 
 /* The ☰ menu control styled as the strip's leading cell (campaign only). */
-.bmf-hud .menu-cell{ display:flex; align-items:center; justify-content:center; line-height:1; cursor:pointer;
-  pointer-events:auto; color:var(--dim); padding:calc(var(--pod) * 0.21) calc(var(--pod) * 0.3);
-  font-size:calc(var(--pod) * 0.5); transition:color .15s ease; }
+.bmf-hud .menu-cell{ display:flex; align-items:center; justify-content:center; min-width:calc(var(--pod) * 1.1); cursor:pointer;
+  pointer-events:auto; color:var(--text); transition:color .15s ease; }
+.bmf-hud .menu-cell svg{ width:calc(var(--pod) * 0.56); height:calc(var(--pod) * 0.56); }
 .bmf-hud .menu-cell:hover{ color:var(--accent); }
 
 /* The thin animated base fill bar on the resource pods (airframe / fuel / threat / crew). */
@@ -113,6 +110,11 @@ const CSS = `
   padding:7px 11px 8px; border-radius:var(--r-md); background:var(--panel); border:1px solid var(--stroke);
   box-shadow:var(--shadow); backdrop-filter:var(--blur); -webkit-backdrop-filter:var(--blur); }
 .bmf-hud .dispatch.slim{ min-width:0; }
+.bmf-hud .dispatch.job{ padding:9px 12px 10px; border:0; box-shadow:none; }
+.bmf-hud .dispatch.job .head{ display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+.bmf-hud .dispatch.job .head button{ flex:0 0 auto; margin:-4px -5px 0 0; }
+.bmf-hud .btn{ font-family:var(--font-read); letter-spacing:0; text-transform:none; }
+.bmf-hud .dispatch.job .far{ margin-top:6px; font-size:var(--fs-title); font-weight:var(--fw-semibold); font-variant-numeric:tabular-nums; white-space:pre; }
 .bmf-hud .dispatch.show, .bmf-hud .crew-bar.show{ display:block; }
 
 /* ===== Caution annunciator — a persistent amber "heads up" under the strip. It pops EXPANDED (icon +
@@ -132,19 +134,28 @@ const CSS = `
 
 /* ===== Comms / advisory bar (hud/MessageBar.ts) — one frosted pill; colour + edge are state-driven in JS. ===== */
 .bmf-hud .comms{ display:none; align-items:baseline; gap:8px; max-width:var(--comms-max); padding:6px 14px;
-  border-radius:var(--r-pill); text-align:left; opacity:0; pointer-events:none;
-  background:var(--panel); border:1px solid var(--stroke); border-left:2px solid var(--accent);
-  box-shadow:var(--shadow); backdrop-filter:var(--blur); -webkit-backdrop-filter:var(--blur);
+  border-radius:var(--r-md); text-align:left; opacity:0; pointer-events:none;
+  background:var(--panel); backdrop-filter:var(--blur); -webkit-backdrop-filter:var(--blur);
   transition:opacity .35s ease; }
 .bmf-hud .comms .tag{ flex:0 0 auto; font-size:var(--fs-micro); font-weight:var(--fw-bold); letter-spacing:1.4px; color:var(--accent); }
 .bmf-hud .comms .body{ font-size:var(--fs-sm); font-weight:var(--fw-medium); line-height:1.3; color:var(--instrument); }
 @media (prefers-reduced-motion:reduce){ .bmf-hud .comms{ transition:none; } }
 
-/* ===== Flight tapes — fixed-size canvases flanking the heli, placed + scaled purely by CSS vars. ===== */
-.bmf-hud .tape{ position:absolute; top:52%; transform:translateY(-50%) scale(var(--tape-scale)); }
-.bmf-hud .tape.spd{ left:calc(50% - var(--tape-gap) - 78px); transform-origin:right center; }
-.bmf-hud .tape.alt{ left:calc(50% + var(--tape-gap)); transform-origin:left center; }
-@media (min-width:740px){ .bmf-hud{ --tape-scale:1; } }
+/* ===== Speed and height — big plain numbers standing beside the controls, straight on the world. The centre of the picture
+   belongs to the aircraft. Upright phones have no room beside the controls, so there the numbers stand above them. ===== */
+.bmf-hud .readout{ position:absolute; bottom:0; white-space:nowrap; pointer-events:none; line-height:1; color:var(--text);
+  text-shadow:var(--text-on-world); font-variant-numeric:tabular-nums; }
+.bmf-hud .readout.spd{ left:calc(100% + 16px); }
+.bmf-hud .readout.alt{ right:calc(100% + 16px); text-align:right; }
+.bmf-hud .readout .n{ font-size:clamp(26px, 7.2vmin, 38px); font-weight:var(--fw-semibold); letter-spacing:-0.02em; }
+.bmf-hud .readout .u{ margin-left:4px; font-size:var(--fs-sm); font-weight:var(--fw-medium); }
+.bmf-hud .readout .s{ margin-top:5px; font-size:var(--fs-sm); font-weight:var(--fw-medium); }
+@media (max-width:600px){
+  .bmf-hud .readout{ bottom:calc(100% + 12px); }
+  .bmf-hud .readout.alt{ bottom:calc(var(--stick) + 12px); }
+  .bmf-hud .readout.spd{ left:2px; }
+  .bmf-hud .readout.alt{ right:2px; }
+}
 
 /* SMALL PHONES — the cockpit eats too much of a little screen, so tighten the fluid sizing curve and
    trim the HUD type a notch to hand more pixels back to the flight view. Keyed on a NARROW PORTRAIT
@@ -154,9 +165,7 @@ const CSS = `
 @media (max-width:380px), (max-height:400px){
   .bmf-hud{
     --pod: clamp(21px, 5.6vw, 30px);            /* smaller gauge cells → smaller derived icon + number */
-    --tape-scale: 0.66;                          /* flight tapes pulled in */
-    --tape-gap: clamp(38px, 8vw, 70px);          /* tapes hug centre → more screen-edge room */
-    --stick: clamp(96px, 30vw, 132px);
+        --stick: clamp(96px, 30vw, 132px);
     --drop: clamp(70px, 22vw, 96px);
     --coll: clamp(44px, 12vw, 56px);
     --coll-h: clamp(104px, 27vw, 132px);         /* shorter lever on small/short screens (still ≥ comfy travel) */
@@ -167,9 +176,9 @@ const CSS = `
   }
 }
 
-/* A phone on its side: the tapes stand clear of the aircraft, and the controls take less of the picture. */
+/* A phone on its side: the controls take less of the picture. */
 @media (max-height:480px) and (orientation:landscape){
-  .bmf-hud{ --tape-gap: clamp(92px, 15vw, 150px); --tape-scale: 0.66; --stick: clamp(96px, 27vh, 116px); --drop: clamp(72px, 21vh, 86px); }
+  .bmf-hud{ --stick: clamp(96px, 27vh, 116px); --drop: clamp(72px, 21vh, 86px); }
 }
 
 /* Blurring the live 3D picture behind every panel costs a phone's graphics chip more than all the panels together. */
@@ -188,7 +197,6 @@ const CSS = `
 .bmf-hud .stick{ width:var(--stick); height:var(--stick); }
 .bmf-hud .stick-thumb{ width:calc(var(--stick) * 0.46); height:calc(var(--stick) * 0.46);
   margin-left:calc(var(--stick) * -0.23); margin-top:calc(var(--stick) * -0.23); }
-.bmf-hud .stick-tick{ transform-origin:1px calc(var(--stick) / 2 - 6px); }
 .bmf-hud .drop{ width:var(--drop); height:var(--drop); }
 .bmf-hud .drop .drop-label{ font-size:calc(var(--drop) * 0.18); }
 .bmf-hud .drop .drop-pct{ font-size:calc(var(--drop) * 0.15); }
