@@ -1,8 +1,10 @@
 Baked map ground - bucketmyfire
 ===============================
 
-saskatchewan.bin is made by scripts/geo/bake-province.ts from this project's own map data
-(src/three/maps/saskatchewan/region.ts) and a fixed random seed. It contains no third-party data.
+saskatchewan.bin is made by scripts/geo/bake-saskatchewan.ts, which reshapes public map data into a smaller province:
+  - Elevation: Terrain Tiles on AWS, with the same source credits as British Columbia below.
+  - Lakes and rivers: Natural Earth (https://www.naturalearthdata.com/), public domain.
+Towns and highways are placed from src/three/maps/saskatchewan/region.ts; streets, houses and small lakes are made up.
 
 british-columbia.bin is made by scripts/geo/bake-bc.ts, which reshapes public map data into a smaller province
 and grows the mountains, rivers and towns from it. Sources:

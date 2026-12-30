@@ -1,1 +1,0 @@
-import{ct as o,cu as a}from"./frontShell-D1YES3EH.js";const e="bmf.epoch",r=5;function n(){try{const t=localStorage.getItem(e);if(t===String(r))return;t==="4"?o():a(),localStorage.setItem(e,String(r))}catch{}}export{n as r};

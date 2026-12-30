@@ -1,4 +1,4 @@
-import{a as h,i as m,b as d,c as v,d as b,e as g,D as u,s as y,w as x,h as w,j as $,v as k,q as r,l as z,t as F}from"./frontShell-D1YES3EH.js";import{e as S,E as o}from"./events-BrrP32P7.js";const l=S(new URLSearchParams(location.search).get("ev"));l?(h(),m(),d(),v(),b(),g(),T(),C(l)):location.replace("/fireline/");function C(t){const a=document.getElementById("game");if(!a)return;document.title=`${t.year}: ${t.title} · The Fireline · Bucket My Fire`;const e=document.createElement("div");e.className="bmf-app front",e.innerHTML=u+E(t),a.innerHTML="",a.appendChild(e),document.getElementById("fd-boot")?.remove(),y(e,13),x(e)}function j(t){const a=o.findIndex(e=>e.id===t.id);return{prev:o[a-1],next:o[a+1]}}function f(t,a){const e=a==="prev"?"←":"→",s=a==="prev"?"Earlier":"Next";return`
+import{a as h,i as m,b as d,c as v,d as b,e as g,D as u,s as y,w as x,f as w,g as $,j as k,k as r,h as z,t as F}from"./frontShell--zWZv6v6.js";import{e as C,E as o}from"./events-BrrP32P7.js";const l=C(new URLSearchParams(location.search).get("ev"));l?(h(),m(),d(),v(),b(),g(),T(),S(l)):location.replace("/fireline/");function S(t){const a=document.getElementById("game");if(!a)return;document.title=`${t.year}: ${t.title} · The Fireline · Bucket My Fire`;const e=document.createElement("div");e.className="bmf-app front",e.innerHTML=u+E(t),a.innerHTML="",a.appendChild(e),document.getElementById("fd-boot")?.remove(),y(e,13),x(e)}function j(t){const a=o.findIndex(e=>e.id===t.id);return{prev:o[a-1],next:o[a+1]}}function f(t,a){const e=a==="prev"?"←":"→",s=a==="prev"?"Earlier":"Next";return`
     <a class="hst-nav ${a}" href="/fireline/story/?ev=${t.id}">
       <span class="hst-nav-k">${s} ${e}</span>
       <span class="hst-nav-y">${t.year}</span>
@@ -46,7 +46,7 @@ ${$("halloffame")}
       <h2 class="hst-flywith-h">Now fly with them.</h2>
       <p class="hst-flywith-sub">Take the controls over the same country they fought for.</p>
     </div>
-    <a class="btn primary hst-flywith-go" href="/open-skies/">Fly Open Skies →</a>
+    <a class="btn primary hst-flywith-go" href="/campaign/">Pick a map →</a>
   </section>
 
   <nav class="hst-navrow" aria-label="More moments">
