@@ -2285,7 +2285,7 @@ export const ROAM = {
     roofPer: 5, // ...and more for every unit of height
     roofLevel: 40, // roofs lower than this above the street are just roofs
     peakLevel: 720, // a landing counts as a summit above here
-    hillLevel: 120, // and on a map with no mountains
+    hillLevel: 100, // and on a map with no mountains
     peakReach: 110, // nothing higher within this
     comboSec: 5, // the pot is banked after this long without a stunt
     comboMax: 5,

@@ -48,10 +48,10 @@ a bucket that swings and lags) — all holding 60fps on mobile browsers.
 > `docs/FRONT-DOOR-PLAN.md` / `docs/CONTENT-STRATEGY.md` / `docs/livefire-honest-window-design.md`
 > plans.
 
-> **The game is the open-world "Living Province."** The main mode (beside eight short missions, `?m=<id>`): an endless fight where dispatch
-> calls emerge over a climbing fire-weather curve and you hold the province's towns. It runs as
-> **Open Skies** (`?ffa`, shared daily-seed map, ghost pilots, live board), the **Living Province**
-> (`?province`, the same shared fight with a dispatch director + onboarding arc), or a private
+> **The game is open world.** Free roam (`?roam`, "Free roam" below) over British Columbia or Saskatchewan, with radio jobs coming in as you fly, is
+> how both maps are played. The eight missions were removed (Sunny, 2026-12-30). Beside it sits the shared shift, an endless fight where dispatch
+> calls emerge over a climbing fire-weather curve and you hold the province's towns: **Open Skies** (`?ffa`, shared daily-seed map, ghost pilots,
+> live board), the **Living Province** (`?province`, the same with a dispatch director + onboarding arc), or a private
 > **Solo** round (`?solo=1`). See "The Living Province" below.
 
 > **This IS a git repo now** (`main` branch), and **every push to `main` auto-deploys** to
@@ -75,7 +75,7 @@ npm run dev        # Vite dev server on :5173, exposed on LAN (test on a real ph
 npm run build      # tsc --noEmit type-gate, then vite build → dist/ (multi-page static site)
 npm run typecheck  # tsc --noEmit only
 npm run preview    # serve the production build locally
-npm run verify:campaign  # esbuild-bundle the pure sims → Node; prove every mission is completable
+npm run verify:sims  # esbuild-bundle the pure sims → Node: fire grid, dousing, generated scenarios winnable, old saves kept
 npm run verify     # full pure-Node gate suite (see the list below — 14 gates now)
 npm run verify:all # the above + verify:render (the only headless gate; catches broken shaders)
 npm run build:legal      # regenerate public/privacy.html + public/terms.html
@@ -98,19 +98,19 @@ Three escalating levels (use the cheapest that catches your bug class):
 
 1. **`npm run build`** — type gate only. It will happily ship a broken GLSL shader.
 2. **Pure-sim Node assertions** — `sim/*.ts` are engine-agnostic, so bundle them with esbuild and
-   assert the numbers in Node (no browser). `npm run verify:campaign` is the worked example
-   (`scripts/verify-campaign.ts`): it runs a deterministic "perfect player" through every mission.
+   assert the numbers in Node (no browser). `npm run verify:sims` is the worked example
+   (`scripts/verify-sims.ts`): it runs a deterministic "perfect player" through generated scenarios.
    Best for flight/bucket/fire/fuel/crew logic and determinism from `WORLD3D.seed`.
 3. **Live headless** — the only way to catch shader-compile errors (they pass the build). `main.ts`
    hangs a debug handle on `window.__game`, but it's now **gated**: present only when
    `import.meta.env.DEV || ?qa`. So `npm run dev` exposes it always; a `vite preview`/prod build
    needs **`?qa`** on the URL. `__game.debug` is read-only state (`x,y,z,agl,floor,bucketY,water,
    firesLeft,burnedOut,lakes,fires[]`); `__game.fireSystem.igniteAt(...)` and
-   `__game.heliSim.position` (teleport) drive it. URL router: `?autostart`, `?m=<missionId>`.
+   `__game.heliSim.position` (teleport) drive it. URL router: `?autostart`, `?roam=1&region=<id>`.
    `scripts/shot.mjs` is a full screenshot example. The **`bmf-verify`** skill documents the
    "MCP Playwright browser is locked" workaround (vite preview + temp `playwright-core`).
 
-The full pure-Node gate is **`npm run verify`** — now **14** gates: roam · livecount · campaign · crash · voice ·
+The full pure-Node gate is **`npm run verify`** — now **14** gates: roam · livecount · sims · crash · voice ·
 feel · world · area · coach · **province** · **livefire** · ui · **contrast** · tokens.
 **`npm run verify:all`** adds the headless render/shader smoke (`verify:render`). All are wired
 into `deploy.yml`, so a red gate blocks the deploy. New since the old list:
@@ -174,7 +174,7 @@ main.ts (renderer + loop + QualityTier + Composer + campaign router)
   └─ Game.ts (scene graph + per-frame "draw + rules")
        ├─ World.ts ........... heightfield: single source of ground/water truth (rectangular, province-masked)
        ├─ world/ ............. generation: noise, biomes, placement, minimap, names
-       ├─ maps/ ............. per-region SOURCE OF TRUTH (data): region geo/terrain/missions/card + registry
+       ├─ maps/ ............. per-region SOURCE OF TRUTH (data): region geo/terrain/card + registry
        ├─ sim/ ............... engine-agnostic physics (numbers only, no Three scene/DOM)
        │    ├─ HelicopterSim   momentum flight integrator (the core "feel")
        │    ├─ BucketSim       spring-damped slung-bucket pendulum
@@ -192,7 +192,7 @@ main.ts (renderer + loop + QualityTier + Composer + campaign router)
        ├─ lighting/ .......... pooled hero fire point-lights (no recompiles)
        ├─ render/ ............ FrameContext (shared uniforms) + QualityTier + FireFieldTexture
        ├─ province/ .......... the GAME MODE: open-world dispatch (buildProvince · ProvinceMode · DispatchDirector · career · OnboardingScript)
-       ├─ missions/ .......... scenario plumbing (types/scenario/runtime/director) + freeforall + factory/ + oracle; catalog assembles the 8 Saskatchewan missions
+       ├─ missions/ .......... scenario plumbing (types/scenario/runtime/director) + freeforall + factory/ + oracle
        ├─ livefire/ .......... CIFFC+CWFIS real-data layer (client/normalize/fields) + the Leaflet FireMap (shared with the front door)
        ├─ leaderboard/ ....... env-gated Supabase client (plain fetch) + cloudSave; Open Skies adds a realtime shared lobby
        ├─ ui/ ................ HUD, site panels (settings, fire map), onboarding/coach, leaderboard, profile/picker
@@ -228,7 +228,7 @@ a hump. World generation is **deterministic from `WORLD3D.seed`** via a mulberry
 
 **The world is RECTANGULAR + true-shape now** (the maps-foundation slices). `World` carries
 `sizeX`/`sizeZ` (≠ on a true-shape map; `size` = the bounding square for square-grid consumers). A region
-whose geo declares `fit:'bounds'` (currently **Saskatchewan**, ~1029×1996u) is masked to the real province
+whose geo declares `fit:'bounds'` (Saskatchewan and British Columbia) is masked to the real province
 outline: `groundHeightAt`/`flightFloorAt` fall off to `MAPGEO.offProvinceLevel` across `MAPGEO.outlineBlendBand`
 straddling the projected outline, so the visible land edge traces the trapezoid (beyond = off-province
 lowland + fog, no ocean, no hard wall). Additive read-only queries (the locked API is unchanged): `isInProvince(x,z,margin?)`,
@@ -240,15 +240,18 @@ gated on `fit==='bounds'`). Engine-decided SIZE: a bounds map's extent = its rea
 
 A map is a self-contained `src/three/maps/<region>/` module (`region` geo/anchors/lakes/names, optional
 `terrain` profile + `card`), resolved through `maps/registry.ts`
-(`getMap`/`getRegion`/`getTerrainProfile`/`mapCards`/`allMissions`/`missionById`). `World(seed, {regionId, …})`
+(`getMap`/`getRegion`/`getTerrainProfile`/`mapCards`). `World(seed, {regionId, …})`
 grows the chosen region. **Four regions ship now:** `saskatchewan` (the primary, true-shape `fit:'bounds'`
 playfield, baked: see below), plus `british-columbia`, `alberta`, and `ontario` (geography fleshed
 out to varying depth). **The old `world/regions.ts` + `world/terrainProfile.ts` + `world/maps/saskatchewan-true.ts`
 are DELETED** — do not reference them; add a map under `maps/`, not to those. See the `bmf-map` skill.
 
-**Saskatchewan is 10 km from north to south at the helicopter's own scale** (`geo.mapKm`, ~4261×8269 u, 1u = 1.21 m): real outline, lakes,
-rivers, towns and highways, shortened distances, everything between made up. Its ground is laid out ahead of time by
-`scripts/geo/bake-province.ts` from `region.ts`: after editing either, run `npm run bake:saskatchewan` and `npm run verify:world -- --update`.
+**Saskatchewan is 27 km from north to south at the helicopter's own scale** (`geo.mapKm: 27`, 1:45 like BC, 24 u cells): real outline, elevation,
+big lakes, rivers, towns and highways; small lakes, streets and houses are made up. `scripts/geo/bake-saskatchewan.ts` lays it out from `region.ts` and the
+public data in `scripts/geo/publicData.ts`: after editing either, run `npm run bake:saskatchewan` and `npm run verify:world -- --update` (`PREVIEW=<file>.png` draws it). It prints a
+MOVE hint for any town standing in water. `scripts/geo/grid.ts` (erosion, distance fields) and `settle.ts` are shared with the BC bake, whose output must stay byte-identical.
+Every river lies at level 0 and heights are above local drainage. The plains must stay close to flat (`calm`) and only the Cypress Hills keep full height: squeezed 1:45, anything
+else reads as mountains. A map file holds at most 254 waters, so small lakes share pooled levels.
 The seed no longer moves its lakes or towns, only fires and fine detail. Node scripts that build a `World` must `import './nodeMaps'` first.
 
 That file, `public/maps/saskatchewan.bin`, is fetched by `maps/loadMap.ts` before `new World()` and read through `maps/groundRaster.ts` behind
@@ -260,11 +263,11 @@ Land, roads and trees are worked out by a background worker (`render/landWorker.
 game only places the finished arrays (`place`). So anything deciding ground colour, road shape or tree cover (`groundColour`, `biomes`, `streamedRoads`, `world/forest.ts`) must stay a pure function of `World` and `config`:
 no DOM, scene or `fxLevel`. Without a worker (`?nocrew`, or a browser that refuses) tiles are made between frames as before. `MOUNTAIN.forest*` sets how thick and far BC's forest is; slow devices draw it less far (`forestEase`).
 
-**British Columbia is the free-roam map** (`geo.mapKm: 36`, ~29768×27757 u, 32 u cells, same file size as Saskatchewan). `scripts/geo/bake-bc.ts`
+**British Columbia** (`geo.mapKm: 36`, ~29768×27757 u, 32 u cells, same file size as Saskatchewan). `scripts/geo/bake-bc.ts`
 (`npm run bake:british-columbia`) downloads public elevation and coast data once (`scripts/geo/publicData.ts`, credited in `public/maps/ATTRIBUTION.txt`),
 squeezes it 1:45 across and about 1:1.8 up, and erodes the mountains between real drainage lines; towns, streets and roads come from
-`scripts/geo/settle.ts`, shared with the Saskatchewan bake. A raster map with snow counts as mountains (`Game.mountains`, `MOUNTAIN` in `config.ts`):
-a far-ridge ring, height haze (`render/mountainAir.ts`), a fixed ceiling, and slopes you can hit (`HelicopterSim.terrainRise`).
+`scripts/geo/settle.ts`, shared with the Saskatchewan bake. Every baked map gets the long view (`Game.wide`, `MOUNTAIN` in `config.ts`):
+land drawn to the horizon, height haze (`render/mountainAir.ts`), a fixed ceiling, and slopes you can hit (`HelicopterSim.terrainRise`). Snow, crags and the lower camera are for maps with a treeline (`World.hasSnow`).
 A fire field above `FIRE3D.surveyAtLoad` cells reads its ground as fire arrives; never loop over all of `heat`, walk `liveLo`/`liveHi`.
 
 **Vancouver is inside the BC map** (`region.geo.city`, a 6.8 km square at true size; everything else there is 1:45). `World.placer` parts the map along a line down
@@ -294,7 +297,7 @@ fuselage swings after the disc (`pitch`/`bank`). The tail is a spring on the tur
 banking (`lateral`: the nose follows the bank round; in a hover the same stick slides sideways), pedals (`turn`) are for hovers and fine aim. Descents gain speed, climbs cost it; a slow descent settles on the ground cushion; `Game.feelAir`
 feeds it rough air, rising air over fires and the swinging bucket. **Easy / Real** (`handling.ts`, `HANDLING` in config;
 Settings and the in-flight "?" panel) changes how much the craft helps, live. `verify:feel` holds the character
-(leans first, takes seconds to build, stops, cushions) and proves the real aircraft keeps up with the pace the missions are proven at.
+(leans first, takes seconds to build, stops, cushions) and proves the real aircraft keeps up with the pace radio jobs allow for.
 
 `ChaseCamera` is held relative to the craft (never eased after it in world space: that lags with speed and stutters) and sits close
 enough that the lean fills the frame; `CAMERA.distance/height/lookUp` are [clean, bucket on] pairs. With nothing on the longline
@@ -449,13 +452,9 @@ holds the mechanic VALUES); `missions/scenario.ts` resolves specs against the se
 a per-frame `MissionSignals` snapshot to `missions/MissionRuntime.ts` (latches objectives + fails).
 `missions/oracle.ts` is the engine-agnostic "perfect player" trust anchor, and `missions/factory/`
 (`archetypes.ts` parametric templates · `generateMission` · `MapContext.ts`) deterministically
-produces `MissionDef`s; `verify:campaign` + `verify:province` prove completability OFFLINE across
-seeds — never run the oracle on a phone. `missions/catalog.ts` exports `CAMPAIGN = allMissions()`:
-eight short missions in `maps/saskatchewan/missions.ts` (water, crew landings, low hovers, evacuation, backburn, a two-job
-finale), listed by `ui/missionList.ts` on the Play page. Place them by town id + unit offsets, never
-coordinates, so they survive map changes. `verify:campaign` flies each with a human-paced pilot (`oracle.runPaced`) and also
-fails if doing nothing wins. Missions open strictly in order. NEXT and RETRY rebuild the Game in place, and a Game is
-built paused: `switchMission` must end in `begin()`. Never reuse a retired mission id (saves remember it, see `retireOldWins`). An unknown `?m=<id>` falls through to the province, so old bookmarks still land on a live game.
+produces `MissionDef`s; `verify:sims` + `verify:province` prove completability OFFLINE across
+seeds — never run the oracle on a phone. There are no authored missions any more. RETRY rebuilds the Game in place, and a Game is
+built paused: `switchMission` must end in `begin()`. Saves keep wins on the retired missions (they count toward helicopters), so never reuse a retired mission id.
 
 **Helicopter models** are built offline: `node scripts/build-helis.mjs [bells|hawk]` sorts the credited masters in `assets/helis/` (not served) into
 named materials, bakes contact shade, adds crew and cabins, and writes `public/models/helis/`. Never edit those .glb files. Paint is not in them: `meshes/heliPaint.ts`
@@ -476,7 +475,8 @@ fire, medevac, supply, time trial), plus `wallet.ts` (`bmf.roam.v1`: cash and fi
 the aircraft. Maps in `ROAM_MAPS` open this mode from the pickers. What hangs on the aircraft follows the job (`RoamMode.rig` → `Game.setRig`): bucket for a fire, crates
 for supply, stretcher for medevac, nothing otherwise. A job on offer can be taken or declined (Y / N), one in hand cancelled. The workshop button in the top bar opens
 wherever the aircraft stands (`Game.setDown`: ground, pad or roof, not water). Landing stops are never on a road (`jobLand` `offRoad`), and taking a job fells the trees round
-them (`Game.cutGlades`, `ROAM.jobs.glade`). None of it is tied to one region. Gate: `npm run verify:roam`.
+them (`Game.cutGlades`, `ROAM.jobs.glade`). None of it is tied to one region: `JobLand` tells the board what the land is like
+(`outback`, `prairie`, `shore`, `peak`), so Saskatchewan gets canoeists, anglers, farmers and bush camps where BC gets climbers. Cars drive both maps in free roam. Gate: `npm run verify:roam`.
 
 ### Input
 

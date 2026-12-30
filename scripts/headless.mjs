@@ -1,6 +1,6 @@
 /*
  * Reusable headless-browser harness — the committed replacement for the long-lost `scripts/shot.mjs`.
- * GLSL shaders compile only at runtime, so `tsc`/`vite build`/`verify:campaign` all pass a broken
+ * GLSL shaders compile only at runtime, so `tsc`/`vite build`/`verify:sims` all pass a broken
  * shader; the only way to catch it is to boot the real game in a real WebGL context and watch the
  * console. This wraps Playwright (devDependency) + software WebGL (swiftshader/ANGLE) so any script can
  * launch the game, collect console/page errors, and screenshot.
@@ -25,7 +25,7 @@ export async function launchBrowser() {
   return chromium.launch({ headless: true, args: GL_ARGS });
 }
 
-// Shader/GL compile-link failures — ALWAYS fatal (this is the class verify:campaign can't see).
+// Shader/GL compile-link failures — ALWAYS fatal (this is the class verify:sims can't see).
 const SHADER_RE = /THREE\.WebGLProgram|Shader Error|shader.*(compile|link)|GL_INVALID|WebGL:? INVALID|VALIDATE_STATUS|gl\.getProgramInfoLog|program info log/i;
 // Benign console noise in a local preview (no edge analytics, no Supabase env, favicons may 404).
 // The front door ('/') fires best-effort live-wildfire fetches (CIFFC/CWFIS/GWIS) + CARTO/Natural-Earth

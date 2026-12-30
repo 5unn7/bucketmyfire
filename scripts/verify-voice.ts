@@ -1,7 +1,7 @@
 /**
  * Headless verification for the generative dispatch voice (src/three/missions/voice.ts).
  *
- * Run: `npm run verify:voice` (esbuild-bundles this to Node, like verify:campaign).
+ * Run: `npm run verify:voice` (esbuild-bundles this to Node, like verify:sims).
  *
  * The engine is pure (type-only import from types.ts), so we exercise it directly with synthetic
  * MissionDefs — deliberately NOT importing catalog.ts, so this stays decoupled from in-progress

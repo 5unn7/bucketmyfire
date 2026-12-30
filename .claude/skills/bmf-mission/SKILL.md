@@ -1,35 +1,31 @@
 ---
 name: bmf-mission
 description: >-
-  Author or edit a bucketmyfire campaign mission/level. Use whenever the task is to add a new
-  mission, tweak an existing one, add an objective or fail/lose condition, place fires (spot /
-  cluster / head-fire line / near a community), set up a crew-insertion or evacuation
-  (slung-basket) mission, enable fuel/range pressure, add reactive radio-comms "beats", or change
-  the difficulty ramp. Missions are DATA: a `MissionDef` in `src/three/maps/saskatchewan/missions.ts` (pure
-  scenario — seed, placements, win/lose), with mechanic VALUES living separately in `config.ts`
-  (`MISSIONS`). This skill covers the placement vocabulary, the objective/fail kinds, the
-  scripted-beat system, the linear-unlock/page-reload model, and the mandatory completability
-  check (`npm run verify:campaign`). Reach for it any time you hear "add a level", "new mission",
-  "make a scenario", "defend the town", "evacuate", "ferry crews", or "make it harder".
+  Work on bucketmyfire's scenario machinery: the `MissionDef` shape, objectives and fails, fire/crew placements,
+  scripted radio beats, the generated archetypes in `missions/factory/`, and the shared shift (Open Skies, Living
+  Province) that is built on them. The eight authored missions were removed on Sunny's word (2026-12-30), so "add a
+  mission" today usually means a radio job in free roam (`src/three/roam/JobBoard.ts`), not a level. Gate:
+  `npm run verify:sims`.
 ---
 
 # Authoring a bucketmyfire mission
 
-A mission is **authored data**, not code. The campaign is the `CAMPAIGN: MissionDef[]` array in
-[src/three/maps/saskatchewan/missions.ts](../../../src/three/maps/saskatchewan/missions.ts). `Game` resolves a def's
-placement specs against the seeded `World`, then feeds a per-frame `MissionSignals` snapshot to
-the pure `MissionRuntime`, which decides win/lose. You almost never touch the runtime — you write
-a `MissionDef`.
+> **There are no authored missions any more.** Free roam's radio jobs (`src/three/roam/`, see CLAUDE.md) took their place. Don't bring
+> back a mission list, unlock order or `maps/<region>/missions.ts` unless Sunny asks. What follows is for scenarios built in code:
+> `missions/factory/archetypes.ts`, `missions/freeforall.ts`, `province/buildProvince.ts`.
+
+A scenario is **data**, not code: a `MissionDef`. `Game` resolves its placement specs against the seeded `World`, then feeds a per-frame
+`MissionSignals` snapshot to the pure `MissionRuntime`, which decides win/lose. You almost never touch the runtime.
 
 ## The one rule that keeps the layers clean
 
-- **`MissionDef` (maps/<region>/missions.ts) = SCENARIO only**: which seeded world, where the fires/crews/
+- **`MissionDef` = SCENARIO only**: which seeded world, where the fires/crews/
   structures sit, and the win/lose rules. No physics or visual numbers.
 - **`config.ts` `MISSIONS` = MECHANIC VALUES only**: LZ radius, crew dwell seconds, fuel burn
   rates, refuel radius. Shared by every mission.
 
-If you're tempted to put a tuning number in the catalog, it belongs in `config.ts`. If you're
-tempted to hard-code a mission's fire position in a sim, it belongs in the catalog. Keep the seam.
+If you're tempted to put a tuning number in the scenario, it belongs in `config.ts`. If you're
+tempted to hard-code a mission's fire position in a sim, it belongs in the scenario. Keep the seam.
 
 The full type contract is [src/three/missions/types.ts](../../../src/three/missions/types.ts) —
 read it; it's well-commented. Summary below.
@@ -101,21 +97,20 @@ DOM/audio/world.
 
 ## The recipe
 
-1. **Append a `MissionDef`** to `missions` in `maps/<region>/missions.ts`. Set `index` = the next integer
-   (linear unlock depends on it) and pick a **fresh `seed`** so the map feels distinct.
+1. **Add an archetype** in `missions/factory/archetypes.ts` (or a builder like `freeforall.ts`) and list it in the archetype loop of `scripts/verify-sims.ts`.
 2. **Place** fires/structures/zones relative to named features (above). Match `objectives` to the
    fantasy in `brief`, and add `fails` for stakes. Crew mission → `payload:'crew'` + `zones`;
    range pressure → `fuel:true` + a `fuelOut` fail.
 3. **Verify completability** — this is the gate:
    ```bash
-   npm run verify:campaign
+   npm run verify:sims
    ```
    It runs a deterministic "perfect player" through your mission and asserts it reaches
    `won`/`verified` with every goal latched, **and** that a no-op/starve run does not win, **and**
    (if you set `fails`) that tripping a constraint latches `lost`. If your objective can't be
    reached by the automaton (e.g. an `extinguishAll` on a fire it can't physically get water to,
    or a `survive` longer than the 400s cap), it fails here. Keep it green.
-4. **Optional live look** — boot `?m=<your-id>&qa=1` and fly it / teleport around to eyeball
+4. **Optional live look** — boot the mode that uses it with `&qa=1` and fly it / teleport around to eyeball
    framing and difficulty. See the **bmf-verify** skill for the headless harness.
 5. `npm run build` stays green.
 
@@ -123,8 +118,8 @@ DOM/audio/world.
 
 - **The "perfect player" is simple.** It accurately douses every active fire (fire missions) or
   ferries to the active zone (crew missions) and tops up fuel when low. If a mission needs some
-  trick the automaton doesn't do, `verify:campaign` will fail — simplify the scenario or extend
-  the player model in `scripts/verify-campaign.ts`, don't ship an unverifiable mission.
+  trick the automaton doesn't do, `verify:sims` will fail — simplify the scenario or extend
+  the player model in `scripts/verify-sims.ts`, don't ship an unverifiable mission.
 - **Mission switching is a full page reload** (`main.ts` end-banner hooks persist the choice to
   localStorage and `location.reload()`), so there's no Three.js teardown to worry about — but
   per-mission state must come from the def + seed, not leak across runs.
