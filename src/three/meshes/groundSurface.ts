@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { sceneScale } from '../render/realScale';
-import { GROUND, PRAIRIE, TERRAIN_TEX, WORLD3D } from '../config';
+import { GROUND, MOUNTAIN, PRAIRIE, TERRAIN_TEX, WORLD3D } from '../config';
 import type { World } from '../World';
 import { bedrockTile, brushTile, TILE_SLOPE_RANGE, TILE_SPAN, type GroundTile } from '../world/groundTiles';
 import { loadAlbedo } from './pbrTextures';
@@ -100,7 +100,7 @@ export function yardWear(sites: readonly { x: number; z: number }[], centre: { x
 const tiles = new Map<string, THREE.DataTexture>();
 
 /** Tiles don't depend on the map, so one pair serves every flight for the life of the page. */
-function tileTexture(kind: 'brush' | 'bedrock', size: number): THREE.DataTexture {
+export function tileTexture(kind: 'brush' | 'bedrock', size: number): THREE.DataTexture {
   const key = `${kind}${size}`;
   const hit = tiles.get(key);
   if (hit) return hit;
@@ -178,6 +178,7 @@ export function groundUniforms(g: GroundSurface, world: { sizeX: number; sizeZ: 
     uLichen: col(GROUND.lichen),
     uSand: col(GROUND.sand),
     uSnow: col(GROUND.snow),
+    uCobble: col(MOUNTAIN.bank.cobble),
     uSnowOn: { value: world.hasSnow ? 1 : 0 },
     uPavedOn: { value: world.paved ? 1 : 0 },
     uCrops: { value: PRAIRIE.crops.map((c) => new THREE.Color(c)) },
@@ -189,7 +190,7 @@ export function groundUniforms(g: GroundSurface, world: { sizeX: number; sizeZ: 
 export const GROUND_PARS = /* glsl */ `
 uniform sampler2D uBrush, uBedrock, uShade, uLitterTex, uGrainTex;
 uniform vec2 uShadeInv, uTreeline;
-uniform vec3 uGrassA, uGrassB, uShrubA, uShrubB, uRockA, uRockB, uLichen, uSand, uSnow;
+uniform vec3 uGrassA, uGrassB, uShrubA, uShrubB, uRockA, uRockB, uLichen, uSand, uSnow, uCobble;
 uniform vec3 uCrops[${PRAIRIE.crops.length}];
 uniform vec3 uPrairieGrass, uGrid;
 uniform float uSnowOn;
@@ -232,8 +233,25 @@ export function groundBody(level: GroundLevel): string {
   }
 
   // Height-blend: the biome weight proposes, the surface height decides.
+  float scree = 0.0;
+  float rib = 0.0;
+  float strata = 0.5;
+  if (uSnowOn > 0.5) {
+    // Noise drawn on the face itself, long down it and narrow across: rock comes out in ribs with green chutes between.
+    float facing = smoothstep(0.35, 0.65, abs(terrN.x) / max(abs(terrN.x) + abs(terrN.z), 1e-3));
+    vec3 q = vTerrWorld;
+    rib = mix(fbm2(vec2(q.x * 0.085, q.y * 0.017)), fbm2(vec2(q.z * 0.085, q.y * 0.017) + 9.0), facing)${high ? ` * 0.65
+        + mix(fbm2(vec2(q.x * 0.31, q.y * 0.07)), fbm2(vec2(q.z * 0.31, q.y * 0.07) + 4.0), facing) * 0.35` : ''};
+    // Beds of rock: level bands, tilted and bent a little, each its own shade.
+    float bed = q.y * 0.16 + (q.x + q.z) * 0.018 + macro2 * 7.0 + rib * 1.2;
+    strata = mix(h21(vec2(floor(bed), 3.0)), h21(vec2(floor(bed) + 1.0, 3.0)), smoothstep(0.75, 1.0, fract(bed)));
+    scree = vCover.w < 0.4 ? smoothstep(0.3, 0.62, vCover.w * ${(1 / 0.36).toFixed(2)} + (rib - 0.5) * 0.9 + (ragged - 0.5) * 0.25) : 0.0;
+  }
   float rockW = clamp(max(vCover.x, smoothstep(0.16, 0.34, slope - 0.3 * vCover.w - 0.25 * uSnowOn)), 0.0, 1.0);
-  float rock = smoothstep(0.44, 0.56, rockW + (rh - 0.5) * 0.7 - (bh - 0.3) * 0.35 + (macro - 0.5) * 0.45 + (ragged - 0.5) * 0.6);
+  float rock = uSnowOn > 0.5
+    ? smoothstep(0.42, 0.58, max(vCover.x - vCover.y * 1.25, 0.0) + (rib - 0.5) * 1.3 + (rh - 0.5) * 0.3 - (bh - 0.3) * 0.15)
+    : smoothstep(0.44, 0.56, rockW + (rh - 0.5) * 0.7 - (bh - 0.3) * 0.35 + (macro - 0.5) * 0.45 + (ragged - 0.5) * 0.6);
+  scree *= 1.0 - rock;
   float sand = smoothstep(0.42, 0.58, vCover.y - (bh - 0.25) * 0.6 + (macro - 0.5) * 0.25) * (1.0 - rock);
   vec2 tread = texture2D(uShade, gp * uShadeInv + 0.5).rg;
   float shade = tread.r;
@@ -301,6 +319,8 @@ export function groundBody(level: GroundLevel): string {
   stone = mix(stone, uLichen, smoothstep(0.52, 0.68, r2.a + (macro - 0.5) * 0.4) * smoothstep(0.4, 0.6, rh) * 0.6);
   stone *= mix(0.4, 1.12, smoothstep(0.15, 0.55, rh)) * mix(1.0, clamp(grain, 0.4, 1.7), 0.55);
 
+  if (uSnowOn > 0.5) stone *= mix(0.86, 1.08, strata) * mix(0.5, 1.12, smoothstep(0.3, 0.55, rib));
+
   // Forest too far away for trees: dark crowns and darker gaps, coarse enough not to shimmer.
   float woods = vCover.z * smoothstep(uTreeline.x, uTreeline.y, distance(vTerrWorld, cameraPosition));
   if (woods > 0.0) {
@@ -313,6 +333,16 @@ export function groundBody(level: GroundLevel): string {
   vec3 beach = uSand * mix(0.8, 1.12, macro) * mix(1.0, clamp(grain, 0.5, 1.5), 0.4);
 
   vec3 surf = mix(mix(veg, beach, sand), stone, rock);
+  if (uSnowOn > 0.5) {
+    // Lakeshores up here are cobbles, dark where the water has just been.
+    vec4 r4 = ${high ? `texture2D(uBedrock, turn * gp * ${f(4.6 / TILE_SPAN)})` : 'r1'};
+    vec3 cobble = uCobble * mix(0.4, 1.3, smoothstep(0.2, 0.75, r4.b * 0.65 + b2.b * 0.35)) * mix(0.75, 1.15, macro) * mix(1.0, clamp(grain, 0.5, 1.5), 0.5) * mix(0.85, 1.15, r1.a);
+    float shoreline = smoothstep(0.26, 0.42, vCover.y + (ragged - 0.5) * 0.5 + (r4.b - bh) * 0.25);
+    surf = mix(surf, cobble * mix(1.0, 0.55, smoothstep(0.5, 0.6, vCover.y + (ragged - 0.5) * 0.08)), shoreline);
+    // Fallen stone: grey rubble in tongues, finer and greener toward its edges.
+    surf = mix(surf, mix(uRockA, uRockB, 0.35) * mix(0.35, 1.15, r4.b) * mix(0.8, 1.1, rib), scree * (1.0 - shoreline));
+    rock = max(rock, max(shoreline, scree) * 0.6);
+  }
   // Snow (alpine maps only) keeps the biome's own white, lying in the hollows first.
   float snow = smoothstep(0.62, 0.8, biomeL + (0.5 - rh) * 0.25) * uSnowOn;
   surf = mix(surf, uSnow, snow);

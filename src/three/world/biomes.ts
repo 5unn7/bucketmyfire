@@ -19,6 +19,7 @@ export interface BiomeSample {
   treeDensity: number; // 0..1 acceptance probability for scattering a tree here
   treeTint: Rgb; // foliage color
   cover: [number, number, number]; // 0..1 ground-cover weights for the terrain shader: bare rock, shore sand, forest floor
+  talus?: number; // 0..1 loose stone fallen from a cliff above (mountain maps)
 }
 
 /** Alpine banding for mountain maps: forest below the treeline, bare scree above, snow on the peaks. */
@@ -35,6 +36,8 @@ export interface SurveyedCover {
   trees(x: number, z: number): number;
   wetland(x: number, z: number): number;
   built(x: number, z: number): number;
+  steep(x: number, z: number): number; // slope of the mountainside as a whole, without its ribs and gullies
+  talus(x: number, z: number): number; // slope of the ground just uphill of here
   open(x: number, z: number): number; // farmland: no granite breaking through
 }
 
@@ -146,7 +149,10 @@ export class Biomes {
     const swampW = smoothstep(0.25, 0.7, wet);
     // Shield country: granite breaks through on steep ground, on dry knolls, and all along the waterline.
     const [bareFrom, bareTo] = this.alpine ? MOUNTAIN.cliff : [BIOMES.rockSlope - 0.12, BIOMES.rockSlope + 0.12];
-    const rockW = Math.max(smoothstep(bareFrom, bareTo, s), (this.alpine ? 0.3 : 1) * smoothstep(0.34, 0.5, n) * 0.8 * (1 - swampW) * (1 - built) * (1 - c.open(x, z)));
+    // On a mountain the whole face decides, and its own ribs only nudge the edge: rock in sheets, not in spots.
+    const rockW = this.alpine
+      ? clamp01(0.8 * smoothstep(MOUNTAIN.face[0], MOUNTAIN.face[1], c.steep(x, z)) + 0.58 * smoothstep(bareFrom, bareTo, s) - 0.05) * (1 - built)
+      : Math.max(smoothstep(bareFrom, bareTo, s), smoothstep(0.34, 0.5, n) * 0.8 * (1 - swampW) * (1 - built) * (1 - c.open(x, z)));
     const shoreW = dw <= 0 ? 1 : 1 - smoothstep(0, 5, dw);
     let color = mix(COL.meadow, COL.forest, forestW);
     let tint = mix(TINT.meadow, TINT.forest, clamp01(0.5 + n));
@@ -156,19 +162,23 @@ export class Biomes {
     color = mix(color, COL.shore, shoreW);
     let density = dw < 2 ? 0 : trees * (1 - 0.7 * rockW) * smoothstep(1, 7, dw);
     let bare = rockW * (1 - shoreW);
+    let talus = 0;
     if (this.alpine) {
       // Up the mountain: closed forest, then thinning krummholz, meadow and scree, then snow. The lines wander with the
       // ground, reach higher on gentle benches than on cliffs, and snow won't lie on the steepest faces.
       const a = this.alpine;
       const lift = e + 150 * n - 90 * smoothstep(0.7, 1.4, s);
       const above = smoothstep(a.treeline - a.blend, a.treeline + a.blend, lift);
+      const thin = smoothstep(a.treeline - 4 * a.blend, a.treeline + 0.5 * a.blend, lift); // the forest opens long before it ends
+      // Loose stone gathers where a face eases off below: too steep to hold soil, not steep enough to be cliff.
+      if (s > 0.35 && s < bareTo && shoreW < 1) talus = smoothstep(MOUNTAIN.talus[0], MOUNTAIN.talus[1], c.talus(x, z)) * smoothstep(0.35, 0.6, s) * (1 - smoothstep(bareFrom, bareTo, s)) * (1 - shoreW) * (1 - built);
       color = mix(color, mix(COL.meadow, this.screeRgb!, smoothstep(0.3, 1, above)), above);
       const snow = smoothstep(a.snowline - a.blend, a.snowline + a.blend, e + 190 * n) * (1 - 0.85 * smoothstep(1.05, 1.6, s));
       color = mix(color, this.snowRgb!, snow);
-      density *= (1 - above) * (1 - smoothstep(bareFrom, bareTo, s));
+      density *= (1 - thin) * (1 - smoothstep(0.3, 0.75, rockW)) * (1 - 0.9 * talus);
       bare = Math.max(bare, smoothstep(0.55, 1, above));
     }
-    return { color, treeDensity: clamp01(density), treeTint: tint, cover: [Math.max(bare, dw > -3 ? shoreW * 0.75 : 0), shoreW * 0.6, forestW * (1 - swampW)] };
+    return { color, treeDensity: clamp01(density), treeTint: tint, cover: [Math.max(bare, dw > -3 ? shoreW * 0.75 : 0), shoreW * 0.6, forestW * (1 - swampW)], talus };
   }
 }
 

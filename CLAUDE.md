@@ -386,6 +386,10 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
   (`BRIDGE.valley`), and `terrain.ts` splits its grid finer around each site.
 - `World.prairieAt` / `world/prairie.ts` — southern SK is farmland: field ground, thinner trees, grain elevators. Look + tree cover
   only; `fuelAt` and heights ignore it.
+- **Mountain look:** rock comes from the slope of the whole mountainside (`MOUNTAIN.face`, `Biomes.surveyed`), then ribs drawn down the face in the shader; loose
+  stone below cliffs shares the paving channel of `cover` (`TALUS_SHARE`). `Game.fillShadows` lights the ground from the drawn sky at dusk (`DUSKLIGHT`): glow from the
+  sun's side, blue from the other; nothing in shadow goes black. Lakes mirror the land around them from eight skyline heights per vertex (`water/banks.ts`), not a second render;
+  the mirror is added as light, so never light it again. `aDepth` below 0 means dry land under an overhanging lake edge: draws nothing.
 - `meshes/groundSurface.ts` (fx `ground`) — height-blended splatting over tiles painted at load (`world/groundTiles.ts`:
   brush, bedrock). `meshes/foliageCards.ts` (fx `trees`) — alpha-tested branch cards with the cone trees' exact collision.
 

@@ -206,6 +206,21 @@ export class Atmosphere {
   }
 
   /** Displayed colour just above the horizon, `azimuth` radians away from the sun, into `out` (linear rgb). */
+  /** Average colour of the sky on one side (low to halfway up), scaled so its brightest channel is 1. */
+  wash(azimuth: number, out: { r: number; g: number; b: number }): void {
+    const sum = [0, 0, 0];
+    for (const turn of [0, 0.35, 0.8]) {
+      const k = Math.round((Math.abs(Math.abs(azimuth) - turn * Math.PI * 0.6) / Math.PI) * (SKY_W - 1));
+      for (const row of [6, 14, 24, 34]) {
+        const i = (Math.min(SKY_H - 1, row) * SKY_W + k) * 4;
+        const m = i + SKY_W * SKY_H * 4;
+        for (let c = 0; c < 3; c++) sum[c] += this.table[i + c] + this.table[m + c] * 0.08; // haze spread evenly
+      }
+    }
+    const top = Math.max(...sum, 1e-6);
+    [out.r, out.g, out.b] = sum.map((v) => v / top);
+  }
+
   horizon(azimuth: number, out: { r: number; g: number; b: number }): void {
     const x = (Math.abs(azimuth) / Math.PI) * (SKY_W - 1);
     const k = Math.min(SKY_W - 2, x | 0);

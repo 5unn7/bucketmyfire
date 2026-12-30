@@ -104,7 +104,7 @@ import type { RoamPanel } from './hud/RoamPanel';
 import { ProvinceMode, type TownPin, type ShiftResult } from './province/ProvinceMode';
 import { provinceTownRefs } from './province/buildProvince';
 import { markFlown as markProvinceFlown, recordShift as recordProvinceShift, type ShiftSummary } from './province/career';
-import { MAPGEO, ROAM, WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, HEALTH, BRIDGE, GRADE, TOD_ARC, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN, CITY, STRUCTURES } from './config';
+import { MAPGEO, ROAM, WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, HEALTH, BRIDGE, GRADE, TOD_ARC, DUSKLIGHT, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN, CITY, STRUCTURES } from './config';
 
 // Instrument calibration factors (world units → real-world HUD units). Derived from
 // the FLIGHT caps so the gauges stay consistent if those are retuned.
@@ -702,7 +702,7 @@ export class Game {
 
     // One shared animated water material across every lake (B1), wired to the shared
     // FrameContext (time/wind) + ripple pool. Disc tessellation scales with the tier.
-    const waterMat = createWaterMaterial(this.frame, this.ripples, this.realSky ?? undefined);
+    const waterMat = createWaterMaterial(this.frame, this.ripples, this.realSky ?? undefined, !!this.world.raster);
     const waterSegments = tier.current.waterSegments;
     // DEFERRED (one closure per lake) — ~58 tessellated discs, each sampling the shoreline, were a big
     // chunk of the boot freeze. Streamed in a few per frame after first frame. Scooping is unaffected
@@ -722,7 +722,7 @@ export class Game {
         // Beyond the near ground: every ridge out to the horizon, in tiles four times the size.
         const hole = { value: 0 };
         const farGround = beyond(createTerrainMaterial(extent, this.frame, undefined, grain, undefined, ground), hole);
-        const farWater = beyond(createWaterMaterial(this.frame, this.ripples, this.realSky ?? undefined), hole);
+        const farWater = beyond(createWaterMaterial(this.frame, this.ripples, this.realSky ?? undefined, !!this.world.raster), hole);
         const ridges = createStreamedGround(this.world, this.scene, farGround, farWater, farShape);
         this.nearby.push({ stream: ridges, first: STREAMED.firstRidges });
         const nearEnd = STREAMED.groundLods[STREAMED.groundLods.length - 1].within;
@@ -1377,7 +1377,24 @@ export class Game {
   /** Open shade is lit by blue sky, whatever the sun is doing. Med and high get most of that from the light probe. */
   private fillShadows(): void {
     this.hemi.color.lerp(OPEN_SHADE, Math.min(0.6, (this.fill - 1) * 0.4));
-    this.hemi.intensity *= this.fill;
+    // A plain picture (no light probe) already gets a big share of its light this way, so it needs less of each boost.
+    const share = Math.min(1, 1.2 / this.fill);
+    this.hemi.intensity *= this.fill * (this.mountains ? MOUNTAIN.openShade ** share : 1);
+    if (this.mountains) this.hemi.groundColor.lerp(OPEN_SHADE, MOUNTAIN.wallLight);
+    const sun = this.frame.uSunDir.value;
+    const low = this.realSky ? 1 - THREE.MathUtils.smoothstep(sun.y, 0.12, 0.42) : 0;
+    if (!low) {
+      this.hemi.position.set(0, 1, 0);
+      return;
+    }
+    // A low sun leaves most of the ground lit by the sky alone, and that sky is no longer one colour: glowing on the
+    // sun's side, blue on the other. Tip the light from the sky over toward the glow and give each half its own colour.
+    const night = this.realSky!.uniforms.uSkyNight.value as number;
+    const run = Math.max(1e-3, Math.hypot(sun.x, sun.z));
+    this.hemi.position.set((sun.x / run) * DUSKLIGHT.tip * low, 1, (sun.z / run) * DUSKLIGHT.tip * low);
+    this.hemi.color.lerp(this.realSky!.glow, low * DUSKLIGHT.glow);
+    this.hemi.groundColor.lerp(this.realSky!.shade, low * DUSKLIGHT.shade);
+    this.hemi.intensity *= 1 + low * (DUSKLIGHT.lift ** share - 1) * (1 - night * DUSKLIGHT.nightDrop);
   }
 
   /** In the mountains the land fades out much further off than the time-of-day presets say. */

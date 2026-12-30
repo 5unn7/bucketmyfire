@@ -165,6 +165,9 @@ export function createTerrain(
   return { mesh, colorStep };
 }
 
+/** Loose stone uses the bottom of the paving channel: nowhere has both. */
+export const TALUS_SHARE = 0.36;
+
 /** The colour of the ground at one vertex (biome, macro drift, prairie, canopy floor), and its cover weights. */
 export function groundColour(
   world: World,
@@ -177,7 +180,7 @@ export function groundColour(
   let [r, g, b] = richerColor(s.color, vx, vz);
   const prairie = world.prairieAt(vx, vz) * (1 - world.builtAt(vx, vz)) ** 2; // no crops between the houses
   cover?.setXYZW(i, s.cover[0] * (1 - 0.65 * prairie), s.cover[1], s.cover[2] * (1 - prairie), prairie);
-  if (world.city) cover?.setW(i, world.builtAt(vx, vz) * world.cityAt(vx, vz)); // a map with a city has no fields: the same channel says where it is paved
+  if (world.city) cover?.setW(i, Math.max(world.builtAt(vx, vz) * world.cityAt(vx, vz), (s.talus ?? 0) * TALUS_SHARE)); // a map with a city has no fields: the same channel says where it is paved
   if (prairie > 0) {
     const w = prairie * 0.75 * (1 - s.cover[1]) * (1 - s.cover[0]);
     r += (DRY_GRASS.r - r) * w;
@@ -665,5 +668,5 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
     }
   };
   material.customProgramCacheKey = () =>
-    `bmf-terrain-detail-v8${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}${mountains ? '-ridge' : ''}`;
+    `bmf-terrain-detail-v9${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}${mountains ? '-ridge' : ''}`;
 }
