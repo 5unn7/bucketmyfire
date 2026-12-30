@@ -26,6 +26,7 @@ import { launchBrowser, boot, classify, sleep } from './headless.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PORT = 4317;
 const BASE = `http://localhost:${PORT}`;
+const START_MS = 120000; // a build machine draws in software; a mission that never starts still fails
 
 if (!existsSync(join(ROOT, 'dist', 'index.html'))) {
   console.error('verify:render — no dist/ build found. Run `npm run build` first (the render smoke needs a production build).');
@@ -96,15 +97,16 @@ const ROUTES = [
   },
   {
     // NEXT and RETRY rebuild the Game in place, and a Game is built paused. Both must end in a running mission.
+    // Low picture: this is about the clock starting, and a build machine draws the high one at under a frame a second.
     name: 'mission NEXT and RETRY',
-    url: `${BASE}/?m=first-bucket&qa`,
+    url: `${BASE}/?m=first-bucket&qa&quality=low`,
     ready: () => window.__game && window.__game.debug,
     settle: 0,
     check: async (page) => {
       const errs = [];
       const running = async (what) => {
         try {
-          await page.waitForFunction(() => window.__game.missionElapsed > 0.2 && !document.getElementById('bmf-loader'), null, { timeout: 45000 });
+          await page.waitForFunction(() => window.__game.missionElapsed > 0 && !document.getElementById('bmf-loader'), null, { timeout: START_MS });
         } catch {
           errs.push(`${what}: the mission loaded but never started`);
         }
@@ -114,7 +116,7 @@ const ROUTES = [
         window.__was = window.__game;
         window.__switchMission('boots-on-the-ground', true);
       });
-      await page.waitForFunction(() => window.__game !== window.__was, null, { timeout: 45000 });
+      await page.waitForFunction(() => window.__game !== window.__was, null, { timeout: START_MS });
       const flown = await page.evaluate(() => {
         const fly = [...document.querySelectorAll('button')].find((b) => /^fly/i.test(b.textContent || ''));
         fly?.click();
@@ -126,7 +128,7 @@ const ROUTES = [
         window.__was = window.__game;
         window.__switchMission('boots-on-the-ground');
       });
-      await page.waitForFunction(() => window.__game !== window.__was, null, { timeout: 45000 });
+      await page.waitForFunction(() => window.__game !== window.__was, null, { timeout: START_MS });
       await running('RETRY');
       return errs;
     },
