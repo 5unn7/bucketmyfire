@@ -65,12 +65,13 @@ export function lowerQuality(why: 'slow' | 'crash'): void {
   save({ level: LEVELS[Math.max(0, LEVELS.indexOf(now) - 1)], chosen: false });
 }
 
-/** Leaves a mark while a flight starts. If it is still there next time, the browser closed the page under us. */
+/** Leaves a mark in this tab while a flight starts. If it is still there next time, the browser closed the page under us.
+ * Per tab, so a second window opened during a healthy start is not taken for a crash. */
 export function trackBoot(): void {
   try {
-    if (localStorage.getItem(BOOT)) lowerQuality('crash');
-    localStorage.setItem(BOOT, '1');
-    const clear = (): void => localStorage.removeItem(BOOT);
+    if (sessionStorage.getItem(BOOT)) lowerQuality('crash');
+    sessionStorage.setItem(BOOT, '1');
+    const clear = (): void => sessionStorage.removeItem(BOOT);
     window.setTimeout(clear, FLYING_MS);
     window.addEventListener('pagehide', clear);
     document.addEventListener('visibilitychange', clear);
