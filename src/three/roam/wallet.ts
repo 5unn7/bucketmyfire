@@ -50,6 +50,13 @@ export function saveSavings(s: Savings): void {
   }
 }
 
+/** Free-roam savings brought back from the cloud. Whichever copy has flown more jobs is the current one; fitted parts are never lost. */
+export function mergeSavings(here: Savings, there: Savings): Savings {
+  const lead = there.jobs > here.jobs ? there : here;
+  const parts = Object.fromEntries(PARTS.map(({ id }) => [id, Math.max(here.parts[id], there.parts[id])])) as Record<Part, number>;
+  return { ...lead, parts, bestCombo: Math.max(here.bestCombo, there.bestCombo) };
+}
+
 /** Price of the next level, or null when fully fitted. */
 export function nextCost(s: Savings, part: Part): number | null {
   return S.cost[s.parts[part]] ?? null;

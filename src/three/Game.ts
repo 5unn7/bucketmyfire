@@ -2882,7 +2882,11 @@ export class Game {
       } else if (c.do === 'pop') this.roamPanel!.say(c.text, c.sub, c.good);
       else if (c.do === 'ignite') this.fireSystem.igniteAt(c.x, c.z, this.fireSystem.cellsFromU(c.r ?? ROAM.jobs.fireStart));
       else if (c.do === 'mop') this.mops.push({ ...c, left: ROAM.fires.mopUpSec + 1 });
-      else saveSavings(this.roam!.savings);
+      else {
+        const flown = loadSavings().jobs;
+        saveSavings(this.roam!.savings);
+        if (this.roam!.savings.jobs > flown) void cloudAutoSave();
+      }
     }
   }
 

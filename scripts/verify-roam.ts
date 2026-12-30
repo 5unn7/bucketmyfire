@@ -16,7 +16,7 @@ import { FireCalls, FIRE_KINDS } from '../src/three/roam/fireJobs';
 import { flyFireJob } from './firePilot';
 import { RoamMode, type RoamFrame } from '../src/three/roam/RoamMode';
 import { StuntSim, type StuntFrame } from '../src/three/roam/StuntSim';
-import { buyPart, fitted, nextCost, readSavings, repairBill } from '../src/three/roam/wallet';
+import { buyPart, fitted, mergeSavings, nextCost, readSavings, repairBill } from '../src/three/roam/wallet';
 
 let failed = 0;
 const check = (ok: boolean, what: string): void => {
@@ -272,6 +272,9 @@ for (const [id, cls] of Object.entries(HELI_CLASSES)) {
 // --- Money ---
 {
   check(readSavings('not json').cash === 0 && readSavings('null').cash === 0 && readSavings('{"cash":-5,"parts":{"engine":99}}').parts.engine === ROAM.shop.cost.length, 'a damaged save is survivable');
+  const [fresh, cloud] = [readSavings('{"cash":50,"parts":{"pump":1}}'), readSavings('{"cash":900,"jobs":7,"parts":{"engine":2}}')];
+  const both = mergeSavings(fresh, cloud);
+  check(both.jobs === 7 && both.cash === 900 && both.parts.engine === 2 && both.parts.pump === 1 && mergeSavings(cloud, fresh).jobs === 7, 'a cloud save brings back jobs flown, cash and parts, whichever side is newer');
   const s = readSavings(JSON.stringify({ cash: 3500 }));
   check(!buyPart({ ...s, cash: 10, parts: { ...s.parts } }, 'engine') && buyPart(s, 'engine') && s.cash === 3500 - ROAM.shop.cost[0] && s.parts.engine === 1, 'parts cost what they say');
   s.parts = { engine: 3, bucket: 3, pump: 3, frame: 3 };

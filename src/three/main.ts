@@ -66,6 +66,7 @@ installErrorBeacon(() => ({
 resetStaleStorage();
 
 const params = new URLSearchParams(location.search);
+const PLAY_PAGE = '/campaign/'; // above the router below, which may need it at once
 
 // Pre-flight (launch-readiness P0.2): on the long tail of devices WebGL2 is disabled, blocked, or
 // just absent. Constructing the renderer then throws and the player gets a silent blank screen. A
@@ -186,8 +187,6 @@ function showFatalMessage(host: HTMLElement, title: string, body: string): void 
   host.appendChild(wrap);
   signalFirstFrame(); // no canvas will render on this path — clear the splash so the message shows
 }
-
-const PLAY_PAGE = '/campaign/';
 
 /** Leave the flight for the Play page. `replace`, so Back doesn't restart the flight. */
 function goToMenu(m: MissionDef): void {
