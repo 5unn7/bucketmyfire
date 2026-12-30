@@ -107,7 +107,7 @@ thing you want already exists one layer up.
 | --- | --- |
 | In-flight **HUD** (instrument strip, tapes, status hint, comms, gauges) | [`src/three/HUD.ts`](../../../src/three/HUD.ts) (facade) + `src/three/hud/` (`Radar.ts`, `EndScreen.ts`, `engineStart.ts`) |
 | **Touch controls** (joystick, ▲/▼, DROP, eye, help) | `src/three/Input.ts` (uses `theme.button()` / `anchor()`) |
-| **Front page** and **Play page** (missions, open world, Open Skies, helicopter picker) | `src/hub.ts`, `src/campaign/main.ts`, `src/site/flights.ts`, `src/three/ui/missionList.ts`, `src/three/ui/home/` (`heliGrid.ts`, `NewPilot.ts`, `menus.ts` = site panels, **`styles.ts`** = their injected CSS). There is no in-game hub or title screen |
+| **Front page** and **Play page** (maps, helicopter picker, Open Skies) | `src/hub.ts`, `src/campaign/main.ts`, `src/site/flights.ts`, `src/three/ui/home/` (`heliGrid.ts`, `NewPilot.ts`, `menus.ts` = site panels, **`styles.ts`** = their injected CSS). There is no in-game hub or title screen |
 | **Leaderboard** | `src/three/ui/Leaderboard.ts` (+ `BOARD` tokens in `theme.ts`) |
 | **Shop / hangar** | `src/three/ui/ShopScreen.ts` |
 | **Onboarding / coach** (first-flight tutorial) | `src/three/ui/Onboarding.ts`, `src/three/ui/coach/` (`CoachDirector` is pure logic, `CoachOverlay` is the view) |

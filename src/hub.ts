@@ -249,12 +249,12 @@ ${frontAppbar('home')}
       <span class="fhome-map-go">${ic('chevron-right')}</span>
     </button>
 
-    <!-- OPEN SKIES — the play CTA over the live-fire key-art. A top OVERLAY banner carries the slimmed
+    <!-- OPEN WORLD — the play CTA over the live-fire key-art. A top OVERLAY banner carries the slimmed
          dossier (the pilot's identity: callsign + rank + points) on the left and the live presence
-         ("N Pilots Live") on the right; the Open Skies copy + Fly CTA stay at the base. The banner's
+         ("N Pilots Live") on the right; the open-world copy + Fly CTA stay at the base. The banner's
          profile slot is populated by mountPilotBanner() (an invite line when first-run); the live count
          by hydratePilotsLive(). -->
-    <button class="card warm cut fhome-play" data-act="coop" aria-label="Play Open Skies">
+    <button class="card warm cut fhome-play" data-act="coop" aria-label="Play the game">
       <div class="fhome-art"><img src="/images/halloffame/homescreen-bg.webp" alt="A Bell helicopter with a slung Bambi bucket dropping water on a wildfire over boreal lake country" /></div>
       <div class="fhome-art-fade"></div>
       <div class="fhome-play-banner">
@@ -262,8 +262,8 @@ ${frontAppbar('home')}
         <span class="fpb-live" id="fhome-pilots-live" aria-live="polite"><i class="fpb-dot"></i><b>—</b><span>Pilots Live</span></span>
       </div>
       <div class="fhome-tx fhome-play-tx">
-        <span class="h-big fhome-play-h">Open Skies</span>
-        <span class="fhome-play-sub">Fly helicopters and fight the fire.</span>
+        <span class="h-big fhome-play-h">Open world</span>
+        <span class="fhome-play-sub">Fly anywhere in British Columbia or Saskatchewan. Fires and rescues come in on the radio.</span>
         <span class="btn primary fhome-play-go">${ic('play')}Fly now</span>
       </div>
     </button>
@@ -309,9 +309,8 @@ function wire(app: HTMLElement): void {
       e.stopPropagation();
       switch (el.dataset.act) {
         case 'coop':
-          // Open Skies is its own front-door PAGE now (open-skies/index.html → src/campaign/main.ts), built
-          // in the same .fd-card system as Campaign — not an in-game overlay bolted under site chrome.
-          location.assign('/open-skies/');
+          // The Play page: pick a map and a helicopter (Open Skies is on it too).
+          location.assign('/campaign/');
           return;
         case 'fires':
           return openMap(); // the full live-fire tracker, as a front-door page (brand bar + nav, Map active)

@@ -64,7 +64,7 @@ const PRIVACY_BODY = `        <div class="fn-takeaways"><strong>The short versio
         <ul>
           <li><strong>Callsign</strong>: the name you choose. It is shown <strong>publicly</strong> on the global leaderboard. Please don't use your real name or anything private if you want to stay anonymous.</li>
           <li><strong>Email (optional)</strong>: only if you turn on cloud save. Your email is hashed (SHA-256) <em>on your device</em> before it is sent; we store only that hash, never the plain email, and we never send you marketing. It is used solely to save and restore your progress across devices.</li>
-          <li><strong>Gameplay data</strong>: scores, mission results and best times, linked to your callsign so the leaderboard works.</li>
+          <li><strong>Gameplay data</strong>: scores, flight results and best times, linked to your callsign so the leaderboard works.</li>
           <li><strong>Crash diagnostics</strong>: if the game errors, we may receive a technical error message and your browser type/version (user-agent), with no name, email, or other personal identifier attached, so we can fix bugs.</li>
           <li><strong>On-device storage</strong>: your progress and settings are kept in your browser's local storage, on your device. Clearing your browser data removes them.</li>
           <li><strong>Aggregate analytics</strong>: privacy-first, <em>cookieless</em> visitor counts via Cloudflare Web Analytics. No cookies, no cross-site tracking, no individual profiles.</li>
