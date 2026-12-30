@@ -122,7 +122,7 @@ function buildDossierPill(): void {
   const pts = careerScore();
   const tier = rankFor(pts);
   host.innerHTML =
-    `<a class="fd-pill" href="/campaign/" aria-label="Play">` +
+    `<a class="fd-pill" href="/?province=1" aria-label="Resume the fight">` +
     `<span class="fd-pill-rk" style="--rk:${tier.color}"><i></i></span>` +
     `<b class="fd-pill-cs"></b>` +
     `<span class="fd-pill-tier">${tier.name}</span>` +

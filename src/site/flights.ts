@@ -1,9 +1,6 @@
 /**
- * What there is to fly, and what to offer a visitor first. The front door (src/hub.ts) and the Play page
- * (src/campaign/main.ts) both read it, so they always send people to the same place with the same words.
+ * The flights the Play page (src/campaign/main.ts) offers beside the missions.
  */
-import { CAMPAIGN } from '../three/missions/catalog';
-import { missionsDone, nextMission } from '../three/ui/missionList';
 import { ROAM_HREF } from '../three/roam/buildRoam';
 import { esc } from './siteNav.mjs';
 
@@ -43,17 +40,6 @@ export const OPEN_SKIES: Flight = {
   cta: 'Join the shift',
 };
 
-/** The one flight to offer right now: mission 1 to a newcomer, the next mission after that, then the open world. */
-export function nextFlight(): Flight {
-  const next = nextMission();
-  if (!next) return OPEN_WORLD;
-  const href = `/?m=${encodeURIComponent(next.id)}`;
-  const img = '/images/halloffame/homescreen-bg.webp';
-  return missionsDone().done === 0
-    ? { href, img, kicker: 'Free, in your browser', name: 'Fight the fire.', text: 'Fly a firefighting helicopter. Eight missions, then all of British Columbia to roam.', cta: 'Fly mission 1' }
-    : { href, img, kicker: `Mission ${next.index + 1} of ${CAMPAIGN.length}`, name: next.name, text: next.tagline ?? next.brief, cta: `Fly mission ${next.index + 1}` };
-}
-
 /** A picture card that is one big link into a flight. `extra` is trusted markup for the top corner. */
 export function flightCard(f: Flight, cls = '', extra = ''): string {
   return (
@@ -79,7 +65,7 @@ export function injectFlightStyles(): void {
 .bmf-app .flight-tx { display: flex; flex-direction: column; align-items: flex-start; }
 .bmf-app .flight-tx b { font-size: var(--fs-xl); font-weight: var(--fw-black); line-height: 1.1; }
 .bmf-app .flight-tx > span { margin: 6px 0 13px; max-width: 46ch; font-size: var(--fs-body); line-height: 1.45; color: var(--text-subtle); }
-.bmf-app .flight-tx i { font-style: normal; }
+.bmf-app .flight-tx i { font-style: normal; text-decoration: none; }
 `;
   document.head.appendChild(s);
 }

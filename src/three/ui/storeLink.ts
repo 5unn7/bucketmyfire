@@ -5,8 +5,8 @@
  * (a headless Medusa + Next.js site on its own host) — but that domain isn't resolving yet, so for now
  * `STORE_URL` points at the SAME-DOMAIN coming-soon page (`/shop/`: the "Wear the fight." hero + the
  * Notify-me waitlist capture). Flip the constant back to the external URL once the shop domain is live;
- * nothing downstream changes. The two entry points, the front page's shop card and the win screen's **Squadron Store** button, both
- * call `openStore()`, which navigates in the SAME tab (a full context switch to the store).
+ * nothing downstream changes. The two entry points, the front page's shop card (`home-rail`, the name the reports know it by) and the win screen's
+ * **Squadron Store** button, both call `openStore()`, which navigates in the SAME tab (a full context switch to the store).
  *
  * One constant so the URL (and the navigation behaviour) live in exactly one place.
  */
@@ -16,7 +16,7 @@ export const STORE_URL = '/shop/';
  *  params so the storefront's analytics can attribute WHICH in-game moment actually sells — the
  *  win screen (highest intent) or the front page. The funnel is the brand's
  *  scoreboard; you can't grow what you can't measure. */
-export type StoreSource = 'win' | 'front-door';
+export type StoreSource = 'win' | 'home-rail';
 
 /** The store URL with funnel attribution baked in. (Resolved against the current origin so the
  *  constant can stay a same-domain path today and an absolute URL once the shop domain is live.) */

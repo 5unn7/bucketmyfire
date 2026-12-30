@@ -76,7 +76,6 @@ const ROUTES = [
       const errs = [];
       if (r.buttons === 0) errs.push('home rendered no interactive controls');
       if (r.text < 20) errs.push('home rendered no text content');
-      if (!(await page.$('.fhome-play a[href="/?m=first-bucket"]'))) errs.push('home does not lead a new visitor into mission 1');
       return errs;
     },
   },

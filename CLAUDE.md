@@ -126,22 +126,22 @@ The page that loads is **not** the game — it's a light, crawlable, content-fir
 Keep this layer Three-free: the ~1 MB game bundle must download **only** on a play deep-link.
 
 - **`src/hub.ts`** — the front-door controller `index.html` boots. A bare URL builds the
-  glass-cockpit **marketing bento** (positioning hero over the *live* national fire data, the
-  play cards, the Map card, the "Wear the fight." merch banner, and a Fireline promo).
+  glass-cockpit **marketing bento** (positioning hero over the *live* national fire data, an Open
+  Skies play tile, the Map card, the "Wear the fight." merch banner, and a Fireline promo).
   It uses the kit + `injectHomeStyles` components, one visual language with the game. Any `GAME_PARAMS` (`?m`,`autostart`,`qa`,`ffa`,`province`,`daily`,`editor`,`dev`,
   `heliview`,`kit`,`tune`) hand straight off to `import('./three/main')`.
-- **One way in, one place to choose** (Sunny, 2026-12-30). `src/site/flights.ts` `nextFlight()` decides the front page's Play button: mission 1 for a newcomer,
-  the next mission after that, the open world once all eight are done; it links straight into the flight. Everything else to fly, and the helicopter picker
-  (`ui/home/heliGrid.ts`, saved on the profile, used by every mode), is on the Play page: `src/campaign/main.ts`, served at `/campaign/` and `/open-skies/`
-  (tabs `#missions`, `#open-world`, `#open-skies`). There is **no in-game hub**: MENU returns to the tab the flight came from (`goToMenu`). A newcomer flies before
-  naming themselves; the callsign screen comes after the first win or before a shared shift (`bootNamed`, `withCallsign`). After mission 8, NEXT goes to free roam.
+- **One place to choose** (Sunny, 2026-12-30: "Dont change site, but only game page and selections", so leave the front page and other site pages alone).
+  The Play page (`src/campaign/main.ts`, served at `/campaign/` and `/open-skies/`, tabs `#missions`, `#open-world`, `#open-skies`; the site's nav calls it Campaign)
+  holds everything there is to fly and the helicopter picker (`ui/home/heliGrid.ts`, saved for every mode). There is **no in-game hub**: MENU returns to the tab the
+  flight came from (`goToMenu`). A newcomer's first mission starts without a form; the callsign screen comes after the first win or before a shared shift
+  (`bootNamed`, `withCallsign`). After mission 8, NEXT goes to free roam.
 - **Multi-page static site** (`vite.config.ts` `rollupOptions.input`): `index.html → src/hub.ts`,
   `campaign/index.html → src/campaign/main.ts`, `open-skies/index.html → src/campaign/main.ts`,
   `fireline/index.html → src/halloffame/main.ts`, `fireline/story/index.html → src/halloffame/story.ts`. Plus the generated legal pages
   (`public/privacy.html`, `public/terms.html`, via `npm run build:legal`). Each page is light +
   crawlable and lazy-loads the game only on a play link.
 - **`src/site/siteNav.mjs` is THE single source of site chrome** — appbar, mobile tab bar,
-  breadcrumb, footer brand, and the `NAV` list (Home · Play · Fireline · Map · Shop).
+  breadcrumb, footer brand, and the `NAV` list (Home · Campaign · Fireline · Map · Shop).
   It is **zero-import plain ESM** so BOTH worlds consume it: the Vite-bundled
   TS front door (`src/site/{frontShell,shell}.ts`, `hub.ts`) imports it, and
   the **Node-run legal renderer** (`scripts/content/legal.mjs`) imports it at build time and inlines

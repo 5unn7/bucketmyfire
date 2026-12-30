@@ -72,7 +72,7 @@ export function injectKitStyles(): void {
   /* ===== Canonical button — THE one button of record. Used by makeButton() AND by string-markup
      (class="btn …"). Warm "fight" register is the default; .cockpit switches to the cyan instrument
      register (DESIGN.md two registers). Rugged technical radius (--r-lg), never a round pill. ===== */
-  .btn{ display:inline-flex; text-decoration:none; align-items:center; justify-content:center; gap:9px; box-sizing:border-box;
+  .btn{ display:inline-flex; align-items:center; justify-content:center; gap:9px; box-sizing:border-box;
     cursor:pointer; font-family:var(--font); font-size:var(--fs-md); font-weight:var(--fw-heavy);
     letter-spacing:.06em; text-transform:uppercase; line-height:1; border:1px solid transparent;
     border-radius:var(--r-lg); padding:13px 22px; min-height:48px;

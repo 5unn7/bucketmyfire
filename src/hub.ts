@@ -4,10 +4,11 @@
  * It REUSES the in-game home's built component system (one visual language, no reinvention):
  *   - `injectHomeStyles()` gives the real glass-cockpit components — `.card`/`.cut`, the dossier
  *     `.helmet`+`.sheen`, the `.shopbanner` specular swipe, squared `.badge`/`.rank`, `.btn ember`.
- *   - the full live-fire tracker (`openLiveFires`), leaderboard and settings are the shared panels (home/menus.ts).
- * The front door puts the live national numbers beside ONE way into the game: `nextFlight()` offers a newcomer mission 1
- * and a returning pilot the next one, and links straight into it. The other ways to fly sit below, and all of them are
- * on the Play page (/campaign/). Pure DOM, Three-free: the
+ *   - the rich SURFACES are the same builders the game uses: the full live-fire tracker with its layer
+ *     toggles + smoke scrubber + detail sheet (`openLiveFires`), the F1 leaderboard (`openBoard`), and the
+ *     settings panel (`openSettings`). What to fly is chosen on the Play page (/campaign/, /open-skies/).
+ * The front door composes those into the marketing bento (positioning hero, live national-data grid,
+ * OPEN SKIES, Map, Wear the fight, Hall of Fame) and adds the sitemap nav. Pure DOM, Three-free: the
  * ~1 MB game bundle downloads ONLY when a play link (?ffa / ?province / …) is followed.
  */
 import { injectFonts } from './three/ui/fonts';
@@ -15,6 +16,7 @@ import { injectKitStyles } from './three/ui/components/base';
 import { injectHomeStyles } from './three/ui/home/styles';
 import { attachCardGlow } from './three/ui/fx/cardGlow';
 import { openLiveFires, setMenuCatalog } from './three/ui/home/menus';
+import { openStore } from './three/ui/storeLink';
 import { DEFS, ic } from './three/ui/home/icons';
 import { loadProfile, availablePoints } from './three/ui/profile';
 import { careerScore, rankFor } from './three/missions/rank';
@@ -22,12 +24,6 @@ import { provinceSessionId } from './three/province/buildProvince';
 import { injectShellStyles, tabbarMarkup, buildFooter } from './site/shell';
 import { brandNavHtml, tabbarHtml } from './site/siteNav.mjs';
 import { injectFrontShell, frontScene, frontAppbar, spawnFrontEmbers, wireFrontAppbar } from './site/frontShell';
-import { OPEN_SKIES, OPEN_WORLD, flightCard, injectFlightStyles, nextFlight } from './site/flights';
-import { esc } from './site/siteNav.mjs';
-import { CAMPAIGN } from './three/missions/catalog';
-import { missionsDone } from './three/ui/missionList';
-import { resetStaleStorage } from './three/storage/reset';
-import { openStore } from './three/ui/storeLink';
 import { SPLASH_CSS, SPINNER_MARKUP, SPLASH_ATTRS } from './three/ui/spinner';
 import { fetchSummary, fetchReportedFires, fetchActiveFires } from './three/livefire/client';
 import { filterReportedCountry, filterCountry } from './three/livefire/normalize';
@@ -104,9 +100,7 @@ function buildFrontDoor(): void {
   injectShellStyles(); // shared chrome the home borrows: .fd-foot footer, .fd-tabbar mobile tab bar, the corner-cut .fd-mcard poster cards
   injectFrontShell(); // the SHARED front-door chrome (.bmf-app.front scroll shell + .fhome-bar appbar + scene/embers) — the same module Campaign + Hall of Fame use, so the front pages can't drift
   injectHomeBentoStyles(); // the home-ONLY bento grid + hero/play/ticker/map/merch/hof LAYOUT, scoped .bmf-app.front
-  resetStaleStorage(); // the play card below reads the save
-  setMenuCatalog(CAMPAIGN); // the leaderboard names its missions from it
-  injectFlightStyles();
+  setMenuCatalog([]); // the Board reads this (campaign retired → empty; the board keys off live ids)
 
   const game = document.getElementById('game');
   if (!game) return;
@@ -119,17 +113,16 @@ function buildFrontDoor(): void {
 
   spawnFrontEmbers(app, 13); // the ambient ember field (same helper Campaign + Hall of Fame use)
   wireFrontAppbar(app); // trophy → leaderboard, gear → settings (the appbar's two icon buttons)
-  mountPilotBanner(app); // callsign, rank and points on top of the play card
-  setPilotsLive(-1); // neutral "Live" until the realtime tally lands (no fabricated number)
+  mountPilotBanner(app); // returning-pilot identity → the Open Skies card's top overlay banner (the dossier's new home)
+  setPilotsLive(-1); // neutral "Open Skies live" until the realtime tally lands (no fabricated number)
   void hydratePilotsLive(); // count pilots flying in today's province RIGHT NOW (silent realtime listener)
-  wire(app); // the bento data-act surfaces (Map · Shop)
+  wire(app); // the bento data-act surfaces (Open Skies · Map · Shop)
   attachCardGlow(app); // faint cursor spotlight + floating glazing rim on the glass bento tiles
   void hydrateNational();
-  window.addEventListener('pageshow', (e) => e.persisted && location.reload()); // Back from a flight: offer the mission that is next now
   if (params.has('map')) openMap(); // deep link from the nav's "Map" item (works from any page → /?map)
 }
 
-/** The returning-pilot identity, slimmed from the old full-width dossier card into the play card's
+/** The returning-pilot identity, slimmed from the old full-width dossier card into the Open Skies card's
  *  top OVERLAY banner: callsign (primary) over a rank chip + spendable points (secondary). A first-run
  *  visitor gets an invite line instead. Populated into the `#fhome-pilot` (`.fpb-id`) slot; the callsign
  *  (the one user value) is set via textContent, never innerHTML. */
@@ -154,7 +147,7 @@ function mountPilotBanner(app: HTMLElement): void {
 }
 
 /** Paint the "N Pilots Live" presence chip on the Open Skies card. A real count (>=1) shows the number;
- *  0 / unknown / source-down falls back to a neutral "Live" (the mode is always live — the
+ *  0 / unknown / source-down falls back to a neutral "Open Skies live" (the mode is always live — the
  *  fires never stop) rather than a deflating "0" or a fabricated number (the honest-window rule applies
  *  to presence too). The live dot stays lit either way. Wired to the realtime channel by hydratePilotsLive(). */
 function setPilotsLive(n: number): void {
@@ -167,7 +160,7 @@ function setPilotsLive(n: number): void {
     if (label) label.textContent = n === 1 ? 'Pilot live' : 'Pilots live';
   } else {
     if (num) num.textContent = '';
-    if (label) label.textContent = 'Live';
+    if (label) label.textContent = 'Open Skies live';
   }
 }
 
@@ -181,7 +174,7 @@ const LIVE_REFRESH_MS = 4000;
  *  pose, so we never appear as a ghost; we just tally the pilots who do. `@supabase/realtime-js` is
  *  lazy-loaded here (after first paint) so the initial front-door JS stays light; the session id is
  *  already bundled (menus.ts uses it). Best-effort: an unconfigured Supabase or any failure leaves the
- *  neutral "Live" chip. */
+ *  neutral "Open Skies live" chip. */
 async function hydratePilotsLive(): Promise<void> {
   let mod: typeof import('./three/net/openSkies');
   try {
@@ -207,8 +200,6 @@ async function hydratePilotsLive(): Promise<void> {
 }
 
 function homeMarkup(): string {
-  const next = nextFlight();
-  const { done, total } = missionsDone();
   return `
 ${frontScene()}
 <div class="fhome-bg" aria-hidden="true"><img src="/images/missions/saskatchewan/ThreeTown.webp" alt="" /></div>
@@ -218,7 +209,7 @@ ${frontAppbar('home')}
   <div class="fhome-grid">
     <!-- HERO — the live fire, right now. The data IS the hero (no CTA), written BARE (no card) directly over
          the full-page ThreeTown key-art. When both authoritative feeds are unreachable the live figure
-         hides and an honest fallback takes its place (paintNational). -->
+         hides and an honest fallback takes its place (paintNational). Open Skies + the Map card carry nav. -->
     <section class="fhome-hero" aria-label="Wildfire across Canada, right now">
       <div class="fhome-tx">
         <div class="fhome-hero-top">
@@ -239,31 +230,16 @@ ${frontAppbar('home')}
         </div>
         <!-- Honest fallback when both feeds are down (not "no fires") — shown by paintNational. -->
         <p class="fhome-sub" id="fhome-fallback" hidden>Live totals are offline. Check official sources for the current picture.</p>
-        <a class="btn primary fhome-hero-go" href="${esc(next.href)}">${ic('play')}${esc(next.cta)}</a>
+        <button class="btn primary fhome-hero-go" data-act="coop">${ic('play')}Play the game</button>
       </div>
     </section>
-
-    <!-- PLAY — the one way in: straight to the next thing to fly. The pilot's name and rank ride on top
-         (mountPilotBanner). -->
-    <section class="card warm cut fhome-play" aria-label="Play">
-      <div class="fhome-art"><img src="${next.img}" alt="" /></div>
-      <div class="fhome-art-fade"></div>
-      <div class="fhome-play-banner"><div class="fpb-id" id="fhome-pilot"></div><span class="fpb-live">${done} / ${total} missions</span></div>
-      <div class="fhome-tx fhome-play-tx">
-        <span class="flight-kick">${esc(next.kicker)}</span>
-        <span class="h-big fhome-play-h">${esc(next.name)}</span>
-        <span class="fhome-play-sub">${esc(next.text)}</span>
-        <span class="fhome-play-go"><a class="btn primary" href="${esc(next.href)}">${ic('play')}${esc(next.cta)}</a><a class="btn ghost" href="/campaign/">All missions</a></span>
-      </div>
-    </section>
-
-    <!-- The other two ways to fly. -->
-    ${flightCard(OPEN_WORLD, 'fhome-world')}
-    ${flightCard(OPEN_SKIES, 'fhome-skies', `<span class="fpb-live" id="fhome-pilots-live" aria-live="polite"><i class="fpb-dot"></i><b></b><span>Live</span></span>`)}
 
     <!-- Map — opens the full live wildfire tracker (layer toggles + smoke scrubber + detail sheet). A
          dark topographic contour render (.fhome-map-art) under the faint cyan cartographic grid
-         (.fhome-map-grid) makes it read as a tactical map readout. -->
+         (.fhome-map-grid) makes it read as a tactical map readout.
+         DOM-ordered BEFORE the play tile so the MOBILE single-column stack reads hero → map → gameplay
+         (the live data leads into the live map, then the game). Desktop is unaffected: every tile has an
+         explicit grid-area, so the bento layout ignores source order. -->
     <button class="card fhome-map" data-act="fires" aria-label="Open the live wildfire map">
       <span class="fd-glasstex" aria-hidden="true"></span>
       <span class="fhome-map-art" aria-hidden="true"><img src="/images/cardsbg/map.webp" alt="" /></span>
@@ -271,6 +247,25 @@ ${frontAppbar('home')}
       <span class="fhome-map-ic">${ic('map')}</span>
       <span class="fhome-map-tx"><b>Live fire map</b><span>Reported fires, hotspots, fire weather &amp; smoke</span></span>
       <span class="fhome-map-go">${ic('chevron-right')}</span>
+    </button>
+
+    <!-- OPEN SKIES — the play CTA over the live-fire key-art. A top OVERLAY banner carries the slimmed
+         dossier (the pilot's identity: callsign + rank + points) on the left and the live presence
+         ("N Pilots Live") on the right; the Open Skies copy + Fly CTA stay at the base. The banner's
+         profile slot is populated by mountPilotBanner() (an invite line when first-run); the live count
+         by hydratePilotsLive(). -->
+    <button class="card warm cut fhome-play" data-act="coop" aria-label="Play Open Skies">
+      <div class="fhome-art"><img src="/images/halloffame/homescreen-bg.webp" alt="A Bell helicopter with a slung Bambi bucket dropping water on a wildfire over boreal lake country" /></div>
+      <div class="fhome-art-fade"></div>
+      <div class="fhome-play-banner">
+        <div class="fpb-id" id="fhome-pilot"></div>
+        <span class="fpb-live" id="fhome-pilots-live" aria-live="polite"><i class="fpb-dot"></i><b>—</b><span>Pilots Live</span></span>
+      </div>
+      <div class="fhome-tx fhome-play-tx">
+        <span class="h-big fhome-play-h">Open Skies</span>
+        <span class="fhome-play-sub">Fly helicopters and fight the fire.</span>
+        <span class="btn primary fhome-play-go">${ic('play')}Fly now</span>
+      </div>
     </button>
 
     <!-- Wear the fight — the BIG shop feature card. The art is the dedicated card background
@@ -313,10 +308,15 @@ function wire(app: HTMLElement): void {
       e.preventDefault();
       e.stopPropagation();
       switch (el.dataset.act) {
+        case 'coop':
+          // Open Skies is its own front-door PAGE now (open-skies/index.html → src/campaign/main.ts), built
+          // in the same .fd-card system as Campaign — not an in-game overlay bolted under site chrome.
+          location.assign('/open-skies/');
+          return;
         case 'fires':
           return openMap(); // the full live-fire tracker, as a front-door page (brand bar + nav, Map active)
         case 'shop':
-          return openStore('front-door');
+          return openStore('home-rail'); // the standalone storefront (same tab)
       }
     });
   });
@@ -413,13 +413,11 @@ function injectHomeBentoStyles(): void {
 @media (min-width: 880px) {
   /* A balanced two-column bento: the data hero keeps a hair more room than the play tile, the
      map/hof row reads as even halves. Same cards, same tokens, spread to fill the band. */
-  /* Row 1 = hero | gameplay (kept ABOVE THE FOLD). Row 2 = open world | Open Skies. Row 3 = map | Fireline. Row 4 = the BIG shop
+  /* Row 1 = hero | gameplay (kept ABOVE THE FOLD). Row 2 = map | Hall of Fame. Row 3 = the BIG shop
      feature card across the full width (the poster art breathes at full bleed). */
-  .bmf-app.front .fhome-grid { grid-template-columns: 1.04fr 1fr; grid-template-areas: "hero play" "world skies" "map hof" "merch merch"; align-items: stretch; }
+  .bmf-app.front .fhome-grid { grid-template-columns: 1.04fr 1fr; grid-template-areas: "hero play" "map hof" "merch merch"; align-items: stretch; }
   .bmf-app.front .fhome-hero { grid-area: hero; }
   .bmf-app.front .fhome-play { grid-area: play; }
-  .bmf-app.front .fhome-world { grid-area: world; }
-  .bmf-app.front .fhome-skies { grid-area: skies; }
   .bmf-app.front .fhome-map { grid-area: map; }
   .bmf-app.front .fhome-merch { grid-area: merch; }
   .bmf-app.front .fhome-hof { grid-area: hof; }
@@ -441,7 +439,7 @@ function injectHomeBentoStyles(): void {
     linear-gradient(180deg, rgba(7,10,13,0.34) 0%, rgba(7,10,13,0.55) 54%, rgba(7,10,13,0.86) 100%),
     linear-gradient(90deg, rgba(7,10,13,0.78) 0%, rgba(7,10,13,0.32) 52%, transparent 100%); }
 
-/* Key-art backdrop for the play tile (the hero now uses the page background instead): a
+/* Key-art backdrop for the Open Skies play tile (the hero now uses the page background instead): a
    RIGHT-TO-LEFT fade — dark down the full-height LEFT edge so BOTH the top banner info (New pilot) and the
    bottom copy (heading/sub/CTA) read — a bottom scrim for the base copy, and an extra bottom-LEFT radial
    pooling the darkest weight under the heading/CTA stack. */
@@ -457,7 +455,7 @@ function injectHomeBentoStyles(): void {
    floats at the top; the live figure + supporting stats stack at the base over the page scrim. */
 .bmf-app.front .fhome-hero { position: relative; min-height: 360px; display: flex; flex-direction: column; padding: 24px 18px; }
 /* .fhome-tx fills the hero as a flex column so the status row (margin-bottom:auto) floats to the TOP and
-   the live figure + stats sink to the BASE — mirroring the play card's top-banner / base-copy split,
+   the live figure + stats sink to the BASE — mirroring the Open Skies card's top-banner / base-copy split,
    so the two row-1 tiles align: the Live badge sits level with the presence banner, the figure with the
    headline. (Was inert: .fhome-tx wasn't a flex column, so the whole block dropped to the bottom.) */
 .bmf-app.front .fhome-hero .fhome-tx { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
@@ -503,7 +501,8 @@ function injectHomeBentoStyles(): void {
    its own content height, so overflow:hidden clipped the banner/CTA and buried the art). The card now grows
    to fit the banner + copy + Fly CTA and the key-art reads. Desktop overrides aspect-ratio:auto in the 880px
    band above; grid align-items:stretch sizes it there. */
-.bmf-app.front .fhome-play { position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; gap: 18px; min-height: 420px; padding: 20px 17px; text-align: left; }
+.bmf-app.front .fhome-play { position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; gap: 18px; cursor: pointer; min-height: 420px; padding: 20px 17px; text-align: left; }
+.bmf-app.front .fhome-play:hover { transform: translateY(-2px); }
 /* Top overlay banner: profile cluster (left) + live presence chip (right). */
 .bmf-app.front .fhome-play-banner { position: relative; z-index: 2; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .bmf-app.front .fpb-id { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
@@ -525,7 +524,7 @@ function injectHomeBentoStyles(): void {
 .bmf-app.front .fhome-play-ey { font-family: var(--mono); font-size: 10.5px; letter-spacing: .26em; text-transform: uppercase; color: var(--menu); font-weight: var(--fw-Regular); }
 .bmf-app.front .fhome-play-h { margin-top: 10px; font-size: clamp(24px, 3.2vw, 36px); text-shadow: 0 2px 14px rgba(0,0,0,0.6); }
 .bmf-app.front .fhome-play-sub { margin-top: 11px; font-size: 14px; line-height: 1.45; color: var(--text-subtle); max-width: 60ch; text-align: left; text-shadow: 0 1px 8px rgba(0,0,0,0.7); }
-.bmf-app.front .fhome-play-go { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.bmf-app.front .fhome-play-go { margin-top: 18px; pointer-events: none; }
 
 /* Map entry — a tactical "map readout" tile (cool / instrument register, so it opts OUT of the warm
    cardGlow glaze in cardGlow.ts). A dark topographic contour render fills the card, the FAINT cyan
@@ -602,7 +601,7 @@ function injectHomeBentoStyles(): void {
    clears the fold: the play tile drops its portrait 4/5 aspect to a LANDSCAPE card sized to the hero. ── */
 @media (min-width: 880px) {
   .bmf-app.front .fhome-play { aspect-ratio: auto; padding: 28px 30px; }
-  .bmf-app.front .fhome-play-h { font-size: clamp(38px, 4.2vw, 56px); max-width: 11ch; line-height: 1; }
+  .bmf-app.front .fhome-play-h { font-size: clamp(38px, 4.2vw, 56px); max-width: 9ch; line-height: .96; }
   .bmf-app.front .fhome-play-sub { max-width: 36ch; }
   .bmf-app.front .fhome-hero { min-height: 360px; padding: 24px 26px 14px; }
   /* The 4 supporting stats spread into ONE row across the wider hero (they still wrap 2×2 on a phone). */
