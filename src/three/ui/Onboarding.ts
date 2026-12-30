@@ -8,7 +8,7 @@
  * headless QA, and the profile to fly with when it does.
  */
 
-import { Profile, MAPS, HELIS, firstAvailable, loadProfile } from './profile';
+import { Profile, MAPS, defaultHeli, firstAvailable, loadProfile } from './profile';
 
 /** Bypass the home screen for headless QA / deep links: /?autostart */
 export function shouldAutostart(): boolean {
@@ -25,7 +25,7 @@ export function defaultProfile(): Profile {
     loadProfile() ?? {
       name: 'Pilot',
       mapId: firstAvailable(MAPS).id,
-      heliId: firstAvailable(HELIS).id,
+      heliId: defaultHeli(),
     }
   );
 }

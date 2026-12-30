@@ -74,7 +74,7 @@ import { applyAtmosphere, applyAtmosphereLive, lerpPreset, makeLerpedSky, NIGHTF
 import { HeroFireLights } from './lighting/HeroFireLights';
 import type { HazeSource, LensState } from './postfx/Composer';
 import { HeliAudio } from './audio/HeliAudio';
-import { Profile } from './ui/profile';
+import { Profile, hasNamedProfile } from './ui/profile';
 import { createCrewFigures, CrewFigures } from './meshes/crewFigures';
 import { createLandingZone, LandingZoneMesh } from './meshes/landingZone';
 import { createElevator } from './meshes/elevator';
@@ -88,7 +88,7 @@ import { MissionRuntime } from './missions/MissionRuntime';
 import { MissionDirector } from './missions/MissionDirector';
 import { recordWin, recordScore, getProgress } from './missions/progress';
 import { newlyUnlockedHelis, markColdStartSeen } from './ui/profile';
-import { submitScore, getClientId } from './leaderboard/client';
+import { submitScore, holdScore, getClientId } from './leaderboard/client';
 import type { OpenSkiesNet, DouseEvent } from './net/openSkies';
 import type { RemotePilots } from './net/RemotePilots';
 import { cloudAutoSave } from './leaderboard/cloudSave';
@@ -3052,12 +3052,10 @@ export class Game {
       this.newlyUnlocked = newlyUnlockedHelis(clearedBefore, clearedAfter).map((h) => ({ id: h.id, name: h.name, tagline: h.tagline }));
       // Global leaderboard (optional): fire-and-forget — submitScore never throws and no-ops
       // when Supabase isn't configured, so the win flow is unaffected if the network/board is down.
-      void submitScore({
-        pilot: this.pilotName ?? 'Pilot',
-        missionId: this.mission.id,
-        score: this.finalScore,
-        timeS: this.missionElapsed,
-      });
+      // A pilot who hasn't chosen a callsign yet gets it posted once they do.
+      const run = { missionId: this.mission.id, score: this.finalScore, timeS: this.missionElapsed };
+      if (hasNamedProfile()) void submitScore({ pilot: this.pilotName ?? 'Pilot', ...run });
+      else holdScore(run);
       // Cloud progress sync (optional): if this device is linked to an email account, push the
       // freshly-recorded unlocks/scores. No-ops when unlinked or Supabase is unconfigured.
       void cloudAutoSave();

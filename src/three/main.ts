@@ -18,7 +18,8 @@ import { ROAM_HREF, buildRoam, isRoamId } from './roam/buildRoam';
 import { buildProvince, isProvinceId } from './province/buildProvince';
 import { isOnboarded } from './province/career';
 import { HELI_MODELS } from './meshes/heliModels';
-import { coldStartSeen, hasNamedProfile, saveHeli, type Profile } from './ui/profile';
+import { coldStartSeen, hasNamedProfile, loadProfile, saveHeli, type Profile } from './ui/profile';
+import { sendHeldScores } from './leaderboard/client';
 import { openLeaderboard } from './ui/Leaderboard';
 import { resetStaleStorage } from './storage/reset';
 import { installErrorBeacon } from './telemetry/errorBeacon';
@@ -69,6 +70,11 @@ installErrorBeacon(() => ({
 // Clean-slate switch: wipe all local game data once if the data epoch was bumped (e.g. after the
 // scoring rescale). Runs before anything reads storage (Onboarding/profile/progress/menu).
 resetStaleStorage();
+{
+  // Wins made before the callsign that haven't reached the board yet.
+  const named = loadProfile();
+  if (named) void sendHeldScores(named.name);
+}
 
 const params = new URLSearchParams(location.search);
 

@@ -249,15 +249,30 @@ export function newlyUnlockedHelis(before: number, after: number): CatalogItem[]
 
 const STORAGE_KEY = 'bmf.profile.v1';
 
-/** What a pilot with no saved choice flies. */
+/** The helicopter picked before there was a callsign, and so a profile, to keep it on. */
+const UNNAMED_HELI_KEY = 'bmf.heli.v1';
+
+/** What a pilot with no profile flies: their pick, or the first one. */
 export function defaultHeli(): string {
-  return firstAvailable(HELIS).id;
+  let id: string | null = null;
+  try {
+    id = localStorage.getItem(UNNAMED_HELI_KEY);
+  } catch {
+    // Storage blocked: the first one.
+  }
+  const picked = id ? findItem(HELIS, id) : undefined;
+  return picked && isHeliUnlocked(picked) ? picked.id : firstAvailable(HELIS).id;
 }
 
-/** Fly this helicopter from now on. A pilot with no callsign yet has only the first one, so there is nothing to save. */
+/** Fly this helicopter from now on. */
 export function saveHeli(heliId: string): void {
   const p = loadProfile();
-  if (p) saveProfile({ ...p, heliId });
+  if (p) return saveProfile({ ...p, heliId });
+  try {
+    localStorage.setItem(UNNAMED_HELI_KEY, heliId);
+  } catch {
+    // Storage blocked: the pick can't outlive the page.
+  }
 }
 
 /**
@@ -321,13 +336,14 @@ export function ensureCallsign(): string {
   const existing = loadProfile();
   if (existing) return existing.name;
   const name = randomCallsign();
-  saveProfile({ name, mapId: firstAvailable(MAPS).id, heliId: firstAvailable(HELIS).id });
+  saveProfile({ name, mapId: firstAvailable(MAPS).id, heliId: defaultHeli() });
   return name;
 }
 
 export function clearProfile(): void {
   try {
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(UNNAMED_HELI_KEY);
   } catch {
     // ignore
   }

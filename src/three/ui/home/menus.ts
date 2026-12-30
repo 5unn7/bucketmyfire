@@ -3,7 +3,7 @@
  * Choosing what to fly lives on the Play page (src/campaign/main.ts), not here.
  */
 import type { MissionDef } from '../../missions/types';
-import { HELIS, loadProfile, saveProfile, type Profile } from '../profile';
+import { defaultHeli, loadProfile, saveProfile, type Profile } from '../profile';
 import { isConfigured } from '../../leaderboard/client';
 import { getCloudLink } from '../../leaderboard/cloudSave';
 import { openCloudSave } from '../CloudSave';
@@ -35,7 +35,7 @@ import { chooseQuality, quality, type TierName } from '../../render/quality';
 const MUTE_KEY = 'bmf.audio.muted.v1';
 
 function currentProfile(): Profile {
-  return loadProfile() ?? { name: '', mapId: 'saskatchewan', heliId: HELIS[0].id };
+  return loadProfile() ?? { name: '', mapId: 'saskatchewan', heliId: defaultHeli() };
 }
 
 let menuCatalog: MissionDef[] = [];
