@@ -1411,7 +1411,7 @@ export const STREAMED = {
   townFar: 2100,
   roadStep: 6, // spacing of a road's cross-sections
   roadLift: 0.3,
-  roadBank: { tilt: 0.22, spread: 0.55, earth: 0x565043, rock: 0x625d52, concrete: 0x86847d }, // steepest lean across a road; how far its bank reaches out per unit of height
+  roadBank: { tilt: 0.22, spread: 0.55, concrete: 0x86847d }, // steepest lean across a road; how far its bank reaches out per unit of height
   asphalt: 0x4c4c4e,
   firstLook: 900, // land and city stand at least this far out before the loading screen lifts
   firstTrees: 300, // the forest at least this far
@@ -1505,6 +1505,18 @@ export const CITY = {
   streetTrees: 1.5, // broadleaf trees along the streets, against the firs of the parks and mountains
   deckRoad: 0x4a4b4d,
   deckSide: 0xa3a09a,
+} as const;
+
+/** The land beside a country road (meshes/streamedRoads.ts). Units are world units. */
+export const ROADBANK = {
+  shoulder: 1.1, // gravel beside the asphalt
+  drop: 0.12, // it sits this much lower
+  grade: 0.62, // steepness of the slope below: about what loose earth holds
+  reach: 15, // furthest it runs out before it drops the rest of the way
+  gravel: 0.46, // how much of the shoulder is stones on a mountain map…
+  gravelLow: 0.62, // …and anywhere else
+  stoneFrom: 5, // height of bank where bare rock starts to show; all of it at twice this
+  stone: 0.6,
 } as const;
 
 export const GROUND = {

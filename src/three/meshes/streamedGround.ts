@@ -76,7 +76,7 @@ export function groundMaker(world: World, ground: THREE.Material, water: THREE.M
   const edge = raster.half - raster.cell * 2;
   const fold = (v: number): number => (Math.abs(v) <= edge ? v : Math.sign(v) * (2 * edge - Math.abs(v)));
   const heightAt = shape.far ? (x: number, z: number): number => raster.height(fold(x), fold(z)) - MOUNTAIN.farSink : (x: number, z: number): number => world.groundHeightAt(x, z);
-  const roads = shape.far ? null : createRoadLayer(world, cfg.tile, half);
+  const roads = shape.far ? null : createRoadLayer(world, cfg.tile, half, ground);
   return {
     half,
     road: roads?.material ?? null,
@@ -166,8 +166,8 @@ export function groundMaker(world: World, ground: THREE.Material, water: THREE.M
         const [u, v, i] = [fx - k, fz - j, j * R + k];
         return u + v <= 1 ? h[i] + (h[i + 1] - h[i]) * u + (h[i + R] - h[i]) * v : h[i + R + 1] + (h[i + R] - h[i + R + 1]) * (1 - u) + (h[i + 1] - h[i + R + 1]) * (1 - v);
       };
-      const road = roads ? yield* roads.make(cx, cz, step, drawn) : null;
-      return { meshes: [land, lake, road].filter((m) => m !== null) };
+      const road = roads ? yield* roads.make(cx, cz, step, drawn) : [];
+      return { meshes: [land, lake, ...road].filter((m) => m !== null) };
     },
   };
 }
@@ -217,7 +217,7 @@ function* waterTile(world: World, cx: number, cz: number, size: number, detail: 
       // Past the shore the ground may fall away below the lake: that is a dry hillside, and the sheet over it must not show.
       const deep = level - raster.height(wx, wz);
       const shore = raster.shore(wx, wz);
-      depth.push(deep > 0.5 && (shore > 10 || deep > 12 + Math.max(0, -shore) * 0.6) ? -1 : Math.max(0, deep));
+      depth.push(deep > 0.5 && (shore > 10 || deep > 12 + Math.max(0, -shore) * 0.6) ? -1 : Math.max(-1, deep)); // below 0 on land, so the waterline falls between the points and not on them
     }
     return v;
   };
