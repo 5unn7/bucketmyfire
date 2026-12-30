@@ -729,6 +729,7 @@ export const CRASH = {
   follow: 7, // per s: how closely the camera keeps up with the falling airframe
   standBack: [8, 4.5], // extra distance and height of the camera through a crash
   holdAfter: 2.6, // s to watch it burn before the game moves on (respawn, or the end card)
+  giveUp: 7, // s after the impact it moves on whatever the wreck is doing
   // --- GPWS-style descent warnings (the "proper warning" before you break the airframe) ---
   // Surfaced as a flashing centre caption (HUD.setAlert) so a player gets honest notice before a slam:
   // a SINK RATE caution while descending fast and low, escalating to PULL UP when the arrival would be
@@ -1499,6 +1500,7 @@ export const CITY = {
   traffic: {
     cars: { low: 260, med: 440, high: 620 },
     reach: 430, // kept within this of the helicopter
+    gap: [14, 55], // street length per car, in the city and out on the highway: few roads means few cars
     minWidth: 3, // half-width of the narrowest street that gets cars
     speed: [8, 13],
     paint: [0xaeaeac, 0x1c1d20, 0x6f7378, 0x9ea3a8, 0x243a5e, 0x7c1f1c, 0xbcbbb6, 0x33403a, 0xc9a227],
@@ -2291,9 +2293,12 @@ export const ROAM = {
     firstSec: 14,
     everySec: 22, // quiet between one job (or a missed call) and the next call
     offerSec: 28, // how long a call stays open
+    declinedSec: 10, // turned one down: the next call comes sooner
     near: 900, // sites are picked this far from the pilot...
     far: 5200, // ...to this far
     landRadius: 16,
+    verge: [20, 26, 34, 44, 56], // a road rescue is met this far from the middle of the road
+    glade: 20, // trees are felled this far round a place a job asks you to land
     cargoLoad: 0.45, // slung supplies weigh this share of a full bucket
     roofHeight: 45, // towers at least this tall get rooftop rescues
     gateRadius: 26,

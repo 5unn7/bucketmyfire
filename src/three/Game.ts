@@ -19,7 +19,7 @@ import { treeRoom, wild, type ForestPlan, type TreeKind } from './world/forest';
 import { sceneScale, setRealScaleMap } from './render/realScale';
 import { createGroundSurface, yardWear } from './meshes/groundSurface';
 import { leafyBirch, spruceSpecies } from './meshes/foliageCards';
-import { createTreeField, defaultConiferSpecies, TreeField, type TreeSpecies } from './meshes/trees';
+import { createTreeField, defaultConiferSpecies, fellTrees, TreeField, type TreeSpecies } from './meshes/trees';
 import { createTreeRing } from './meshes/treeRing';
 import { deciduousSpecies, snagSpecies, speciesRng } from './meshes/treeSpecies';
 import { createRiverMesh } from './meshes/river';
@@ -174,6 +174,8 @@ export class Game {
   // them off the construction critical path shaves the first-frame freeze with no visible cost. Null
   // until that deferred build runs (and again after dispose), so the per-frame use sites guard with `?.`.
   private groves: TreeField | null = null; // deciduous (birch/aspen) accent trees
+  private readonly glades: { x: number; z: number }[] = []; // landing spots cut out of the forest for a job
+  private readonly fellers: StreamedTrees[] = [];
   private snags: TreeField | null = null; // burnt dead-standing snags
   private accentFoliageTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false; // set by dispose(): stops deferred work + per-frame stepping after teardown
@@ -1446,12 +1448,13 @@ export class Game {
       viewDist: this.treeViewDist,
       thin: this.wide ? MOUNTAIN.forestThin : undefined,
       sun,
-      burnt: (x, z) => this.fireSystem.scorchedAt(x, z),
+      burnt: (x, z) => this.fireSystem.scorchedAt(x, z) || this.glades.some((g) => Math.hypot(g.x - x, g.z - z) < ROAM.jobs.glade),
       send: (cx, cz, _lod, done) => this.landCrew!.send({ what: kind, cx, cz, seed: at, sun: { x: sun.x, y: sun.y, z: sun.z }, crown }, done),
       onPlant: (c) => this.obstacles.add(c),
       onClear: (c) => this.obstacles.remove(c),
     });
     this.scene.add(trees.object);
+    this.fellers.push(trees);
     this.streamers.push((ms) => trees.update(this.chase.camera.position.x, this.chase.camera.position.z, ms));
     return trees;
   }
@@ -2431,7 +2434,7 @@ export class Game {
       scooping, // bucket actively filling → the HUD glows the water bar so "keep dipping" reads
       bucketDetached: !this.roam && this.payloadMode === 'water' && !this.bucketAttached, // jettisoned → water pod reads "NO BUCKET"
 
-      health: this.healthSim.health,
+      health: this.crashed || this.heliSim.crashing ? 0 : this.healthSim.health, // a tree strike ends the aircraft without wearing it down first
       healthLow: this.healthSim.low,
       firesLeft,
       hint,
@@ -2477,7 +2480,7 @@ export class Game {
       // running points total. Replaces the old province "DISPATCH" shift panel + the FFA "Points" objective
       // row. In a solo round there are no peers, so it reads 1 pilot (you) + your banked points.
       roam: this.roam?.hud(this.heliSim.position),
-      atBase: !!this.roam && this.canRefuel() && this.heliSim.speed < MISSIONS.landSpeed,
+      landed: !!this.roam && this.setDown(),
       live: this.endless ? { pilots: (this.remotePilots?.count ?? 0) + 1, points: this.ffaScore } : undefined,
       townPins: this.living && this.province ? this.province.townPins(this.provTownPins) : undefined,
       shiftReport: this.provShiftResult ?? undefined, // set once the shift ends → the SHIFT REPORT debrief
@@ -2738,7 +2741,11 @@ export class Game {
     this.jobMarker = new JobMarker(this.scene, (x, z) => w.groundHeightAt(x, z) + this.drawOffset(x, z));
     this.roamPanel = this.hud.startRoam({
       savings,
-      accept: () => this.runRoam(this.roam!.accept()),
+      accept: () => {
+        this.runRoam(this.roam!.accept());
+        this.cutGlades();
+      },
+      decline: () => this.runRoam(this.roam!.decline()),
       drop: () => this.runRoam(this.roam!.drop()),
       buy: (part) => {
         if (!buyPart(savings, part)) return false;
@@ -2753,10 +2760,29 @@ export class Game {
     });
   }
 
+  /** Room to land wherever the job in hand asks for it: no tree left inside the ring or within reach of the blades. */
+  private cutGlades(): void {
+    const r = ROAM.jobs.glade;
+    for (const s of this.roam?.jobs.active?.stops ?? []) {
+      if (s.kind !== 'land' || s.y !== undefined || s.pad) continue;
+      this.glades.push({ x: s.x, z: s.z });
+      for (const f of this.fellers) f.fell(s.x, s.z, r);
+      const patch = this.forestNear.object.position;
+      fellTrees(this.forestNear, s.x - patch.x, s.z - patch.z, r);
+      this.obstacles.fell(s.x, s.z, r);
+    }
+  }
+
   private nearestBase(): { x: number; z: number } {
     const { x, z } = this.heliSim.position;
     const away = (b: { x: number; z: number }): number => Math.hypot(b.x - x, b.z - z);
     return this.baseSites.reduce((a, b) => (away(b) < away(a) ? b : a));
+  }
+
+  /** Standing on its skids: on the ground, a pad or a roof, but not on water or in pieces. */
+  private setDown(): boolean {
+    const { position: p, speed, agl, crashing } = this.heliSim;
+    return !this.crashed && !crashing && agl <= MISSIONS.landAgl && speed <= MISSIONS.landSpeed && (this.roofY !== null || !this.world.isOverWater(p.x, p.z));
   }
 
   private stepRoam(dt: number): void {
@@ -2776,7 +2802,7 @@ export class Game {
         yaw,
         agl,
         over: water ? 'water' : roof === null && w.placement.fuelAt(p.x, p.z) > 0.35 ? 'forest' : 'open',
-        landed: agl <= MISSIONS.landAgl && speed <= MISSIONS.landSpeed && !water,
+        landed: this.setDown(),
         roof: roof === null ? 0 : roof - w.groundHeightAt(p.x, p.z),
         // Vancouver is one big town: city flying there is what the job is, so the streets are open to you.
         town: !w.cityAt(p.x, p.z) && w.communities.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < c.radius + 60),
@@ -3257,6 +3283,7 @@ export class Game {
     const sim = this.heliSim;
     if (!sim.crashing) this.startCrashCamera();
     this.crashed = true;
+    this.crashHold = CRASH.giveUp; // shortened when it burns or goes under; never left waiting on the wreck
     this.crashCause = cause;
     const { group } = this.heli;
     group.position.copy(sim.position);
@@ -3293,10 +3320,16 @@ export class Game {
   private updateWreck(dt: number): void {
     const { crash, heliSim: sim } = this;
     if (!this.crashed) crash.fallTrail(dt, sim.position, _wreckVel.set(sim.velX, sim.vertSpeed, sim.velZ));
+    const dry = !crash.drowned;
     const news = crash.update(dt, { x: this.wind.vx, z: this.wind.vz }, this.chase.camera, this.skyLights);
     if (!this.crashed) return;
     sim.followWreck(crash.at, crash.drift, this.surfaceAt(crash.at.x, crash.at.z));
     if (news.knock > 7 && crash.since > 0.25) this.audio.playCrash('scrape', Math.min(1, news.knock / 25));
+    if (dry && crash.drowned) {
+      // It slid off the bank: no fire to wait for, just the time to watch it go under.
+      this.crashHold = Math.min(this.crashHold, CRASH.holdAfter + 1);
+      this.audio.playCrash('splash');
+    }
     if (!news.blast) return;
     const { x, y, z } = crash.at;
     for (let i = 0; i < CRASH.explodeEmbers; i++) this.embers.emit(x, y + 1.5, z, 1);

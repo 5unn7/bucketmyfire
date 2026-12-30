@@ -65,6 +65,20 @@ for (const id of ROAM_MAPS) {
     if (t > job.limit) bad.push(`${job.title}: ${t.toFixed(0)} s to fly, ${job.limit} s allowed`);
     if (job.pay < 500 || job.pay > 6000) bad.push(`${job.title}: pays ${job.pay}`);
   }
+  // Road rescues wait beside the road: a landing mark in the traffic is no place to set down.
+  const rescues = jobs.filter((j) => /^Crash on/.test(j.job.title)).map((j) => j.job.stops[0]);
+  const off = (p: { x: number; z: number }): number => {
+    let least = Infinity;
+    for (const r of w.roads) for (let i = 1; i < r.pts.length; i++) {
+      const [a, b] = [r.pts[i - 1], r.pts[i]];
+      const [dx, dz] = [b.x - a.x, b.z - a.z];
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+      least = Math.min(least, Math.hypot(p.x - a.x - dx * t, p.z - a.z - dz * t) - r.width);
+    }
+    return least;
+  };
+  const gaps = rescues.map(off);
+  check(rescues.length > 5 && Math.min(...gaps) > 10, `${rescues.length} road rescues, all beside the road (nearest ${Math.min(...gaps).toFixed(0)} u from the asphalt)`);
   check(bad.length === 0, `every job can be flown in time (${bad.length} bad)${bad.slice(0, 6).map((b) => `\n         ${b}`).join('')}`);
 
   // Fly one of each through the board itself.
@@ -238,6 +252,10 @@ for (const [id, cls] of Object.entries(HELI_CLASSES)) {
 }
 {
   const land: JobLand = { places: [{ name: 'A', x: 0, z: 0, base: true }], roads: [], groundAt: flat, landable: () => true, burnable: () => false, waterNear: () => true, inside: () => true };
+  const b = new JobBoard(land, () => 0.5);
+  b.offer = { kind: 'race', title: 'T', call: '', stops: [{ kind: 'gate', x: 0, z: 0, y: 0, label: '' }], pay: 1, limit: 9 };
+  const said = b.decline();
+  check(said.length === 1 && said[0].is === 'declined' && !b.offer && !b.active && b.decline().length === 0, 'a job on offer can be turned down');
   const m = new RoamMode(land, () => 0.5, readSavings('{"cash":1000}'), 827);
   const frame: RoamFrame = { ...base, burning: () => false };
   const run = (secs: number, f: Partial<RoamFrame>): string[] => {

@@ -42,6 +42,17 @@ export class Obstacles {
     }
   }
 
+  /** No tree within `r` of here is solid any more: they have been felled. */
+  fell(x: number, z: number, r: number): void {
+    const reach = Math.ceil(r / CELL);
+    const [cx, cz] = [Math.floor(x / CELL), Math.floor(z / CELL)];
+    for (let i = -reach; i <= reach; i++) for (let j = -reach; j <= reach; j++) {
+      const key = this.cellKey(cx + i, cz + j);
+      const have = this.grid.get(key);
+      if (have) this.grid.set(key, have.filter((t) => Math.hypot(t.x - x, t.z - z) > r));
+    }
+  }
+
   /** Take back trees given to `add` (a forest tile the player has left behind). */
   remove(trees: readonly TreeCollider[]): void {
     const gone = new Set(trees);

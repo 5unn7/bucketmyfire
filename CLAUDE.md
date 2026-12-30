@@ -311,6 +311,8 @@ Coming back on the stick is eased more than going forward (`pullResponse`, `pull
 the wreck burns, or it splashes and sinks. `sim/WreckSim.ts` moves the pieces, `vfx/CrashScene.ts` cuts them from the real model once, `vfx/Blast.ts` draws the
 puffs; values in `CRASH`. The camera backs off and holds its own heading. `verify:crash` proves pieces settle and stay above ground.
 
+A crash always ends: `CRASH.giveUp` is the longest wait, whatever became of the wreck (one that slid into a lake before it caught fire used to hang the game).
+
 **Smooth first.** A pass that added speed shake, a wide speed zoom, streaking dust, 57° banks and springy (underdamped) lean was rejected as
 "too rough" (2026-12-27). Then Sunny asked for a wider view and "more acrobatic": steep banks and dives are welcome, roughness is not. Nothing shakes the view for speed alone; the camera follows the nose on a damped spring and never copies it; lean and
 tail are critically damped; Easy is the default handling. `render/framePacer.ts` evens out the frame times everything moves by,
@@ -398,6 +400,7 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
   the mirror is added as light, so never light it again. `aDepth` below 0 means dry land under an overhanging lake edge: draws nothing.
 - **Roads:** map data turns corners at a single point, so `world/roadCurves.ts` rounds them (not junctions, bridges or city streets). A road's height comes from `gradeLine`, which looks
   past the tile's edge so neighbouring tiles agree. `Banks` in `streamedRoads.ts` is the land beside it: drawn with the ground's own material, coloured from the ground at both its ends (`ROADBANK`).
+  Traffic drives the drawn grade too (`drivenRoad`), decks included; put nothing else on a road by `groundHeightAt`.
   Very bright ground is drawn as snow, so anything pale that isn't snow must say so in `cover` (sand does).
 - `meshes/groundSurface.ts` (fx `ground`) — height-blended splatting over tiles painted at load (`world/groundTiles.ts`:
   brush, bedrock). `meshes/foliageCards.ts` (fx `trees`) — alpha-tested branch cards with the cone trees' exact collision.
@@ -471,7 +474,9 @@ bridges, summits; a pot that banks when you stop and is lost if you hit somethin
 fire, medevac, supply, time trial), plus `wallet.ts` (`bmf.roam.v1`: cash and fitted parts, applied through `fitted(HeliClass)`). It returns cues;
 `Game.stepRoam`/`runRoam` act on them. HUD in `hud/RoamPanel.ts`, markers in `meshes/jobMarker.ts`, all values in `ROAM`. Play stays lawful and in
 the aircraft. Maps in `ROAM_MAPS` open this mode from the pickers. What hangs on the aircraft follows the job (`RoamMode.rig` → `Game.setRig`): bucket for a fire, crates
-for supply, stretcher for medevac, nothing otherwise. Gate: `npm run verify:roam`.
+for supply, stretcher for medevac, nothing otherwise. A job on offer can be taken or declined (Y / N), one in hand cancelled. The workshop button in the top bar opens
+wherever the aircraft stands (`Game.setDown`: ground, pad or roof, not water). Landing stops are never on a road (`jobLand` `offRoad`), and taking a job fells the trees round
+them (`Game.cutGlades`, `ROAM.jobs.glade`). None of it is tied to one region. Gate: `npm run verify:roam`.
 
 ### Input
 

@@ -3,7 +3,7 @@ import { STREAMED } from '../config';
 import { TileStream, type TileJob } from '../render/TileStream';
 import type { World } from '../World';
 import { forestSample, type ForestPlan, type TreeKind } from '../world/forest';
-import { createTreeField, scatterTrees, type PackedCell, type TreeCollider, type TreeField, type TreeSpecies } from './trees';
+import { createTreeField, fellTrees, scatterTrees, type PackedCell, type TreeCollider, type TreeField, type TreeSpecies } from './trees';
 import { speciesRng } from './treeSpecies';
 
 /**
@@ -45,6 +45,8 @@ export interface StreamedTrees extends TreeField {
   /** Plant for up to `budgetMs`; true once everything in view stands. */
   update(camX: number, camZ: number, budgetMs: number): boolean;
   readonly filled: number;
+  /** Clear the trees already standing within `r`; `burnt` must keep the spot clear when its tile is planted again. */
+  fell(x: number, z: number, r: number): void;
 }
 
 /** Scatter one tile of one kind of tree. Runs in the worker, or a little at a time in the game where there is none. */
@@ -140,6 +142,13 @@ export function createStreamedTrees(o: StreamedTreeOptions): StreamedTrees {
       return stream.filled;
     },
     update: (x, z, budgetMs) => stream.update(x, z, budgetMs),
+    fell(x, z, r) {
+      for (const s of stream.tiles()) {
+        if (Math.max(Math.abs(x - s.cx), Math.abs(z - s.cz)) > size / 2 + r) continue;
+        fellTrees(s.field, x - s.cx, z - s.cz, r);
+        for (let i = 0; i < s.solid.length; i += 5) if (Math.hypot(s.solid[i] + s.cx - x, s.solid[i + 1] + s.cz - z) <= r) s.solid[i + 3] = s.solid[i + 2] = -1e6; // not solid once it hardens, either
+      }
+    },
     cull(x, z, share) {
       harden(x, z);
       for (const s of stream.tiles()) s.field.cull(x - s.cx, z - s.cz, share);

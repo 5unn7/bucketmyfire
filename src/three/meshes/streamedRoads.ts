@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { World } from '../World';
+import type { RoadRuntime, World } from '../World';
 import { GROUND, MOUNTAIN, ROADBANK, ROADS, STREAMED } from '../config';
 import { tileTexture } from './groundSurface';
 import { deckTopAt } from './bridges';
@@ -64,29 +64,35 @@ function roadTiles(world: World, cellOf: (x: number, z: number) => number): Map<
       strip = { line, pts: [p], width: road.width, paved: !!road.paved };
       if (k >= 0) out.set(k, [...(out.get(k) ?? []), strip]);
     };
-    const all: { x: number; z: number }[] = [];
-    for (let i = 1; i < road.pts.length; i++) {
-      const [a, b] = [road.pts[i - 1], road.pts[i]];
-      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / STREAMED.roadStep));
-      for (let s = i === 1 ? 0 : 1; s <= steps; s++) all.push({ x: a.x + ((b.x - a.x) * s) / steps, z: a.z + ((b.z - a.z) * s) / steps });
-    }
-    // Where one curve runs into the next, points crowd together, and a small rise between two of them reads as a step.
-    const line: P[] = [];
-    all.forEach((p, i) => {
-      const last = line[line.length - 1];
-      const near = (q: { x: number; z: number }): boolean => Math.hypot(p.x - q.x, p.z - q.z) < STREAMED.roadStep * 0.6;
-      if (!last || i === all.length - 1 || (!near(last) && !near(all[all.length - 1]))) line.push({ ...p, dx: 0, dz: 0, i: line.length });
-    });
-    // Worked out before the road is cut up, so both sides of a tile border turn the same way.
-    line.forEach((p, i) => {
-      const [a, b] = [line[Math.max(0, i - 1)], line[Math.min(line.length - 1, i + 1)]];
-      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-      p.dx = (b.x - a.x) / len;
-      p.dz = (b.z - a.z) / len;
-    });
+    const line = roadLine(road);
     line.forEach(push);
   }
   return out;
+}
+
+/** A road's middle, with a point every few units and the way it runs at each. */
+function roadLine(road: RoadRuntime): P[] {
+  const all: { x: number; z: number }[] = [];
+  for (let i = 1; i < road.pts.length; i++) {
+    const [a, b] = [road.pts[i - 1], road.pts[i]];
+    const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / STREAMED.roadStep));
+    for (let s = i === 1 ? 0 : 1; s <= steps; s++) all.push({ x: a.x + ((b.x - a.x) * s) / steps, z: a.z + ((b.z - a.z) * s) / steps });
+  }
+  // Where one curve runs into the next, points crowd together, and a small rise between two of them reads as a step.
+  const line: P[] = [];
+  all.forEach((p, i) => {
+    const last = line[line.length - 1];
+    const near = (q: { x: number; z: number }): boolean => Math.hypot(p.x - q.x, p.z - q.z) < STREAMED.roadStep * 0.6;
+    if (!last || i === all.length - 1 || (!near(last) && !near(all[all.length - 1]))) line.push({ ...p, dx: 0, dz: 0, i: line.length });
+  });
+  // Worked out before the road is cut up, so both sides of a tile border turn the same way.
+  line.forEach((p, i) => {
+    const [a, b] = [line[Math.max(0, i - 1)], line[Math.min(line.length - 1, i + 1)]];
+    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    p.dx = (b.x - a.x) / len;
+    p.dz = (b.z - a.z) / len;
+  });
+  return line;
 }
 
 /** Every nth point, both ends kept so ribbons still join. */
@@ -210,6 +216,36 @@ function* roadMesh(world: World, cx: number, cz: number, step: number, drawn: (x
 }
 
 const EVEN = 10; // passes of evening out: each reaches one point further along the road
+
+const REACH = 16; // points worked out at a time
+
+/**
+ * The drawn road as something to drive on: its points, and the height and lean at each, worked out a stretch at a time
+ * when `at` first asks for it. Follows the same grade as the ribbon, decks and causeways included.
+ */
+export function drivenRoad(world: World, road: RoadRuntime): { pts: readonly { x: number; z: number }[]; at(i: number): { y: number; tilt: number } } {
+  const line = roadLine(road);
+  const known: ({ y: number; tilt: number } | undefined)[] = [];
+  const bridges = world.bridgeSites();
+  const surface = (x: number, z: number): number => Math.max(world.groundHeightAt(x, z), (world.waterLevelAt(x, z) ?? -Infinity) + ROADS.bridgeLift);
+  return {
+    pts: line,
+    at(i) {
+      const have = known[i];
+      if (have) return have;
+      const from = i - (i % REACH);
+      const pts = line.slice(from, from + REACH);
+      const grade = gradeLine(world, { line, pts, width: road.width, paved: true });
+      for (const p of pts) {
+        const over = deckTopAt(bridges, p.x, p.z);
+        const { y, tilt } = grade(p.i);
+        const [nx, nz] = [-p.dz * road.width, p.dx * road.width];
+        known[p.i] = over !== null ? { y: over + 0.04, tilt: 0 } : { y: Math.max(y, surface(p.x, p.z), surface(p.x + nx, p.z + nz) - tilt, surface(p.x - nx, p.z - nz) + tilt) + STREAMED.roadLift, tilt };
+      }
+      return known[i]!;
+    },
+  };
+}
 
 /**
  * The height and lean a road crew would have built: over small dips, not down into them. It is worked out from the land
