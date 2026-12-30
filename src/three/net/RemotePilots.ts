@@ -169,7 +169,7 @@ export class RemotePilots {
   }
 
   private spawn(r: RemoteState): Ghost {
-    const mesh = createHelicopter(r.heli);
+    const mesh = createHelicopter(r.heli, undefined, 1024);
     this.scene.add(mesh.group);
 
     // Slung bucket + its own longline (mirrors Game's local rig). BucketSim's ctor hangs it `ropeLength`
@@ -235,9 +235,10 @@ export class RemotePilots {
 
     const grp = g.mesh.group;
     grp.position.set(g.x, g.y, g.z);
-    grp.rotation.set(g.bank * g.mesh.bankSign, g.yaw, g.pitch, 'YZX');
+    grp.rotation.set(g.bank, g.yaw, g.pitch, 'YZX');
     // Spin the rotors so a ghost reads as alive in the air, not parked (full-rate; ghosts are airborne).
     g.mesh.rotor.rotation.y += FLIGHT.rotorSpin * dt;
+    g.mesh.setRpm?.(1);
     g.mesh.tailRotor.rotation.x += FLIGHT.tailRotorSpin * dt;
 
     // Float the callsign above the heli (the sprite billboards toward the camera on its own).

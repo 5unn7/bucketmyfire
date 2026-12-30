@@ -71,11 +71,9 @@ async function optimizeTextures() {
 
 // --- MODELS -----------------------------------------------------------------
 // meshopt-compress the single-file glbs in place (originals are tiny licensed downloads; re-encoding
-// is a lossless geometry repack). The multi-file gltf helis (blackhawk/bell212) are left for a
-// follow-up (they need repacking to .glb + a loader path change).
+// is a lossless geometry repack). The helicopters are built and packed by scripts/build-helis.mjs.
 const MODELS = [
   'public/animals/animals-opt.glb',
-  'public/models/uh1/huey-opt.glb',
 ];
 
 async function optimizeModels() {

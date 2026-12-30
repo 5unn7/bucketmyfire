@@ -22,7 +22,7 @@ system and ship from **one** static client-side build:
 
 Art is **procedural-first** (geometry + GLSL + runtime textures), with a **few licensed
 downloaded assets** swapped in behind procedural fallbacks: the glTF helicopters under
-`public/models/`, the wildlife glb, the `public/textures/smoke-puff.png` sprite, and the
+`public/models/helis/`, the wildlife glb, the `public/textures/smoke-puff.png` sprite, and the
 rotor-audio mp3 — each credited by a `license.txt`/`ATTRIBUTION.txt` beside it. (The old "zero
 binary assets" rule has softened to "procedural unless procedural can't get there, then a
 credited fallback.")
@@ -448,6 +448,10 @@ finale), listed by `ui/missionList.ts` in the hub's Missions tab and on `/campai
 coordinates, so they survive map changes. `verify:campaign` flies each with a human-paced pilot (`oracle.runPaced`) and also
 fails if doing nothing wins. Missions open strictly in order. NEXT and RETRY rebuild the Game in place, and a Game is
 built paused: `switchMission` must end in `begin()`. Never reuse a retired mission id (saves remember it, see `retireOldWins`). An unknown `?m=<id>` falls through to the province, so old bookmarks still land on a live game.
+
+**Helicopter models** are built offline: `node scripts/build-helis.mjs [bells|hawk]` sorts the credited masters in `assets/helis/` (not served) into
+named materials, bakes contact shade, adds crew and cabins, and writes `public/models/helis/`. Never edit those .glb files. Paint is not in them: `meshes/heliPaint.ts`
+draws each livery on a canvas and projects it from the side and top. Keep the material names (`paint`, `glass`, `blade`, `hub`…): `heliModels.ts` and the crash scene go by them.
 
 **3 helicopters are playable** (`meshes/heliModels.ts` registry + `ui/profile.ts` picker; physics is
 shared; unlock via career points OR spending wallet points). Audio is `audio/HeliAudio.ts` (a recorded

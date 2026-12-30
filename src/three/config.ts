@@ -636,7 +636,7 @@ export const HELI_CLASSES: Record<string, HeliClass> = {
     toughness: 1.0,
   },
   'bell-212': {
-    id: 'bell-212', hook: [1.1, 0.42], side: [1.6, 0.95, 1.75], capacity: 150, fillRate: 55,
+    id: 'bell-212', hook: [2.4, 0.5], side: [2.2, 0.95, 1.75], capacity: 150, fillRate: 55,
     powerMul: 1.15, speedMul: 1.12, climbMul: 1.1, yawMul: 1.05, dragMul: 0.92, controlMul: 0.95, collectiveMul: 0.95,
     toughness: 1.15,
   },
@@ -1627,7 +1627,7 @@ export const GODRAYS = {
 
 // Fx `sheen`: the helicopter mirrors the live sky (see meshes/sheen.ts).
 export const SHEEN = {
-  paint: 1.3, // strength of the clear top coat on the paint
+  paint: 0.55, // strength of the clear top coat on the paint: more, and a low sun ahead bleaches the colours from the seat behind
   glass: 3,
   blade: 0.5,
   facing: 0.05, // share reflected looking straight at a panel; it rises to full at a glancing angle

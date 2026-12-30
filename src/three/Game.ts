@@ -1105,6 +1105,7 @@ export class Game {
     this.heli = createHelicopter(
       this.heliId,
       this.realSky && sheenLevel !== 'off' ? createSheen(this.realSky, (this.scene.fog as THREE.Fog).color, this.sun.color, sheenLevel) : undefined,
+      tier.current.name === 'low' ? 1024 : 2048,
     );
     if (this.airLevel !== 'off') {
       this.scene.add((this.vortices = new RotorVortices(this.airLevel)).mesh);
@@ -1777,9 +1778,7 @@ export class Game {
     // --- Pose the airframe from the sim (YZX: yaw about +Y, pitch +Z, roll +X) ---
     const g = this.heli.group;
     g.position.copy(this.heliSim.position);
-    // bankSign flips the roll for a chirality-mirrored model (the UH-60 glTF) so every airframe banks
-    // the same way off the one shared `bank`; +1 for the rest. Pitch/yaw are mirror-invariant.
-    g.rotation.set(this.heliSim.bank * this.heli.bankSign, this.heliSim.yaw, this.heliSim.pitch, 'YZX');
+    g.rotation.set(this.heliSim.bank, this.heliSim.yaw, this.heliSim.pitch, 'YZX');
     if (this.stretcher?.visible) {
       // Posed rather than parented: the downloaded airframe replaces the group's children when it arrives.
       this.stretcher.position.set(...resolveHeliClass(this.heliId).side).applyQuaternion(g.quaternion).add(g.position);
@@ -1788,6 +1787,7 @@ export class Game {
     // Rotors spin at a rate scaled by the live RPM (0 on the cold deck → full once spooled).
     this.heli.rotor.rotation.y += FLIGHT.rotorSpin * this.rotorRpm * dt;
     this.heli.tailRotor.rotation.x += FLIGHT.tailRotorSpin * this.rotorRpm * dt;
+    this.heli.setRpm?.(this.rotorRpm);
 
     if (this.crashed || this.heliSim.crashing) this.updateWreck(dt);
     else if (this.engineStarted && !this.crash.ready && g.getObjectByName('heliModel')) this.crash.prepare();
@@ -2167,7 +2167,7 @@ export class Game {
     // kicks (drop recoil / douse thump / hard landing / strike / detonation) arrive via chase.kick
     // at their events.
     const speed01 = Math.min(1, this.heliSim.speed / FLIGHT.maxSpeed);
-    const visualBank = this.heliSim.bank * this.heli.bankSign;
+    const visualBank = this.heliSim.bank;
     const heatProx = Math.max(0, 1 - this.nearestFireDist(hp.x, hp.z, activeFires) / CAMERA.rumbleHeatDist);
     const downed = this.crashed || this.heliSim.crashing;
     const rumble = downed
@@ -2568,7 +2568,8 @@ export class Game {
 
     // Hot gas leaves the pipe behind the mast, streams aft and is left behind by the airspeed.
     this.exhaust.heat = this.airLevel === 'high' ? this.rotorRpm : 0;
-    this.exhaust.from.set(rotor.position.x - R * 0.34, rotor.position.y - R * 0.13, 0).applyMatrix4(group.matrixWorld);
+    const [pipeX, pipeY] = this.heli.exhaust ?? [rotor.position.x - R * 0.34, rotor.position.y - R * 0.13];
+    this.exhaust.from.set(pipeX, pipeY, 0).applyMatrix4(group.matrixWorld);
     this.exhaust.to
       .set(-AIR.exhaustLength * (0.6 + 0.4 * speed01), AIR.exhaustLength * 0.25 * (1 - speed01), 0)
       .applyQuaternion(group.quaternion)
@@ -3270,7 +3271,7 @@ export class Game {
     this.crashCause = cause;
     const { group } = this.heli;
     group.position.copy(sim.position);
-    group.rotation.set(sim.bank * this.heli.bankSign, sim.yaw, sim.pitch, 'YZX');
+    group.rotation.set(sim.bank, sim.yaw, sim.pitch, 'YZX');
     // Forward speed pitches it over its nose; whatever turn or roll it had carries on.
     const v = _wreckVel.set(sim.velX, -sink, sim.velZ);
     const spin = new THREE.Vector3(v.z, 0, -v.x).multiplyScalar(0.05).add(new THREE.Vector3(0, -sim.turning, 0));
