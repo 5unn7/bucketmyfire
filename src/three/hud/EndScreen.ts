@@ -10,7 +10,6 @@
 import { UI, FS, FW, R, GRADE, el, frosted, scrim, prefersReducedMotion } from '../ui/theme';
 import { shareScoreCard } from '../ui/shareCard';
 import { bestScore } from '../missions/progress';
-import { CAMPAIGN } from '../missions/catalog';
 import { bannerButton, fmtTime } from './common';
 import { openStore } from '../ui/storeLink';
 import { PROVINCE_COPY } from '../province/strings';
@@ -23,9 +22,7 @@ export class EndScreen {
   private readonly pilotName?: string; // callsign from onboarding — personalizes the banner
   /** Mission name, captured from the briefing → the hero headline + the Share text. Set by `setContext`. */
   missionName = '';
-  private missionIndex = -1; // 0-based campaign order (→ "Mission N / total" meta line); -1 = not a campaign mission
   private missionPlace = ''; // the home base / community name (→ the meta line); '' when unpinned
-  private isCampaign = false; // true → this run is one of the 8 linear missions (drives the "N / total" + best bar)
   private fireOut = true; // winning this mission means every fire is out (picks the closing line)
   private prevBest: number | null = null; // best score BEFORE this run — captured at briefing so the debrief can show the delta + "NEW BEST"
   private banner?: HTMLDivElement;
@@ -39,14 +36,12 @@ export class EndScreen {
   /**
    * Capture the mission context the debrief reads — called once from `HUD.setMissionContext`, BEFORE the run
    * (so `prevBest` is the score to beat, not this run's freshly-recorded one). Drives the hero headline
-   * (the mission NAME), the "place · Mission N / total" meta line, and the new-best delta bar.
+   * (the mission NAME), the place line, and the new-best delta bar.
    */
   setContext(def: MissionDef): void {
     this.missionName = def.name;
-    this.missionIndex = def.index;
     this.fireOut = def.objectives.some((o) => o.kind === 'extinguishAll');
     this.missionPlace = def.places?.base ?? '';
-    this.isCampaign = CAMPAIGN.some((m) => m.id === def.id);
     this.prevBest = bestScore(def.id); // null for a first clear; for a Daily Burn replay, the prior day-record to beat
   }
 
@@ -117,11 +112,7 @@ export class EndScreen {
     card.appendChild(
       el('div', { fontSize: FS.banner, fontWeight: FW.heavy, letterSpacing: '0.5px', marginTop: this.missionName ? '5px' : '0', lineHeight: '1.05', color: headColor, textShadow: `0 0 16px ${headColor}55` }, headline),
     );
-    const metaBits = [
-      this.missionPlace,
-      this.isCampaign && this.missionIndex >= 0 ? `Mission ${this.missionIndex + 1} / ${CAMPAIGN.length}` : '',
-    ].filter(Boolean);
-    if (metaBits.length) card.appendChild(metaLine(metaBits.join(' · ')));
+    if (this.missionPlace) card.appendChild(metaLine(this.missionPlace));
 
     // Run grade — the headline accolade (win only). The 1..3 star MEDAL is the hero, the letter RANK a
     // chip beside it, laid out as one horizontal medal row.
@@ -187,7 +178,7 @@ export class EndScreen {
     // labeled section header (with a "NEW BEST" stamp when the run beat the stored best). On a crash (no
     // breakdown) we fall back to the plain "what you did" summary + a single score line.
     split = card.childElementCount;
-    const newBest = s.won && this.isCampaign && (this.prevBest === null || s.score > this.prevBest);
+    const newBest = s.won && (this.prevBest === null || s.score > this.prevBest);
     if (d?.breakdown) {
       card.appendChild(sectionHeader('SCORE', newBest ? 'NEW BEST' : ''));
       card.appendChild(scoreBreakdownBlock(d.breakdown, d.timeSec, wide));
@@ -221,17 +212,13 @@ export class EndScreen {
       card.appendChild(el('div', { fontSize: FS.title, fontWeight: FW.bold, marginTop: '12px' }, `Score ${s.score.toLocaleString()}`));
     }
 
-    // Progression payoff: a win that just crossed a heli's campaign gate celebrates it here, so the
-    // reward isn't invisible until the player wanders back to the aircraft carousel.
-    if (s.won && s.unlocked && s.unlocked.length) card.appendChild(unlockCallout(s.unlocked, this.end?.onHeli));
     }
 
     const scoreEnd = card.childElementCount;
     if (this.end) {
       // Primary action row — the obvious next move (advance / retry) + back to the menu.
       const row = el('div', { display: 'flex', gap: '10px', justifyContent: 'center', marginTop: shortVp ? '12px' : '20px', flexWrap: 'wrap' });
-      if (s.won && this.end.hasNext) row.appendChild(bannerButton(this.end.nextLabel ?? 'NEXT ▸', 'primary', this.end.onNext));
-      if (!s.won && !this.end.noRetry) row.appendChild(bannerButton('↻ RETRY', 'primary', this.end.onRetry));
+      if (!s.won) row.appendChild(bannerButton('↻ RETRY', 'primary', this.end.onRetry));
       row.appendChild(bannerButton('MENU', 'ghost', this.end.onMenu));
       // Short viewports (a phone on its side) can't fit the breakdown: pin the next move so it never needs a scroll.
       if (shortVp && !wide) Object.assign(row.style, { position: 'sticky', bottom: '-13px', zIndex: '1', margin: '12px -22px 0', padding: '10px 22px', background: UI.cardGlassDeep });
@@ -441,38 +428,6 @@ function bestBar(score: number, prevBest: number): HTMLDivElement {
     }),
   );
   box.appendChild(track);
-  return box;
-}
-
-/** The "NEW AIRCRAFT UNLOCKED" celebration strip on the end screen — one gold-framed (warm "fight"
- *  register) panel listing each airframe whose campaign gate this win just crossed (name + tagline). */
-function unlockCallout(items: { id: string; name: string; tagline: string }[], onHeli?: (id: string) => void): HTMLDivElement {
-  const box = el('div', {
-    marginTop: '16px',
-    padding: '12px 16px',
-    borderRadius: R.md,
-    border: `1px solid ${UI.menu}66`,
-    background: UI.menuFill,
-    boxShadow: `0 0 16px ${UI.menu}33`,
-    textAlign: 'center',
-  });
-  box.appendChild(
-    el('div', { fontSize: FS.label, fontWeight: FW.heavy, letterSpacing: '2px', color: UI.menu }, '🎉 NEW AIRCRAFT UNLOCKED'),
-  );
-  for (const it of items) {
-    box.appendChild(el('div', { fontSize: FS.title, fontWeight: FW.bold, marginTop: '6px' }, `🚁 ${it.name}`));
-    box.appendChild(el('div', { fontSize: FS.meta, color: UI.textCool, marginTop: '1px' }, it.tagline));
-  }
-  if (onHeli) {
-    const { id } = items[items.length - 1];
-    const fly = bannerButton('FLY IT FROM NOW ON', 'secondary', () => {
-      onHeli(id);
-      fly.textContent = "✓ IT'S YOURS";
-      fly.disabled = true;
-    });
-    fly.style.marginTop = '10px';
-    box.appendChild(fly);
-  }
   return box;
 }
 

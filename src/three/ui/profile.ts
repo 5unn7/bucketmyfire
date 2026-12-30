@@ -7,15 +7,14 @@
  *
  * Scope: ONE map is playable today (the live boreal world); the other maps are
  * `available: false` placeholders ("Coming soon"). All THREE helicopters are
- * playable, but the campaign GATES them — they are not all unlocked at the start:
- * the Bell 205A-1 is open from mission one, the Bell 212 unlocks once you've cleared
- * `unlockAfter` missions, and the UH-60 unlocks for the last three. `isHeliUnlocked()`
- * resolves that gate against `missions/progress`; the pickers (Onboarding +
- * the hangar) render a locked card with the requirement until it's met.
+ * playable, but not from the start: the Bell 205A-1 is, and the other two open after
+ * `unlockJobs` radio jobs in the open world. `isHeliUnlocked()` resolves that, and the
+ * picker on the Play page (home/heliGrid.ts) says how many jobs are left.
  */
 
 import { getProgress, getPurchasedHelis, recordHeliPurchase } from '../missions/progress';
 import { careerScore } from '../missions/rank';
+import { loadSavings } from '../roam/wallet';
 import { mapCards } from '../maps/registry';
 import { cleanCallsign, randomCallsign } from './callsign';
 
@@ -48,6 +47,8 @@ export interface CatalogItem {
   /** Campaign gate (helis): missions that must be CLEARED before this airframe is
    *  flyable. 0/undefined → open from the start. See isHeliUnlocked(). */
   unlockAfter?: number;
+  /** Radio jobs finished in the open world that open this helicopter. The way a new pilot earns it. */
+  unlockJobs?: number;
   /** Career-points PRICE (helis): the alternative unlock path — buy the airframe with points instead
    *  of waiting for the campaign gate. 0/undefined → not purchasable (only the mission gate opens it).
    *  Spent against the wallet (availablePoints = career points − points already spent). See buyHeli(). */
@@ -71,12 +72,9 @@ export const MAPS: CatalogItem[] = mapCards().map((c) => ({
 // the airframe AND how it flies/carries/survives. The spec bars below illustrate that class:
 // 205 = slow/forgiving/small, 212 = medium, UH-60 = fast/big/twitchy/tough.
 //
-// They unlock TWO ways (either suffices): by campaign progress (`unlockAfter` = missions to clear) OR
-// by SPENDING career points (`cost`). A new pilot starts on the trainer and earns the heavier ships —
-// the 205 is open, the 212 unlocks after the first two missions (in time for the first real wall), and
-// the Black Hawk for the last three (the set-piece + finale) — but a points-rich pilot stuck on a gate
-// can buy the next airframe early. (Additive — clearing a tier never takes an earlier airframe away,
-// and a points purchase is permanent.) The mission gate stays the "free" path; `cost` is the shortcut.
+// They unlock TWO ways (either suffices): by finishing radio jobs in the open world (`unlockJobs`) OR by
+// SPENDING career points from Open Skies (`cost`). A new pilot starts on the trainer and earns the heavier
+// ships. An unlock is never taken away: `unlockAfter` still honours missions cleared in an old save.
 //
 // `imageUrl` is a cinematic key-art render of each airframe in its livery over a boreal wildfire
 // (public/images/heli/, ROOT-absolute — BASE_URL is './' in prod, i.e. page-relative, and 404s on
@@ -106,7 +104,8 @@ export const HELIS: CatalogItem[] = [
     tagline: 'Twin-engine medium',
     blurb: 'The Twin-Pac sister of the Huey: more power, a bigger belly, and a tougher airframe. A balanced step up from the 205: faster and carries more, still steady in the gusts off the lakes.',
     available: true,
-    unlockAfter: 2, // earned at Mission 3 — the first real wall (Hold the Line)
+    unlockAfter: 2, // kept for pilots who earned it in the retired missions
+    unlockJobs: 5,
     cost: 5000, // …or buy it early with career points (the spend-to-unlock path)
     accent: '#d8a12a',
     glyph: '🚁',
@@ -124,7 +123,8 @@ export const HELIS: CatalogItem[] = [
     tagline: 'Supreme, a handful',
     blurb: 'A big four-blade utility ship: the fastest, biggest tank (double the 205), and toughest airframe. But heavy and twitchy down low; all that momentum overshoots, so it takes a confident hand. Supreme range and payload for an experienced pilot.',
     available: true,
-    unlockAfter: 5, // unlocks from Mission 6 (Three Towns, the set-piece) through After Burn + the finale
+    unlockAfter: 5, // kept for pilots who earned it in the retired missions
+    unlockJobs: 15,
     cost: 15000, // …or buy it early with career points (a steep but reachable shortcut to the top ship)
     accent: '#5b6b50',
     glyph: '🚁',
@@ -174,8 +174,7 @@ function testUnlockAll(): boolean {
 
 /**
  * Is a helicopter flyable right now? It must exist (`available`) AND be unlocked by ANY path:
- * the TEST gate (dev / `?qa` / `?unlockall`), the campaign gate (cleared ≥ `unlockAfter`, default
- * 0 → open from the start), OR a career-points purchase. Pass a pre-read `cleared` count and
+ * the TEST gate (dev / `?qa` / `?unlockall`), radio jobs finished in the open world (`unlockJobs`), missions cleared in an old save (`unlockAfter`), OR a career-points purchase. Pass a pre-read `cleared` count and
  * `purchased` list when gating a whole picker grid so it doesn't re-hit storage per card.
  */
 export function isHeliUnlocked(
@@ -183,7 +182,12 @@ export function isHeliUnlocked(
   cleared: number = missionsCleared(),
   purchased: string[] = getPurchasedHelis(),
 ): boolean {
-  return heli.available && (testUnlockAll() || cleared >= (heli.unlockAfter ?? 0) || purchased.includes(heli.id));
+  return heli.available && (testUnlockAll() || cleared >= (heli.unlockAfter ?? 0) || jobsLeft(heli) === 0 || purchased.includes(heli.id));
+}
+
+/** Radio jobs still to finish before this helicopter opens. */
+export function jobsLeft(heli: CatalogItem): number {
+  return Math.max(0, (heli.unlockJobs ?? 0) - loadSavings().jobs);
 }
 
 // --- Career-points economy (spend-to-unlock) --------------------------------
@@ -224,27 +228,14 @@ export type BuyResult = { ok: boolean; reason?: 'unavailable' | 'owned' | 'free'
  */
 export function buyHeli(heli: CatalogItem): BuyResult {
   if (!heli.available) return { ok: false, reason: 'unavailable' };
-  const cleared = missionsCleared();
   const purchased = getPurchasedHelis();
   if (purchased.includes(heli.id)) return { ok: false, reason: 'owned' };
-  if (cleared >= (heli.unlockAfter ?? 0)) return { ok: false, reason: 'free' }; // already earned the free way
+  if (isHeliUnlocked(heli)) return { ok: false, reason: 'free' }; // already earned the free way
   const cost = heliCost(heli);
   if (cost <= 0) return { ok: false, reason: 'priceless' };
   if (availablePoints() < cost) return { ok: false, reason: 'funds' };
   recordHeliPurchase(heli.id);
   return { ok: true };
-}
-
-/**
- * Helicopters whose campaign gate is crossed by going from `before` to `after` cleared missions —
- * i.e. `unlockAfter` lands in `(before, after]`. Drives the on-win "NEW AIRCRAFT UNLOCKED" callout:
- * Game samples the cleared count either side of recording a win and asks which airframes just opened.
- */
-export function newlyUnlockedHelis(before: number, after: number): CatalogItem[] {
-  return HELIS.filter((h) => {
-    const at = h.unlockAfter ?? 0;
-    return h.available && at > before && at <= after;
-  });
 }
 
 const STORAGE_KEY = 'bmf.profile.v1';

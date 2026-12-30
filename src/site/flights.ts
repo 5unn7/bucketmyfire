@@ -1,7 +1,6 @@
 /**
- * The flights the Play page (src/campaign/main.ts) offers beside the missions.
+ * The flights the Play page (src/campaign/main.ts) offers.
  */
-import { ROAM_HREF } from '../three/roam/buildRoam';
 import { esc } from './siteNav.mjs';
 
 export interface Flight {
@@ -13,30 +12,32 @@ export interface Flight {
   cta: string;
 }
 
-export const OPEN_WORLD: Flight = {
-  href: ROAM_HREF,
-  img: '/images/maps/vancouver-flight.webp',
-  kicker: 'Open world',
-  name: 'British Columbia',
-  text: 'Take off from Vancouver and go anywhere. Rescues, supply runs, fires and stunts all pay.',
-  cta: 'Fly free',
-};
-
-export const SOLO_SHIFT: Flight = {
-  href: '/?province=1&region=saskatchewan&solo=1',
-  img: '/images/missions/saskatchewan/FirstLight.webp',
-  kicker: 'Solo shift',
-  name: 'Saskatchewan',
-  text: 'Fires keep breaking out. Hold the towns, on your own and at your own pace.',
-  cta: 'Fly solo',
-};
+/** The maps to roam, in the order they are offered. */
+export const MAPS: readonly Flight[] = [
+  {
+    href: '/?roam=1&region=british-columbia',
+    img: '/images/maps/vancouver-flight.webp',
+    kicker: 'Mountains, coast, city',
+    name: 'British Columbia',
+    text: 'Take off from Vancouver.',
+    cta: 'Fly BC',
+  },
+  {
+    href: '/?roam=1&region=saskatchewan',
+    img: '/images/missions/saskatchewan/FirstLight.webp',
+    kicker: 'Lakes, forest, prairie',
+    name: 'Saskatchewan',
+    text: 'Lakes everywhere, and fire in the north.',
+    cta: 'Fly Saskatchewan',
+  },
+];
 
 export const OPEN_SKIES: Flight = {
   href: '/?province=1',
   img: '/images/missions/saskatchewan/Backburn.webp',
   kicker: 'Everyone together',
   name: 'Open Skies',
-  text: 'Every pilot flies the same fires today, on one leaderboard. Hold the towns longer than they do.',
+  text: 'Every pilot fights the same fires today, on one leaderboard.',
   cta: 'Join the shift',
 };
 

@@ -2,7 +2,7 @@
  * Pick the helicopter you fly, everywhere: the choice is saved on the profile and every mission and mode boots with it.
  * Locked ones say what opens them, and can be bought with points right on the card.
  */
-import { HELIS, availablePoints, buyHeli, defaultHeli, heliCost, isHeliUnlocked, loadProfile, missionsCleared, saveHeli, type CatalogItem } from '../profile';
+import { HELIS, availablePoints, buyHeli, defaultHeli, heliCost, isHeliUnlocked, jobsLeft, loadProfile, missionsCleared, saveHeli, type CatalogItem } from '../profile';
 import { ic } from './icons';
 
 /** The helicopter the next flight will use. */
@@ -17,11 +17,11 @@ function card(h: CatalogItem, cleared: number, wallet: number, picked: string): 
     const on = h.id === picked;
     return `<button type="button" class="helicard${on ? ' sel' : ''}" aria-pressed="${on}" data-heli="${h.id}">${art}<span class="hc-sub">${on ? 'Flying' : 'Tap to fly'}</span>${on ? `<span class="hc-flag">${ic('check')}</span>` : ''}</button>`;
   }
-  const left = (h.unlockAfter ?? 0) - cleared;
+  const left = jobsLeft(h);
   const cost = heliCost(h);
   const buy = cost > 0 && wallet >= cost;
   return (
-    `<div class="helicard ${buy ? 'buyable' : 'locked'}">${art}<span class="hc-sub">${left} more mission${left === 1 ? '' : 's'}</span>` +
+    `<div class="helicard ${buy ? 'buyable' : 'locked'}">${art}<span class="hc-sub">${left} more job${left === 1 ? '' : 's'}</span>` +
     (buy
       ? `<button type="button" class="btn ember sm block hc-buy" data-buy="${h.id}">${cost.toLocaleString('en-US')} pts</button>`
       : `<span class="hc-flag">${ic('lock')}</span>`) +

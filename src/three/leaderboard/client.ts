@@ -165,43 +165,6 @@ export async function submitScore(s: ScoreSubmission): Promise<boolean> {
   }
 }
 
-type HeldRun = Omit<ScoreSubmission, 'pilot'>;
-const HELD_KEY = 'bmf.heldscores.v1';
-
-function heldRuns(): HeldRun[] {
-  try {
-    const runs: unknown = JSON.parse(localStorage.getItem(HELD_KEY) ?? '[]');
-    return Array.isArray(runs) ? (runs as HeldRun[]).filter((r) => typeof r?.missionId === 'string' && isFinite(r.score)) : [];
-  } catch {
-    return [];
-  }
-}
-
-function keepHeld(runs: HeldRun[]): void {
-  try {
-    if (runs.length) localStorage.setItem(HELD_KEY, JSON.stringify(runs));
-    else localStorage.removeItem(HELD_KEY);
-  } catch {
-    // Storage blocked: the win still counts on this device's own board.
-  }
-}
-
-/** Keep a win made before the pilot had a callsign (best run per mission), so it can go on the board under their name. */
-export function holdScore(run: HeldRun): void {
-  if (!isConfigured()) return;
-  const runs = heldRuns();
-  const old = runs.find((r) => r.missionId === run.missionId);
-  if (old && old.score >= run.score) return;
-  keepHeld([...runs.filter((r) => r !== old), run]);
-}
-
-/** Post the held wins under the callsign just chosen. One that doesn't get through waits for the next flight. */
-export async function sendHeldScores(pilot: string): Promise<void> {
-  for (const run of heldRuns()) {
-    if (await submitScore({ pilot, ...run })) keepHeld(heldRuns().filter((r) => r.missionId !== run.missionId));
-  }
-}
-
 /**
  * Capture a marketing/notify lead — an email (+ the pilot's callsign) for the leadlist. Fire-and-forget
  * like submitScore: resolves true on a 2xx, false on any failure (unconfigured, malformed email, network,

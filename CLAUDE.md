@@ -130,11 +130,11 @@ Keep this layer Three-free: the ~1 MB game bundle must download **only** on a pl
   Skies play tile, the Map card, the "Wear the fight." merch banner, and a Fireline promo).
   It uses the kit + `injectHomeStyles` components, one visual language with the game. Any `GAME_PARAMS` (`?m`,`autostart`,`qa`,`ffa`,`province`,`daily`,`editor`,`dev`,
   `heliview`,`kit`,`tune`) hand straight off to `import('./three/main')`.
-- **One place to choose** (Sunny, 2026-12-30: "Dont change site, but only game page and selections", so leave the front page and other site pages alone).
-  The Play page (`src/campaign/main.ts`, served at `/campaign/` and `/open-skies/`, tabs `#missions`, `#open-world`, `#open-skies`; the site's nav calls it Campaign)
-  holds everything there is to fly and the helicopter picker (`ui/home/heliGrid.ts`, saved for every mode). There is **no in-game hub**: MENU returns to the tab the
-  flight came from (`goToMenu`). A newcomer's first mission starts without a form; the callsign screen comes after the first win or before a shared shift
-  (`bootNamed`, `withCallsign`). After mission 8, NEXT goes to free roam.
+- **One place to choose** (Sunny, 2026-12-30: "Dont change site, but only game page and selections", so leave the front page and other site pages alone;
+  then "Remove 8 mission. Lets just keep open world with random missions popping"). The Play page (`src/campaign/main.ts`, served at `/campaign/` and
+  `/open-skies/`; the site's nav calls it Campaign) offers the maps in `src/site/flights.ts` as free roam, the helicopter picker (`ui/home/heliGrid.ts`,
+  saved for every mode) and Open Skies. Helicopters open after `unlockJobs` radio jobs. There is **no in-game hub**: MENU returns to this page
+  (`goToMenu`). Only a shared shift asks for a callsign first (`bootNamed`). An old `?m=` link lands in free roam over Saskatchewan.
 - **Multi-page static site** (`vite.config.ts` `rollupOptions.input`): `index.html → src/hub.ts`,
   `campaign/index.html → src/campaign/main.ts`, `open-skies/index.html → src/campaign/main.ts`,
   `fireline/index.html → src/halloffame/main.ts`, `fireline/story/index.html → src/halloffame/story.ts`. Plus the generated legal pages

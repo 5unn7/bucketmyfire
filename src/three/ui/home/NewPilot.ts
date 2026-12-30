@@ -7,7 +7,7 @@
  */
 
 import { validateCallsign, MAX_CALLSIGN } from '../callsign';
-import { isNameTaken, getClientId, sendHeldScores } from '../../leaderboard/client';
+import { isNameTaken, getClientId } from '../../leaderboard/client';
 import { isValidEmail, isConfigured, saveToCloud } from '../../leaderboard/cloudSave';
 import { openCloudSave } from '../CloudSave';
 import { loadProfile, saveProfile, findItem, firstAvailable, isHeliUnlocked, defaultHeli, missionsCleared, MAPS, HELIS } from '../profile';
@@ -188,7 +188,6 @@ export class NewPilotScreen {
       mapId: savedMap?.available ? savedMap.id : firstAvailable(MAPS).id,
       heliId: savedHeli && isHeliUnlocked(savedHeli, cleared) ? savedHeli.id : defaultHeli(),
     });
-    void sendHeldScores(name);
   }
 
   private finish(): void {
