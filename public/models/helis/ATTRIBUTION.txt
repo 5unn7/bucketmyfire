@@ -1,0 +1,16 @@
+The three helicopters are adapted works, built by scripts/build-helis.mjs from the masters in assets/helis/.
+
+bell-205a1.glb, bell-212.glb
+  Adapted from "Bell UH-1 Iroquois (Huey)" by helijah (https://sketchfab.com/helijah)
+  https://sketchfab.com/3d-models/bell-uh-1-iroquois-huey-f3ca0e7bfcd5479d900e76438be0d76f
+  License: Sketchfab Standard (commercial use permitted WITH credit).
+  Changes: re-sorted and repainted, instruments removed, pilots added; the 212 has a longer nose and a new twin-engine cowling.
+
+uh-60.glb
+  This work is based on "US Army UH-60M Black Hawk low poly model"
+  (https://sketchfab.com/3d-models/us-army-uh-60m-black-hawk-low-poly-model-854bf0feee5b42dc92ac5329976f7942)
+  by Yi Tsung Lee (https://sketchfab.com/WTigerTw)
+  licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+  Changes: guns and army lettering removed, doors closed, windows opened, seats and pilots added, repainted.
+
+Credit must appear in the game's credits.
