@@ -74,6 +74,13 @@ const CSS = `
 .bmf-hud .purse{ display:flex; align-items:center; padding:0 calc(var(--pod) * 0.34); font-size:var(--pod-fs); font-weight:var(--fw-bold);
   color:var(--menu); font-variant-numeric:tabular-nums; }
 .bmf-hud .purse:empty{ display:none; }
+/* The workshop: dim in the air, lit once the skids are down. */
+.bmf-hud .shop-cell{ display:grid; place-items:center; width:calc(var(--pod) * 1.1); height:calc(var(--pod) * 1.1); padding:0; border-radius:var(--r-md);
+  border:1px solid transparent; background:var(--panel); color:var(--text); pointer-events:auto; cursor:pointer; touch-action:manipulation; transition:color .2s ease, background .2s ease; }
+.bmf-hud .shop-cell svg{ width:52%; height:52%; display:block; }
+.bmf-hud .shop-cell:not(.on) svg{ opacity:.4; }
+.bmf-hud .shop-cell.on{ color:var(--ink); background:var(--accent); }
+.bmf-hud .shop-cell:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
 
 /* One gauge POD — a stroked icon + a bold numeric readout. The hairline divider lives on the cell's left
    edge; the chamber edge separates the first cell, so the leading pod drops its divider (was a JS write). */
@@ -113,6 +120,7 @@ const CSS = `
 .bmf-hud .dispatch.job{ padding:9px 12px 10px; border:0; box-shadow:none; }
 .bmf-hud .dispatch.job .head{ display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
 .bmf-hud .dispatch.job .head button{ flex:0 0 auto; margin:-4px -5px 0 0; }
+.bmf-hud .dispatch.job .choice{ display:flex; gap:8px; margin-top:8px; }
 .bmf-hud .btn{ font-family:var(--font-read); letter-spacing:0; text-transform:none; }
 .bmf-hud .dispatch.job .far{ margin-top:6px; font-size:var(--fs-title); font-weight:var(--fw-semibold); font-variant-numeric:tabular-nums; white-space:pre; }
 .bmf-hud .dispatch.show, .bmf-hud .crew-bar.show{ display:block; }

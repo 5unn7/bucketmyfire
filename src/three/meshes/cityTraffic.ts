@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import type { World } from '../World';
-import { CITY } from '../config';
+import { CITY, ROADS, STREAMED } from '../config';
 import type { CityData } from '../maps/cityData';
 import type { FrameContext } from '../render/FrameContext';
+import { deckTopAt } from './bridges';
+import { drivenRoad } from './streamedRoads';
 import { mkRng } from './buildingKit';
 
 interface Lane {
   pts: number[]; // x, y, z…
   run: number[]; // distance along to each point
   w: number;
+  open: ReturnType<typeof drivenRoad> | null; // a road out into the country: hilly, and quiet once out there; knows its own height at each point
   next: number[]; // lanes leaving from its end (negative = driven backwards, as ~index)
   prev: number[]; // and from its start
 }
@@ -30,23 +33,32 @@ export function createCityTraffic(world: World, city: Pick<CityData, 'buildings'
   const T = CITY.traffic;
   const lanes: Lane[] = [];
   const ends = new Map<string, number[]>();
-  const add = (pts: number[], w: number): void => {
+  const add = (pts: number[], w: number, open: Lane['open'] = null): void => {
     const run = [0];
     for (let i = 3; i < pts.length; i += 3) run.push(run[run.length - 1] + Math.hypot(pts[i] - pts[i - 3], pts[i + 2] - pts[i - 1]));
-    const k = lanes.push({ pts, run, w, next: [], prev: [] }) - 1;
+    const k = lanes.push({ pts, run, w, open, next: [], prev: [] }) - 1;
     for (const [at, id] of [[0, k], [pts.length - 3, ~k]] as const) {
       const key = `${Math.round(pts[at] / 2)},${Math.round(pts[at + 2] / 2)}`;
       ends.set(key, [...(ends.get(key) ?? []), id]);
     }
   };
-  for (const r of world.roads) if (r.width >= T.minWidth) add(r.pts.flatMap((p) => [p.x, NaN, p.z]), r.width);
+  const flat = (pts: readonly { x: number; z: number }[]): number[] => pts.flatMap((p) => [p.x, NaN, p.z]);
+  for (const r of world.roads) {
+    if (r.width < T.minWidth) continue;
+    const road = r.pts.some((p) => !world.cityAt(p.x, p.z)) ? drivenRoad(world, r) : null;
+    add(flat(road?.pts ?? r.pts), r.width, road);
+  }
   for (const d of city.decks) if (d.w >= T.minWidth) add(d.pts, d.w);
   lanes.forEach((l, k) => {
     const key = (at: number): string => `${Math.round(l.pts[at] / 2)},${Math.round(l.pts[at + 2] / 2)}`;
     l.prev = (ends.get(key(0)) ?? []).filter((e) => e !== k);
     l.next = (ends.get(key(l.pts.length - 3)) ?? []).filter((e) => e !== ~k);
   });
-  const near: number[] = [];
+  // The road as it is drawn: over a bridge it is the deck, over other water a causeway.
+  const bridges = world.bridgeSites();
+  const roadAt = (x: number, z: number): number => deckTopAt(bridges, x, z) ?? Math.max(world.groundHeightAt(x, z), (world.waterLevelAt(x, z) ?? -Infinity) + ROADS.bridgeLift) + STREAMED.roadLift;
+  const near: { lane: number; i: number; upTo: number }[] = []; // stretches of road in reach; `upTo` adds up how busy they are
+  let room = 0; // cars these roads can hold
   let nearAt = { x: Infinity, z: Infinity };
 
   const geo = carShape();
@@ -75,11 +87,19 @@ export function createCityTraffic(world: World, city: Pick<CityData, 'buildings'
   const place = (c: Car, first: boolean, x: number, z: number): void => {
     if (!near.length) return;
     for (let tries = 0; tries < 6; tries++) {
-      const k = near[Math.floor(rnd() * near.length)];
+      const at = rnd() * near[near.length - 1].upTo;
+      let [lo, hi] = [0, near.length - 1];
+      while (lo < hi) {
+        const m = (lo + hi) >> 1;
+        if (near[m].upTo < at) lo = m + 1;
+        else hi = m;
+      }
+      const { lane: k, i } = near[lo];
       const l = lanes[k];
-      const s = rnd() * l.run[l.run.length - 1];
-      const i = Math.min(l.run.length - 2, l.run.findIndex((r) => r > s) - 1);
-      if (i < 0 || (!first && Math.hypot(l.pts[i * 3] - x, l.pts[i * 3 + 2] - z) < T.reach * 0.55)) continue;
+      const t = rnd();
+      const s = l.run[i] + (l.run[i + 1] - l.run[i]) * t;
+      const away = Math.hypot(l.pts[i * 3] + (l.pts[i * 3 + 3] - l.pts[i * 3]) * t - x, l.pts[i * 3 + 2] + (l.pts[i * 3 + 5] - l.pts[i * 3 + 2]) * t - z);
+      if (away > T.reach || (!first && away < T.reach * 0.55)) continue;
       Object.assign(c, { lane: k, dir: rnd() < 0.5 ? 1 : -1, s, v: T.speed[0] + rnd() * (T.speed[1] - T.speed[0]) + (l.w > 5 ? 3 : 0) });
       return;
     }
@@ -91,14 +111,24 @@ export function createCityTraffic(world: World, city: Pick<CityData, 'buildings'
       if (Math.hypot(x - nearAt.x, z - nearAt.z) > 120) {
         nearAt = { x, z };
         near.length = 0;
+        let busy = 0;
+        room = 0;
         lanes.forEach((l, k) => {
-          const h = Math.floor(l.run.length / 2) * 3;
-          if (Math.hypot(l.pts[h] - x, l.pts[h + 2] - z) < T.reach) for (let n = 0; n < 1 + (l.run[l.run.length - 1] * (l.w > 5 ? 3 : l.w > 4 ? 1.4 : 0.5)) / 40; n++) near.push(k); // by length, and main streets are busier
+          for (let i = 0; i < l.run.length - 1; i++) {
+            const len = l.run[i + 1] - l.run[i];
+            const reach = T.reach + len / 2;
+            const dx = (l.pts[i * 3] + l.pts[i * 3 + 3]) / 2 - x;
+            const dz = (l.pts[i * 3 + 2] + l.pts[i * 3 + 5]) / 2 - z;
+            if (dx * dx + dz * dz > reach * reach) continue;
+            const quiet = l.open && !world.cityAt(x + dx, z + dz);
+            room += Math.min(len, T.reach * 2) / T.gap[quiet ? 1 : 0];
+            near.push({ lane: k, i, upTo: (busy += len * (quiet ? T.gap[0] / T.gap[1] : 1) * (l.w > 5 ? 3 : l.w > 4 ? 1.4 : 0.5)) }); // main streets are busier
+          }
         });
       }
       if (fresh) for (const c of cars) c.lane = -1;
       cars.forEach((c, i) => {
-        if (c.lane < 0) place(c, fresh, x, z);
+        if (c.lane < 0 && i < room) place(c, fresh, x, z);
         if (c.lane < 0) {
           mesh.setMatrixAt(i, hidden);
           return;
@@ -133,13 +163,15 @@ export function createCityTraffic(world: World, city: Pick<CityData, 'buildings'
           mesh.setMatrixAt(i, hidden);
           return;
         }
+        const [here, there] = l.open ? [l.open.at(k - 1), l.open.at(k)] : [null, null];
+        if (here && there) [l.pts[a + 1], l.pts[b + 1]] = [here.y, there.y];
         const raised = l.pts[a + 1] === l.pts[a + 1];
         // City streets are close to flat, so a car looks up the ground under it one frame in eight and settles onto it.
         const newLane = c.on !== c.lane;
-        if (!raised && (newLane || (i + turn) % 8 === 0)) c.ground = world.groundHeightAt(px, pz) + 0.35;
+        if (!raised && (newLane || (i + turn) % 8 === 0)) c.ground = roadAt(px, pz);
         c.on = c.lane;
         c.y = raised ? l.pts[a + 1] + (l.pts[b + 1] - l.pts[a + 1]) * t : newLane && !(Math.abs(c.ground - c.y) < 2) ? c.ground : c.y + (c.ground - c.y) * 0.15;
-        const y = c.y;
+        const y = c.y + (here && there ? (here.tilt + (there.tilt - here.tilt) * t) * 0.42 * c.dir : 0);
         const climb = raised ? (l.pts[b + 1] - l.pts[a + 1]) / len : 0;
         // Written out rather than composed from angles: this runs for hundreds of cars every frame.
         const [fx, fz] = [(dx / len) * c.dir, (dz / len) * c.dir];

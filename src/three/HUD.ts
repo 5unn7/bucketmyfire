@@ -417,7 +417,7 @@ export class HUD {
     // The open-world modes (Open Skies / Living Province) swap the objective checklist for the LIVE
     // readout — pilots in the sky + the running points total (animated). The campaign/sandbox keeps the
     // objective checklist. (This replaced the old province "DISPATCH" shift panel.)
-    if (s.roam && this.roam) this.roam.render(s.roam, !!s.atBase);
+    if (s.roam && this.roam) this.roam.render(s.roam, !!s.landed);
     else if (s.live) this.renderLive(s.live);
     else this.renderObjectives(s.objectives);
 
