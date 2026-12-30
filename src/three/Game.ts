@@ -6,7 +6,8 @@ import { createStreamedTrees, type StreamedTrees } from './meshes/streamedTrees'
 import { createCity } from './meshes/city';
 import { createCityTraffic } from './meshes/cityTraffic';
 import { CitySolids } from './sim/CitySolids';
-import { createCargoNet, createStretcher } from './meshes/jobGear';
+import { createCargoNet, createStretcher, createTorch } from './meshes/jobGear';
+import { JobScene } from './meshes/jobScene';
 import { jobLand } from './roam/jobLand';
 import { getCity, type CityData } from './maps/cityData';
 import { createSurveyedTown } from './meshes/surveyedTown';
@@ -127,6 +128,7 @@ const _bucketQuat = new THREE.Quaternion();
 const _swivel = new THREE.Vector3();
 const _clear = new THREE.Vector3();
 const _beyond = new THREE.Vector3();
+const _nozzle = new THREE.Vector3(); // where the burn torch drips from
 const _hook = new THREE.Vector3(); // cargo hook in the world: on the belly under the mast, moving with the airframe's tilt
 const _bellyAnchor = new THREE.Vector3(); // what the pendulum hangs from: over the hook, at the height the hang is measured from
 
@@ -391,6 +393,10 @@ export class Game {
   private readonly living: boolean = false;
   private roam: RoamMode | null = null; // free roam (mission.roam): jobs, stunts, money
   private roamPanel: RoamPanel | null = null;
+  private torch: ReturnType<typeof createTorch> | null = null;
+  private jobScene: JobScene | null = null; // what stands at a fire job's stops, and the air tanker
+  private pour: { x: number; z: number; agl: number; litres: number } | null = null; // water let go this frame, for the crew's tank
+  private mops: { x: number; z: number; r: number; left: number }[] = []; // fires that ground crews are putting out
   private jobMarker: JobMarker | null = null;
   private province: ProvinceMode | null = null;
   private provBoardTimer = 0; // seconds since the last shared-board reputation push (vs PROVINCE.boardEverySec)
@@ -1248,7 +1254,7 @@ export class Game {
     this.input.mountReadouts(this.hud.speed.el, this.hud.height.el);
     // C5: hand the radar the live fire field so it shades the burnt area (and the live front).
     this.hud.setBurnField(this.fireSystem.fieldView());
-    if (savings) this.startRoam(savings);
+    if (savings) this.startRoam(savings, buildings);
     // The pre-flight DISPATCH briefing card no longer lives here — it's painted by `ui/Briefing.ts`
     // BEFORE this Game is constructed (so the UI loads instantly while the World builds behind it; see
     // main.ts bootMission). The sim + mission clock stay paused (inBriefing starts true) until that
@@ -1706,7 +1712,7 @@ export class Game {
       // AGL flight: the altitude band rides the World floor under the heli, and a
       // full bucket flies heavy (weight coupling).
       const floorY = this.landingFloorAt(this.heliSim.position.x, this.heliSim.position.z);
-      const payloadRatio = this.rig === 'cargo' ? ROAM.jobs.cargoLoad : this.water / this.capacity;
+      const payloadRatio = this.rig === 'cargo' || this.rig === 'torch' ? ROAM.jobs.cargoLoad : this.water / this.capacity;
       // Wind drift in world units/s — pushes the heli over the ground (headwind hurts).
       const back = this.borderWind();
       const windX = this.wind.vx * FLIGHT.windSpeed + back.x;
@@ -1800,7 +1806,7 @@ export class Game {
     let scraping = false;
     let dropping = false;
     let overWater = false;
-    if (this.payloadMode === 'water' && (this.bucketAttached || this.rig === 'cargo') && !this.crashed && !this.heliSim.crashing) {
+    if (this.payloadMode === 'water' && (this.bucketAttached || this.rig === 'cargo' || this.rig === 'torch') && !this.crashed && !this.heliSim.crashing) {
       ({ scooping, scraping, dropping, overWater } = this.updateSlungBucket(dtMs, c, frozen));
     }
 
@@ -1911,7 +1917,7 @@ export class Game {
     // structures they reach. The MISSION decides win/lose (below), not these directly. ---
     if (!frozen) {
       this.fireSystem.update(dtMs, this.wind);
-      if (this.roam) this.stepRoam(dt);
+      if (this.roam) this.stepRoam(dt, c.drop);
       else if (this.living) this.stepProvince(dt); // Living Province: emit dispatch calls + run the shift
       else if (this.endless) this.stepEndless(dt); // Open Skies: top up fires + tally the live score
       this.structures.update(dtMs, this.fireSystem.active());
@@ -2727,13 +2733,20 @@ export class Game {
   }
 
   /** Free roam: build the mode once the world and the HUD exist. */
-  private startRoam(savings: Savings): void {
+  private startRoam(savings: Savings, buildings: FxLevel): void {
     const w = this.world;
     const land = jobLand(w, this.city, this.solids, this.landingPads);
     this.roam = new RoamMode(land, Math.random, savings, MAPGEO.realUnitsPerKm);
     this.cargo = createCargoNet();
     this.stretcher = createStretcher();
-    this.scene.add(this.cargo.group, this.stretcher);
+    this.torch = createTorch();
+    this.scene.add(this.cargo.group, this.stretcher, this.torch.group);
+    this.jobScene = new JobScene(this.scene, {
+      groundAt: (x, z) => w.groundHeightAt(x, z) + this.drawOffset(x, z),
+      dry: (x, z) => !w.isOverWater(x, z),
+      buildings,
+      solid: (x, z, yaw) => this.solidCabin(x, z, yaw),
+    });
     this.setRig(null);
     this.jobMarker = new JobMarker(this.scene, (x, z) => w.groundHeightAt(x, z) + this.drawOffset(x, z));
     this.roamPanel = this.hud.startRoam({
@@ -2759,7 +2772,7 @@ export class Game {
     return this.baseSites.reduce((a, b) => (away(b) < away(a) ? b : a));
   }
 
-  private stepRoam(dt: number): void {
+  private stepRoam(dt: number, trigger: boolean): void {
     const roam = this.roam!;
     const { position: p, speed, vertSpeed, yaw, agl, track } = this.heliSim;
     const w = this.world;
@@ -2782,28 +2795,48 @@ export class Game {
         town: !w.cityAt(p.x, p.z) && w.communities.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < c.radius + 60),
         bridges: this.bridgePasses,
         burning: (x, z, r) => this.fireSystem.burningNear(x, z, r),
+        trigger,
+        pour: this.pour,
       }),
     );
     const { active, at } = roam.jobs;
     this.jobMarker!.update(roam.stop, active?.stops[at + 1] ?? null, this.chase.camera.position);
+    this.pour = null;
+    this.mops = this.mops.filter((m) => {
+      this.fireSystem.mop(m.x, m.z, m.r, dt / ROAM.fires.mopUpSec);
+      return (m.left -= dt) > 0;
+    });
+    const lit = this.rig === 'torch' && trigger && agl > MISSIONS.landAgl;
+    this.jobScene!.setLight(this.sun, this.hemi);
+    this.jobScene!.update(dt, active, at, {
+      heli: p,
+      velX: this.heliSim.velX,
+      velZ: this.heliSim.velZ,
+      eye: this.chase.camera.position,
+      hold: roam.jobs.hold,
+      torch: lit ? _nozzle.copy(this.bucketSim.position).setY(this.bucketSim.position.y + this.torch!.nozzleY) : null,
+      soak: (x, z, r) => this.fireSystem.mop(x, z, r, 1),
+    });
   }
 
   /** Hang what the job needs and take off what it doesn't: free flight is a clean aircraft. */
   private setRig(rig: Rig): void {
     this.rig = rig;
-    const load = rig === 'cargo' ? this.cargo! : this.bucket;
-    const slung = rig === 'bucket' || rig === 'cargo';
+    const load = rig === 'cargo' ? this.cargo! : rig === 'torch' ? this.torch! : this.bucket;
+    const slung = rig === 'bucket' || rig === 'cargo' || rig === 'torch';
     this.slung = load.group;
     this.slungAnchorY = load.topAnchorY;
     this.bucketAttached = rig === 'bucket';
     this.bucket.group.visible = rig === 'bucket';
     this.cargo!.group.visible = rig === 'cargo';
+    this.torch!.group.visible = rig === 'torch';
     this.stretcher!.visible = rig === 'stretcher';
     this.rope.visible = this.cargoHook.visible = slung;
     this.water = 0;
     this.bucketFull = this.dumping = this.dropActive = false;
     this.dropMarker.hide();
-    this.input.setDropVisible(rig === 'bucket');
+    this.input.setDropVisible(rig === 'bucket' || rig === 'torch');
+    this.input.setActionLabel(rig === 'torch' ? 'IGNITE' : 'DROP');
     this.hud.setFireTips(rig === 'bucket');
     const p = this.heliSim.position;
     this.bucketSim.parkAt(p.x, p.y - BUCKET3D.ropeLength, p.z);
@@ -2816,14 +2849,17 @@ export class Game {
         this.hud.pushComms('dispatch', c.text, c.tone);
         this.audio.playSquelch(c.tone);
       } else if (c.do === 'pop') this.roamPanel!.say(c.text, c.sub, c.good);
-      else if (c.do === 'ignite') this.fireSystem.igniteAt(c.x, c.z, this.fireSystem.cellsFromU(ROAM.jobs.fireStart));
+      else if (c.do === 'ignite') this.fireSystem.igniteAt(c.x, c.z, this.fireSystem.cellsFromU(c.r ?? ROAM.jobs.fireStart));
+      else if (c.do === 'mop') this.mops.push({ ...c, left: ROAM.fires.mopUpSec });
       else saveSavings(this.roam!.savings);
     }
   }
 
   /** The radar's pointer: the stop being flown to, or where the call on offer is. */
   private roamPins(): NonNullable<HudState['zones']> {
-    const s = this.roam!.stop ?? this.roam!.jobs.offer?.stops[0];
+    const { stop, watch, offer } = this.roam!.jobs;
+    if (stop?.kind === 'fire' && watch?.live.length) return watch.live.map((f) => ({ ...f, active: true, done: false, home: false }));
+    const s = stop?.area ?? stop ?? offer?.stops[0]?.area ?? offer?.stops[0];
     return s ? [{ x: s.x, z: s.z, active: true, done: false, home: false }] : [];
   }
 
@@ -3518,7 +3554,7 @@ export class Game {
     c: ControlState,
     frozen: boolean,
   ): { scooping: boolean; scraping: boolean; dropping: boolean; overWater: boolean } {
-    const crates = this.rig === 'cargo';
+    const crates = this.rig === 'cargo' || this.rig === 'torch';
     const fillRatio = crates ? ROAM.jobs.cargoLoad : this.water / this.capacity;
     // The load hangs under the rotor mast, so it pulls straight down through the lift. The hook tilts with the
     // airframe; the hang height does not, so how low you fly to scoop never depends on your pitch.
@@ -3972,6 +4008,7 @@ export class Game {
       this.chase.kick(CAMERA.kickDrop); // the payload releases — the airframe (and camera) feel it go
     }
     const p = this.resolveDrop(this.bucketSim.position.x, this.bucketSim.position.z, this.bucketSim.position.y);
+    this.pour = { x: p.cx, z: p.cz, agl: p.agl, litres: released };
     const res = this.fireSystem.douse(p.cx, p.cz, p.radius, released, p.densityMul);
     // Open Skies: stash this pour into the pending broadcast (latest centre, accumulated litres) so peers
     // replay it onto their own fire field — flushed on the pose cadence in stepPresence.

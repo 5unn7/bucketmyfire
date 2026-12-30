@@ -32,7 +32,7 @@ export function buildRoam(date: Date, region = ROAM_MAPS[0]): MissionDef {
     endless: true, // respawn after a crash, no end screen
     roam: true,
     fuel: false,
-    fire: { spreadScale: 0.7 },
+    fire: { spreadScale: 0.45 },
     fires: [],
     structures: { depot: true },
     script: [{ id: 'hello', trigger: { at: 'start' }, actions: [{ do: 'comms', speaker: 'dispatch', urgency: 'info', text: 'Dispatch. The sky is yours. Calls will come in on the radio.' }] }],

@@ -61,3 +61,26 @@ export function createStretcher(): THREE.Group {
   group.visible = false;
   return group;
 }
+
+/** The burn torch: a drum of jellied fuel in a frame, with a lit nozzle underneath. Hangs from the longline like the bucket. */
+export function createTorch(): { group: THREE.Group; topAnchorY: number; nozzleY: number } {
+  const group = new THREE.Group();
+  group.name = 'torch';
+  const steel = new THREE.MeshStandardMaterial({ color: 0x3a3f44, roughness: 0.6, metalness: 0.4 });
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material): void => {
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = true;
+    group.add(m);
+  };
+  add(new THREE.CylinderGeometry(0.42, 0.42, 1.5, 18).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xa82a1e, roughness: 0.55 }));
+  for (const x of [-0.5, 0.5]) add(new THREE.TorusGeometry(0.45, 0.04, 6, 20).rotateY(Math.PI / 2).translate(x, 0, 0), steel);
+  for (const z of [-0.5, 0.5]) add(new THREE.BoxGeometry(1.8, 0.06, 0.06).translate(0, -0.5, z), steel);
+  for (const x of [-0.85, 0.85]) add(new THREE.BoxGeometry(0.06, 0.06, 1.06).translate(x, -0.5, 0), steel);
+  add(new THREE.CylinderGeometry(0.05, 0.05, 0.8, 8).translate(0.3, -0.8, 0), steel);
+  add(new THREE.CylinderGeometry(0.1, 0.06, 0.16, 8).translate(0.3, -1.24, 0), steel);
+  const topAnchorY = 1.9;
+  const ropes = [[-0.85, -0.5], [0.85, -0.5], [-0.85, 0.5], [0.85, 0.5]].flatMap(([x, z]) => [x, -0.5, z, 0, topAnchorY, 0]);
+  group.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(ropes, 3)), new THREE.LineBasicMaterial({ color: 0x23251f })));
+  group.visible = false;
+  return { group, topAnchorY, nozzleY: -1.3 };
+}

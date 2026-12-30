@@ -560,6 +560,28 @@ export class FireSystem {
     return res;
   }
 
+  /** Ground crews at work: everything within `radius` loses `share` of full heat and stays out once it is cold. Scores nothing. */
+  mop(x: number, z: number, radius: number, share: number): void {
+    const r = Math.ceil(radius / this.cellSize);
+    const cx = Math.floor((x + this.halfX) / this.cellSize);
+    const cz = Math.floor((z + this.halfZ) / this.cellSize);
+    for (let row = Math.max(0, cz - r); row <= Math.min(this.nz - 1, cz + r); row++) {
+      const lo = Math.max(cx - r, this.liveLo[row]);
+      const hi = Math.min(cx + r, this.liveHi[row]);
+      for (let col = lo; col <= hi; col++) {
+        if ((col - cx) * (col - cx) + (row - cz) * (row - cz) > r * r) continue;
+        const i = row * this.nx + col;
+        this.preheat[i] = 0;
+        if (this.heat[i] <= 0) continue;
+        this.heat[i] = Math.max(0, this.heat[i] - share);
+        if (this.heat[i] <= DROP_PHYSICS.extinguishLock) {
+          this.heat[i] = 0;
+          this.scorch[i] = 1;
+        }
+      }
+    }
+  }
+
   // --- Accessors (read by Game.ts each frame) --------------------------------
 
   active(): readonly FireState[] {

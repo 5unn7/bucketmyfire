@@ -43,5 +43,7 @@ export function jobLand(w: World, city: CityData | null, solids: CitySolids | nu
     burnable: (x, z) => !w.isOverWater(x, z) && w.placement.fuelAt(x, z) > 0.35 && w.slopeAt(x, z) < 0.7,
     waterNear: (x, z) => w.isScoopWaterWithin(x, z, 700),
     inside: (x, z) => w.isInProvince(x, z),
+    prairie: (x, z) => w.prairieAt(x, z),
+    built: (x, z) => w.builtAt(x, z) > 0.05,
   };
 }

@@ -3,19 +3,28 @@
  * Numbers only: `Game` lights the fires, draws the markers and says the words.
  */
 import { ROAM } from '../config';
+import { FIRE_KINDS, FireCalls, FireWatch, type Blaze, type FireKind, type Pt, type Spark } from './fireJobs';
 
 const J = ROAM.jobs;
 
 export type JobKind = 'fire' | 'medevac' | 'supply' | 'race';
 
 export interface Stop {
-  kind: 'land' | 'gate' | 'fire';
+  kind: 'land' | 'gate' | 'fire' | 'scan' | 'torch' | 'fill';
   x: number;
   z: number;
   y?: number; // gates hang in the air, rooftops stand above the street
   facing?: number; // gates: heading through it
   pad?: boolean; // on a base's own helipad
   label: string;
+  // Fire jobs (see fireJobs.ts):
+  spots?: Pt[]; // fire: every place that has to be out...
+  r?: number; // ...and how far around each to look
+  spark?: Spark; // catches fire here: at a hot spot once it is found, along a line as it is lit
+  area?: Pt & { r: number }; // scan: where to search, since the spot itself is not given away
+  need?: number; // fill: litres
+  people?: 'crew' | 'off'; // someone to pick up, or to set down
+  cabin?: boolean; // stands beside a cabin that needs saving
 }
 
 export interface Job {
@@ -25,6 +34,7 @@ export interface Job {
   stops: Stop[];
   pay: number;
   limit: number; // s
+  blaze?: Blaze; // something is burning in this one
 }
 
 export interface Place {
@@ -45,6 +55,8 @@ export interface JobLand {
   burnable(x: number, z: number): boolean;
   waterNear(x: number, z: number): boolean; // enough to scoop, within reach
   inside(x: number, z: number): boolean;
+  prairie?(x: number, z: number): number; // 0 in forest .. 1 on open farmland
+  built?(x: number, z: number): boolean; // streets and houses
 }
 
 export interface JobFrame {
@@ -52,7 +64,10 @@ export interface JobFrame {
   y: number;
   z: number;
   yaw: number;
+  agl: number;
   landed: boolean;
+  trigger: boolean; // the drop button is held
+  pour: { x: number; z: number; agl: number; litres: number } | null; // water that left the bucket this frame, and where it lands
   /** Is anything still burning around this point? Asked about twice a second. */
   burning(x: number, z: number, radius: number): boolean;
 }
@@ -60,10 +75,11 @@ export interface JobFrame {
 export type JobEvent =
   | { is: 'offer'; job: Job }
   | { is: 'missed'; job: Job }
-  | { is: 'ignite'; x: number; z: number }
+  | { is: 'ignite'; x: number; z: number; r?: number }
+  | { is: 'mop'; x: number; z: number; r: number } // ground crews finish off what is left
   | { is: 'stop'; job: Job; next: Stop }
   | { is: 'paid'; job: Job; pay: number; hurry: number }
-  | { is: 'failed'; job: Job; why: 'time' | 'dropped' | 'crash' };
+  | { is: 'failed'; job: Job; why: 'time' | 'dropped' | 'crash' | 'lost' };
 
 const far = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -76,10 +92,14 @@ export class JobBoard {
   hold = 0; // 0..1 of the time on the ground this stop needs
   done = 0;
   private wait: number = J.firstSec;
-  private look = 0;
   private lastKind: JobKind | null = null;
+  private readonly fires: FireCalls;
+  private bag: FireKind[] = []; // every kind of fire comes round before any comes twice
+  watch: FireWatch | null = null; // what the fire is doing, on a fire job
 
-  constructor(private readonly land: JobLand, private readonly rng: () => number) {}
+  constructor(private readonly land: JobLand, private readonly rng: () => number) {
+    this.fires = new FireCalls(land, rng);
+  }
 
   get stop(): Stop | null {
     return this.active?.stops[this.at] ?? null;
@@ -114,18 +134,22 @@ export class JobBoard {
     this.active = job;
     this.at = 0;
     this.hold = 0;
-    this.look = 3; // give a fresh fire time to take before asking whether it is out
     this.left = job.limit;
-    const s = job.stops[0];
-    return [...(s.kind === 'fire' ? [{ is: 'ignite' as const, x: s.x, z: s.z }] : []), { is: 'stop', job, next: s }];
+    this.watch = job.blaze ? new FireWatch(job) : null;
+    return [...(job.blaze?.sparks ?? []).map((p) => ({ is: 'ignite' as const, ...p })), { is: 'stop', job, next: job.stops[0] }];
   }
 
-  end(why: 'time' | 'dropped' | 'crash'): JobEvent[] {
+  end(why: 'time' | 'dropped' | 'crash' | 'lost'): JobEvent[] {
     const job = this.active;
     if (!job) return [];
     this.active = null;
     this.wait = J.everySec;
-    return [{ is: 'failed', job, why }];
+    return [{ is: 'failed', job, why }, ...this.mop(job)];
+  }
+
+  private mop(job: Job): JobEvent[] {
+    this.watch = null;
+    return job.blaze ? [{ is: 'mop', ...job.blaze.area }] : [];
   }
 
   private fly(dt: number, f: JobFrame, out: JobEvent[]): void {
@@ -137,40 +161,69 @@ export class JobBoard {
     else if (s.kind === 'land') {
       this.hold = f.landed && far(f, s) < J.landRadius && (s.y === undefined || Math.abs(f.y - s.y) < 6) ? this.hold + dt / J.holdSec : 0;
       there = this.hold >= 1;
-    } else if ((this.look -= dt) <= 0) {
-      this.look = 0.5;
-      there = !f.burning(s.x, s.z, J.fireRadius);
+    }
+    if (this.watch) {
+      const news = this.watch.update(dt, f, s, this.at, out);
+      if (news === 'lost') {
+        out.push(...this.end('lost'));
+        return;
+      }
+      there ||= news === 'there';
+      if (s.kind === 'scan' || s.kind === 'fill') this.hold = this.watch.hold;
     }
     if (there) {
+      if (s.kind === 'torch' && s.spark) out.push({ is: 'ignite', ...s.spark });
       this.at++;
       this.hold = 0;
       const next = this.stop;
+      if (next?.kind === 'fire' && next.spark) out.push({ is: 'ignite', ...next.spark });
       if (next) out.push({ is: 'stop', job, next });
       else {
         const hurry = Math.round(job.pay * J.hurryBonus * Math.max(0, this.left / job.limit));
         this.active = null;
         this.wait = J.everySec;
         this.done++;
-        out.push({ is: 'paid', job, pay: job.pay + hurry, hurry });
+        out.push({ is: 'paid', job, pay: job.pay + hurry, hurry }, ...this.mop(job));
       }
     } else if (this.left <= 0) out.push(...this.end('time'));
   }
 
-  /** Something to do near here, never the same kind twice running. */
+  /** Something to do near here: a fire more often than not, and nothing twice running. */
   draw(f: { x: number; z: number; yaw: number }): Job | null {
-    const kinds: JobKind[] = (['fire', 'medevac', 'supply', 'race'] as const).filter((k) => k !== this.lastKind);
-    for (let i = kinds.length - 1; i > 0; i--) {
-      const j = Math.floor(this.rng() * (i + 1));
-      [kinds[i], kinds[j]] = [kinds[j], kinds[i]];
+    if (this.lastKind !== 'fire' || this.rng() < J.fireAgain) {
+      const job = this.fire(f);
+      if (job) return job;
     }
-    for (const k of kinds) {
+    for (const k of this.shuffled((['medevac', 'supply', 'race'] as const).filter((o) => o !== this.lastKind))) {
       const job = this[k](f);
       if (job) return job;
     }
+    return this.fire(f);
+  }
+
+  /** The next kind of fire that this piece of country can offer. */
+  private fire(f: { x: number; z: number }): Job | null {
+    if (!this.bag.length) this.bag = this.shuffled(FIRE_KINDS);
+    for (const kind of [...this.bag]) {
+      const job = this.fires.draw(kind, f);
+      if (!job) continue;
+      this.bag = this.bag.filter((k) => k !== kind);
+      return job;
+    }
+    this.bag = []; // nothing left in it suits this place
     return null;
   }
 
-  private price(kind: JobKind, from: { x: number; z: number }, stops: Stop[]): number {
+  private shuffled<T>(list: readonly T[]): T[] {
+    const out = [...list];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(this.rng() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  }
+
+  private price(kind: Exclude<JobKind, 'fire'>, from: { x: number; z: number }, stops: Stop[]): number {
     let d = 0;
     let p = from;
     for (const s of stops) {
@@ -203,17 +256,6 @@ export class JobBoard {
 
   private nearest(p: { x: number; z: number }): string {
     return [...this.land.places].sort((a, b) => far(a, p) - far(b, p))[0].name;
-  }
-
-  private fire(f: { x: number; z: number }): Job | null {
-    for (let i = 0; i < 40; i++) {
-      const p = this.spot(f, J.near, J.far * 0.6);
-      if (!this.land.inside(p.x, p.z) || !this.land.burnable(p.x, p.z) || !this.land.waterNear(p.x, p.z)) continue;
-      const stops: Stop[] = [{ kind: 'fire', ...p, label: 'Put the fire out' }];
-      const near = this.nearest(p);
-      return { kind: 'fire', title: `Wildfire near ${near}`, call: `New smoke near ${near}. You're the closest bucket.`, stops, pay: this.price('fire', f, stops), limit: J.fireSec };
-    }
-    return null;
   }
 
   /** Someone hurt on a summit or a highway, and the nearest base to take them to. */
