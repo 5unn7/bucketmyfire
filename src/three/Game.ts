@@ -109,7 +109,7 @@ import type { RoamPanel } from './hud/RoamPanel';
 import { ProvinceMode, type TownPin, type ShiftResult } from './province/ProvinceMode';
 import { provinceTownRefs } from './province/buildProvince';
 import { markFlown as markProvinceFlown, recordShift as recordProvinceShift, type ShiftSummary } from './province/career';
-import { GROUND, MAPGEO, ROAM, WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, HEALTH, BRIDGE, GRADE, TOD_ARC, DUSKLIGHT, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN, CITY, STRUCTURES } from './config';
+import { GROUND, MAPGEO, ROAM, PING, WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, HEALTH, BRIDGE, GRADE, TOD_ARC, DUSKLIGHT, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN, CITY, STRUCTURES } from './config';
 
 // Instrument calibration factors (world units → real-world HUD units). Derived from
 // the FLIGHT caps so the gauges stay consistent if those are retuned.
@@ -130,6 +130,7 @@ const _swivel = new THREE.Vector3();
 const _clear = new THREE.Vector3();
 const _beyond = new THREE.Vector3();
 const _nozzle = new THREE.Vector3(); // where the burn torch drips from
+const _ping = new THREE.Vector3();
 const _hook = new THREE.Vector3(); // cargo hook in the world: on the belly under the mast, moving with the airframe's tilt
 const _bellyAnchor = new THREE.Vector3(); // what the pendulum hangs from: over the hook, at the height the hang is measured from
 
@@ -400,6 +401,8 @@ export class Game {
   private pour: { x: number; z: number; agl: number; litres: number } | null = null; // water let go this frame, for the crew's tank
   private mops: { x: number; z: number; r: number; left: number }[] = []; // fires that ground crews are putting out
   private jobMarker: JobMarker | null = null;
+  private ping: { x: number; y: number; z: number; near: boolean } | null = null; // the pilot's mark on the map
+  private readonly pingLight = createLandingZone(false, parseInt(UI.ping.slice(1), 16), false);
   private province: ProvinceMode | null = null;
   private provBoardTimer = 0; // seconds since the last shared-board reputation push (vs PROVINCE.boardEverySec)
   private readonly provTownPins: TownPin[] = []; // reused each frame → no per-frame radar-pin allocation
@@ -1148,6 +1151,13 @@ export class Game {
     this.scene.add(this.rope);
     this.dropMarker = new DropMarker(this.scene); // predicted-impact ring (adds itself to the scene)
     this.fireHeads = new FireHeadMarkers(this.scene); // fire-head chevrons (adds itself to the scene)
+    this.pingLight.setState('active');
+    this.pingLight.group.scale.set(PING.column[0], PING.column[1], PING.column[0]);
+    this.pingLight.group.visible = false;
+    this.pingLight.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) (o.material as THREE.Material).blending = THREE.NormalBlending; // keeps its colour against a bright sky
+    });
+    this.scene.add(this.pingLight.group);
     this.scene.add(this.spray.points); // pooled drop-spray particle cloud
     this.scene.add(this.smoke.points); // pooled per-fire smoke plumes
     if (this.flames) this.scene.add(this.flames.mesh);
@@ -1256,6 +1266,7 @@ export class Game {
     this.input.mountReadouts(this.hud.speed.el, this.hud.height.el);
     // C5: hand the radar the live fire field so it shades the burnt area (and the live front).
     this.hud.setBurnField(this.fireSystem.fieldView());
+    this.hud.onPing((at) => this.setPing(at));
     if (savings) this.startRoam(savings, buildings);
     // The pre-flight DISPATCH briefing card no longer lives here — it's painted by `ui/Briefing.ts`
     // BEFORE this Game is constructed (so the UI loads instantly while the World builds behind it; see
@@ -2480,6 +2491,7 @@ export class Game {
       // modes (Open Skies + Living Province) hide the checklist entirely — they use the LIVE pilots+points
       // readout (`live`, below) instead; only the campaign/sandbox renders the objective ledger.
       objectives: this.endless ? undefined : this.runtime.tracker,
+      ping: this.stepPing(),
       fuel: this.fuelSim ? this.fuelSim.fuel : undefined,
       fuelLow: this.fuelSim ? this.fuelSim.low : undefined,
       zones: this.roam ? this.roamPins() : this.crew ? this.crew.views.map((v) => ({ x: v.x, z: v.z, active: v.active, done: v.done, home: v.home, lost: v.lost })) : undefined,
@@ -2533,6 +2545,50 @@ export class Game {
       rpm: this.rotorRpm, // cold-start spool: the drone winds up with the rotor
       engineHolding: !this.engineStarted && this.hud.engineHold, // crank only sounds while START is held
     });
+  }
+
+  private setPing(at: { x: number; z: number } | null): void {
+    this.pingLight.group.visible = !!at;
+    this.ping = null;
+    if (!at) return;
+    const y = this.surfaceAt(at.x, at.z);
+    this.pingLight.group.position.set(at.x, y, at.z);
+    this.ping = { ...at, y, near: this.pingAway(at) < PING.reach };
+  }
+
+  private pingAway(at: { x: number; z: number }): number {
+    return Math.hypot(at.x - this.heliSim.position.x, at.z - this.heliSim.position.z);
+  }
+
+  /** Clears the ping once flown to, and works out where it stands in the view. One set where you already are waits until you have left. */
+  private stepPing(): HudState['ping'] {
+    const { ping } = this;
+    if (!ping) return undefined;
+    const away = this.pingAway(ping);
+    if (away > PING.reach) ping.near = false;
+    else if (!ping.near) {
+      this.setPing(null);
+      this.roamPanel?.say("You're there", undefined, true);
+      return undefined;
+    }
+    const cam = this.chase.camera;
+    this.pingLight.setViewDistance(this.pingLight.group.position.distanceTo(cam.position));
+    cam.updateMatrixWorld();
+    const eye = _ping.set(ping.x, ping.y + PING.lift, ping.z).applyMatrix4(cam.matrixWorldInverse);
+    const ahead = eye.z < 0;
+    const right = eye.x >= 0;
+    eye.applyMatrix4(cam.projectionMatrix);
+    const [sx, sy] = [(eye.x + 1) / 2, (1 - eye.y) / 2];
+    const side = ahead && sx > PING.edge && sx < 1 - PING.edge ? 0 : right ? 1 : -1;
+    const [top, bottom] = side ? PING.band : [0.12, 0.8];
+    return {
+      x: ping.x,
+      z: ping.z,
+      km: away / MAPGEO.realUnitsPerKm,
+      sx: side === 0 ? sx : side > 0 ? 1 - PING.edge : PING.edge,
+      sy: ahead ? THREE.MathUtils.clamp(sy, top, bottom) : (top + bottom) / 2,
+      side,
+    };
   }
 
   /** What the air does round the aircraft: rotor load (sound, shudder), tip vapour and the exhaust plume. */

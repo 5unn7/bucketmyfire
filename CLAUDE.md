@@ -485,6 +485,10 @@ slowly and stalls, so a fire that is coming at something is a `Run`: a path whos
 lost, ground crews mop the area up (`FireSystem.mop`), so fires never pile up. Fires stay out of Vancouver (`land.city`). `meshes/jobScene.ts` draws the tank, cabins, sprinklers, people and tanker.
 `scripts/firePilot.ts` fights every kind with the real fire for the gate: a slow pilot with the smallest bucket must win, and doing nothing must lose.
 
+**Map ping** (every mode, `PING` in config): the radar (`hud/Radar.ts`) opens into a north-up map that zooms out to the whole playfield (`clampZoom` works it out from the world's
+longest side; never hard-code a limit). A tap on it sets the pilot's one ping, a tap on the ping clears it, the X closes the map. `Game.setPing`/`stepPing` own it: a light over the place,
+a mark with the distance in the view (`hud/PingMarker.ts`), a pin and a line on the radar, all in `UI.ping`. It clears itself on arrival.
+
 ### Input
 
 `Input.ts` merges keyboard and on-screen touch behind one `read(): ControlState`
