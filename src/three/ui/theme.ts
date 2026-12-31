@@ -75,6 +75,7 @@ export const UI = {
   ctaHi: 'linear-gradient(180deg, #ffdd76 0%, #f4b441 100%)',
   ctaInk: '#3a2406',
   ctaGlow: 'rgba(239,170,43,0.42)',
+  ping: '#ff6be6', // the pilot's own map ping and the line to it: magenta, as real glass cockpits draw the active waypoint
   // Text hierarchy
   text: 'rgba(255,255,255,0.94)',
   textSubtle: 'rgba(255,255,255,0.76)', // subtle body / SUBTEXT white — softened from 0.82 so the secondary

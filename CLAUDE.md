@@ -487,6 +487,10 @@ lost, ground crews mop the area up (`FireSystem.mop`), so fires never pile up. F
 The tanker must be seen: led, it comes in over the pilot and holds `tankerAhead` in front of them; at other fires being fought it crosses the near side every `passEvery` s. Never fly it behind the camera.
 `scripts/firePilot.ts` fights every kind with the real fire for the gate: a slow pilot with the smallest bucket must win, and doing nothing must lose.
 
+**Map ping** (every mode, `PING` in config): the radar (`hud/Radar.ts`) opens into a north-up map that zooms out to the whole playfield (`clampZoom` works it out from the world's
+longest side; never hard-code a limit). A tap on it sets the pilot's one ping, a tap on the ping clears it, the X closes the map. `Game.setPing`/`stepPing` own it: a light over the place,
+a mark with the distance in the view (`hud/PingMarker.ts`), a pin and a line on the radar, all in `UI.ping`. It clears itself on arrival.
+
 ### Input
 
 `Input.ts` merges keyboard and on-screen touch behind one `read(): ControlState`

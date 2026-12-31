@@ -2259,6 +2259,15 @@ export const CONFIG_DEFAULTS: Record<string, Record<string, unknown>> = JSON.par
 applyConfigOverrides(CONFIG_REGISTRY);
 
 /** Free roam (src/three/roam/): stunts, radio jobs, money. Distances in units (1u = 1.2 m), speeds in units/s, pay in dollars. */
+// The pilot's ping, set by tapping the map: a tall light over the place and a mark in the view.
+export const PING = {
+  reach: 120, // units from it that count as there: the ping clears itself
+  column: [2, 5], // the landing-zone light, this much wider and taller
+  lift: 26, // the mark in the view stands this far above the ground
+  edge: 0.09, // out of sight, it waits this far in from the side of the screen...
+  band: [0.54, 0.58], // ...between these heights, clear of the instruments and the controls
+};
+
 export const ROAM = {
   stunts: {
     lowSpeed: 30, // slower than this and flying low is just flying low
