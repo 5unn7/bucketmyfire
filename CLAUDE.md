@@ -473,7 +473,8 @@ bridges, summits; a pot that banks when you stop and is lost if you hit somethin
 fire, medevac, supply, time trial), plus `wallet.ts` (`bmf.roam.v1`: cash and fitted parts, applied through `fitted(HeliClass)`). It returns cues;
 `Game.stepRoam`/`runRoam` act on them. HUD in `hud/RoamPanel.ts`, markers in `meshes/jobMarker.ts`, all values in `ROAM`. Play stays lawful and in
 the aircraft. Maps in `ROAM_MAPS` open this mode from the pickers. What hangs on the aircraft follows the job (`RoamMode.rig` → `Game.setRig`): bucket for a fire, crates
-for supply, stretcher for medevac, nothing otherwise. A job on offer can be taken or declined (Y / N), one in hand cancelled. The workshop button in the top bar opens
+for supply, stretcher for medevac, nothing otherwise. The bucket button (B) puts one on or takes it off anywhere the hook is free (`RoamMode.swapBucket`), and while it hangs empty the nearest
+water is marked in the world, on the radar and in the job panel (`Game.findFill`). A job on offer can be taken or declined (Y / N), one in hand cancelled. The workshop button in the top bar opens
 wherever the aircraft stands (`Game.setDown`: ground, pad or roof, not water). Landing stops are never on a road (`jobLand` `offRoad`), and taking a job fells the trees round
 them (`Game.cutGlades`, `ROAM.jobs.glade`). None of it is tied to one region: `JobLand` tells the board what the land is like
 (`outback`, `prairie`, `shore`, `peak`), so Saskatchewan gets canoeists, anglers, farmers and bush camps where BC gets climbers. Cars drive both maps in free roam. Gate: `npm run verify:roam`.
@@ -483,6 +484,7 @@ at houses), `strikes`, `hidden` (find it low and slow), `cutoff` (crew out befor
 `sprinklers` (kits to three cabins) and `tanker` (lead the air tanker through gates). `FireCalls` picks real ground for one; `FireWatch` runs its fire. The fire field alone spreads
 slowly and stalls, so a fire that is coming at something is a `Run`: a path whose next step lights only while the one before still burns. Put its front out and it stops. When a job ends, won or
 lost, ground crews mop the area up (`FireSystem.mop`), so fires never pile up. Fires stay out of Vancouver (`land.city`). `meshes/jobScene.ts` draws the tank, cabins, sprinklers, people and tanker.
+The tanker must be seen: led, it comes in over the pilot and holds `tankerAhead` in front of them; at other fires being fought it crosses the near side every `passEvery` s. Never fly it behind the camera.
 `scripts/firePilot.ts` fights every kind with the real fire for the gate: a slow pilot with the smallest bucket must win, and doing nothing must lose.
 
 ### Input

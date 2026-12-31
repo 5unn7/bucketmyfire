@@ -40,11 +40,11 @@ for (const id of ROAM_MAPS) {
   const silent: string[] = [];
   for (const c of land.places) {
     let n = 0;
-    for (let k = 0; k < 6; k++) {
+    for (let k = 0; k < 10; k++) {
       const job = board.draw({ x: c.x, z: c.z, yaw: rng() * 6.28 });
       if (job) n++, jobs.push({ job, from: c });
     }
-    if (n < 5) silent.push(`${c.name} ${n}/6`);
+    if (n < 9) silent.push(`${c.name} ${n}/10`);
   }
   check(silent.length === 0, `work comes in at every town (${jobs.length} jobs drawn${silent.length ? `; quiet: ${silent.join(', ')}` : ''})`);
   const seen = new Set(jobs.map((j) => j.job.kind));
@@ -292,6 +292,15 @@ for (const [id, cls] of Object.entries(HELI_CLASSES)) {
   check(said.length === 1 && said[0].is === 'declined' && !b.offer && !b.active && b.decline().length === 0, 'a job on offer can be turned down');
   const m = new RoamMode(land, () => 0.5, readSavings('{"cash":1000}'), 827);
   const frame: RoamFrame = { ...base, trigger: false, pour: null, burning: () => false };
+  check(m.rig === null && m.canSwap && m.swapBucket().length === 1 && m.rig === 'bucket' && m.swapBucket().length === 1 && m.rig === null, 'a bucket goes on and off in free flight');
+  const hang = (kind: 'spot' | 'tank' | 'cutoff' | 'tanker' | 'burnout'): (string | null)[] => {
+    m.jobs.active = { kind: 'fire', title: 'T', call: '', stops: [{ kind: 'fire', x: 0, z: 0, label: '' }], pay: 1, limit: 9, blaze: { kind, sparks: [], area: { x: 0, z: 0, r: 1 } } };
+    const own = m.rig;
+    m.swapBucket();
+    return [own, m.rig];
+  };
+  check(JSON.stringify([hang('spot'), hang('cutoff'), hang('burnout')]) === '[["bucket",null],[null,"bucket"],["torch","torch"]]', 'a job hangs what it needs, and the pilot can still swap the bucket but not the torch');
+  m.jobs.active = null;
   const run = (secs: number, f: Partial<RoamFrame>): string[] => {
     const said: string[] = [];
     for (let t = 0; t < secs; t += DT) for (const c of m.update(DT, { ...frame, ...f })) if (c.do === 'say' && /fine/.test(c.text)) said.push(c.text);

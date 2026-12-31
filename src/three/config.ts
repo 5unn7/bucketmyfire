@@ -2372,11 +2372,20 @@ export const ROAM = {
     cabinSec: 60,
     leadGates: 6,
     leadStep: 170,
-    leadHeight: 34, // above the highest ground on the way
+    leadHeight: 35, // least height of the line above the ground: clear of the tallest trees
     leadSlope: 0.2, // steepest the line goes, up or down
-    leadHigh: 60, // and the most that may lift it off the ground
+    leadHigh: 80, // and the most that may lift it off the ground
     leadOff: 42, // the fire burns this far to the side of the line
     leadPace: 24,
+    tankerAhead: 105, // the tanker holds this far in front of the pilot leading it, where it can be seen
+    tankerSide: 30, // over toward the fire, off the pilot's own line
+    tankerUp: 11, // and this far above the gates
+    passRange: 520, // a tanker crosses a fire you are fighting once you are this near...
+    passEvery: 75, // ...and again every so many seconds
+    passBeside: 55, // it drops this far from the middle of the fire, on your side of the smoke
+    passUp: 46, // above the highest ground on its way across
+    waterMark: 0x46b4ff, // colour of the column on the nearest water
+    waterLook: 1500, // how far the nearest water is looked for when the bucket is empty
     mopUpSec: 14, // ground crews take this long to put out what a job leaves behind
   },
   crash: { share: 0.1, max: 2500 }, // repair bill: this share of the cash on hand

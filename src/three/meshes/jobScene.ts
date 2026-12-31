@@ -14,7 +14,6 @@ const FLAME = new THREE.Color(0xff9a3a); // burning fuel from the torch
 const CABIN_OFF = 25; // units from the middle of the landing spot to the cabin: rotor clear of the wall
 const LEAVE = 25; // s people stay standing where they were set down
 const PUFF = 0.05; // s
-const UP = new THREE.Vector3(0, 1, 0);
 
 export interface JobGround {
   groundAt(x: number, z: number): number; // the drawn ground
@@ -31,6 +30,8 @@ export interface JobEyes {
   eye: THREE.Vector3;
   hold: number;
   torch: THREE.Vector3 | null; // where fuel is dripping from, while it is
+  fires: readonly { x: number; z: number }[]; // what still burns in this job
+  say(text: string): void; // on the radio
   /** Something wet landed here: a tanker's load, a sprinkler. */
   soak(x: number, z: number, r: number): void;
 }
@@ -71,10 +72,12 @@ export class JobScene {
   private spraying = false;
   private misting = false;
   private readonly plane = createTanker();
-  private readonly trail: THREE.Vector3[] = []; // where the pilot has flown, for the tanker to follow
-  private flying = false;
-  private flown = 0; // units along the trail
-  private alone = false; // it caught up with a slow pilot, and flies the rest of the gates by itself
+  private pass: Pass | null = null; // the tanker's run, while it is flying one
+  private led: Job | null = null; // the job it has already come in for
+  private s = 0; // units along the run
+  private high = 0; // still this far above it
+  private speed = 0;
+  private nextPass = 4; // s
   private readonly nose = new THREE.Vector3(1, 0, 0);
   private linger = 0;
   private wetClock = 0;
@@ -133,13 +136,13 @@ export class JobScene {
     }
     this.clear.forEach((f) => f());
     this.clear = [];
-    this.trail.length = 0;
+    this.nextPass = 4;
+    if (kind) this.pass = null, (this.plane.group.visible = false);
     this.tank.group.visible = false;
     this.mist.points.visible = false;
     this.misting = kind === 'sprinklers';
-    if (kind) this.spraying = kind === 'burnout' || kind === 'tanker' || this.flying;
+    if (kind) this.spraying = kind === 'burnout';
     if (kind === 'burnout') this.spray.setColor(FLAME);
-    if (kind === 'tanker') this.spray.setColor(RED);
     const fill = job.stops.find((s) => s.kind === 'fill');
     if (fill) {
       this.tank.group.visible = true;
@@ -207,80 +210,115 @@ export class JobScene {
     if (soak) this.wetClock %= 0.5;
   }
 
-  /** The tanker joins behind once the first gate is flown, keeps to the pilot's own line, and drops from the second gate on. */
+  /** The tanker being led, or one crossing a fire that is being fought; it climbs away when its run is done. */
   private fly(dt: number, job: Job | null, at: number, e: JobEyes): void {
-    const lead = job?.blaze?.kind === 'tanker';
-    if (lead) {
-      const last = this.trail[this.trail.length - 1];
-      if (!last || last.distanceTo(e.heli) > 10) this.trail.push(e.heli.clone());
-      if (this.trail.length > 400) this.trail.shift(), (this.flown -= 10);
-    }
+    const kind = job?.blaze?.kind;
     const p = this.plane.group;
-    if (lead && at >= 1 && !this.flying) {
-      this.flying = true;
-      this.alone = false;
-      this.flown = Math.max(0, (this.trail.length - 1) * 10 - 420);
-      const from = this.trail[Math.floor(this.flown / 10)] ?? e.heli;
-      const next = this.trail[Math.floor(this.flown / 10) + 3] ?? e.heli;
-      this.nose.copy(next).sub(from).setY(0).normalize();
-      if (!this.nose.lengthSq()) this.nose.set(1, 0, 0);
-      p.position.copy(from).addScaledVector(UP, 60);
-      p.visible = true;
+    if (!this.pass) {
+      if (kind === 'tanker' && at >= 1) this.join(job!, e);
+      else if (e.fires.length && kind !== 'burnout' && kind !== 'tanker') this.cross(dt, e);
     }
-    if (!this.flying) return;
-    const gap = (this.trail.length - 1) * 10 - this.flown;
-    const speed = lead ? THREE.MathUtils.clamp(this.alone ? 40 : gap * 0.32, 26, 66) : 62;
-    this.flown += speed * dt;
-    const behind = this.trail[Math.floor(this.flown / 10) + 5];
-    this.alone ||= lead && !behind;
-    const aim = !lead ? undefined : this.alone ? this.gateAhead(job!, p.position) : behind;
-    // Past the end of the line, or once the job is over, it holds its heading and climbs away.
-    _want.copy(this.nose);
-    if (aim) _want.copy(aim).addScaledVector(UP, 16).sub(p.position).normalize();
-    else _want.y = 0.16;
-    _want.y = THREE.MathUtils.clamp(_want.y, -0.3, 0.3);
-    const before = Math.atan2(-this.nose.z, this.nose.x);
-    this.nose.lerp(_want.normalize(), 1 - Math.exp(-1.6 * dt)).normalize();
-    const yaw = Math.atan2(-this.nose.z, this.nose.x);
-    const turn = Math.atan2(Math.sin(yaw - before), Math.cos(yaw - before)) / Math.max(dt, 1e-3);
-    p.position.addScaledVector(this.nose, speed * dt);
-    p.position.y = Math.max(p.position.y, this.ground.groundAt(p.position.x, p.position.z) + 22); // it never flies into the hill
+    if (!this.pass) return;
+    const r = this.pass;
+    const before = this.nose.clone();
+    if (this.s < r.len + 40) {
+      // On its line: led, it keeps its place in front of the pilot; crossing, it simply flies through.
+      const lead = r.led ? (e.heli.x - r.ax) * r.ux + (e.heli.z - r.az) * r.uz + F.tankerAhead - this.s : 0;
+      const speed = r.led ? THREE.MathUtils.clamp(Math.hypot(e.velX, e.velZ) + lead * 0.5, 22, 78) : 54;
+      this.speed += (speed - this.speed) * (1 - Math.exp(-2.5 * dt));
+      this.s += this.speed * dt;
+      this.high *= Math.exp(-0.55 * dt); // comes down onto the line
+      _want.set(r.ax + r.ux * this.s, this.lineHeight(r, this.s) + this.high, r.az + r.uz * this.s);
+      this.nose.copy(_want).sub(p.position);
+      if (this.nose.lengthSq() > 1e-6) this.nose.normalize().setY(THREE.MathUtils.clamp(this.nose.y, -0.3, 0.3));
+      else this.nose.copy(before);
+      this.nose.lerpVectors(before, this.nose, 1 - Math.exp(-3 * dt)).normalize(); // the pitch eases, whatever the line does
+      p.position.copy(_want);
+    } else {
+      this.speed += (62 - this.speed) * (1 - Math.exp(-dt));
+      _want.set(r.ux, 0.2, r.uz).normalize();
+      this.nose.lerp(_want, 1 - Math.exp(-0.9 * dt)).normalize();
+      p.position.addScaledVector(this.nose, this.speed * dt);
+    }
+    p.position.y = Math.max(p.position.y, this.ground.groundAt(p.position.x, p.position.z) + 18); // it never flies into the hill
     this.plane.spin(dt);
-    p.rotation.set(THREE.MathUtils.lerp(p.rotation.x, THREE.MathUtils.clamp(-turn * 1.4, -0.6, 0.6), 1 - Math.exp(-2 * dt)), yaw, Math.asin(this.nose.y), 'YZX');
-    const gates = this.dropping(p.position);
-    if (gates) {
-      if (this.puff <= 0) for (const back of [0, 1, 2]) this.spray.emit(p.position.x - this.nose.x * back, p.position.y - 2.6, p.position.z - this.nose.z * back, this.nose.x * speed, this.nose.z * speed, 9, 0, 2.6, 2);
-      e.soak(p.position.x + this.nose.x * 18, p.position.z + this.nose.z * 18, 66);
+    p.rotation.set(0, Math.atan2(-this.nose.z, this.nose.x), Math.asin(this.nose.y), 'YZX');
+    if (this.s > r.from && this.s < r.to) {
+      if (this.puff <= 0) for (const back of [0, 1, 2]) this.spray.emit(p.position.x - this.nose.x * back, p.position.y - 2.6, p.position.z - this.nose.z * back, this.nose.x * this.speed, this.nose.z * this.speed, 9, 0, 2.6, 2);
+      e.soak(p.position.x + this.nose.x * 18, p.position.z + this.nose.z * 18, r.led ? 66 : 34);
     }
-    if (p.position.distanceTo(e.eye) > 2200) {
-      this.flying = p.visible = false;
+    if (this.s > r.len && p.position.distanceTo(e.eye) > 1400) {
+      this.pass = null;
+      p.visible = false;
       if (this.job?.blaze?.kind !== 'burnout') this.spraying = this.spray.points.visible = false;
     }
   }
 
-  private run: { ax: number; az: number; ux: number; uz: number; len: number } | null = null;
-
-  /** The first gate still in front of it, some way off; none once it is through the last. */
-  private gateAhead(job: Job, p: THREE.Vector3): THREE.Vector3 | undefined {
-    const [a, b] = [job.stops[0], job.stops[job.stops.length - 1]];
-    const s = job.stops.find((q) => (q.x - p.x) * (b.x - a.x) + (q.z - p.z) * (b.z - a.z) > 30 * Math.hypot(b.x - a.x, b.z - a.z));
-    return s && _gate.set(s.x, s.y ?? p.y, s.z);
+  private start(pass: Pass, s: number, high: number, speed: number): void {
+    this.pass = pass;
+    this.s = s;
+    this.high = high;
+    this.speed = speed;
+    this.nose.set(pass.ux, 0, pass.uz);
+    this.plane.group.position.set(pass.ax + pass.ux * s, this.lineHeight(pass, s) + high, pass.az + pass.uz * s);
+    this.plane.group.visible = this.spraying = true;
+    this.spray.setColor(RED);
   }
 
-  /** Is the tanker over the stretch between the second gate and the last? */
-  private dropping(p: THREE.Vector3): boolean {
-    const s = this.job?.blaze?.kind === 'tanker' ? this.job.stops : null;
-    if (s) {
-      const [a, b] = [s[1], s[s.length - 1]];
-      const len = Math.hypot(b.x - a.x, b.z - a.z);
-      this.run = { ax: a.x, az: a.z, ux: (b.x - a.x) / len, uz: (b.z - a.z) / len, len };
-    }
-    if (!this.run) return false;
-    const { ax, az, ux, uz, len } = this.run;
-    const d = (p.x - ax) * ux + (p.z - az) * uz;
-    return d > 0 && d < len && Math.abs((p.x - ax) * uz - (p.z - az) * ux) < 140;
+  /** In from behind and over the pilot's head, then down onto the line of gates. */
+  private join(job: Job, e: JobEyes): void {
+    if (this.led === job) return;
+    this.led = job;
+    const [a, b] = [job.stops[0], job.stops[job.stops.length - 1]];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    const [ux, uz] = [(b.x - a.x) / len, (b.z - a.z) / len];
+    const step = len / (job.stops.length - 1);
+    // Over to the fire's side, so the next gate stays in plain view and the load lands between the two.
+    const fire = job.blaze!.sparks[0];
+    const side = Math.sign((fire.x - a.x) * -uz + (fire.z - a.z) * ux) * F.tankerSide;
+    this.start({ led: true, ax: a.x - uz * side, az: a.z + ux * side, ux, uz, len, from: step, to: len, step, ys: job.stops.map((s) => s.y! + F.tankerUp) }, (e.heli.x - a.x) * ux + (e.heli.z - a.z) * uz - 110, 34, 70);
+  }
+
+  /** Straight across in front of whoever is fighting this fire, dropping along its near side, clear of the smoke. */
+  private cross(dt: number, e: JobEyes): void {
+    if ((this.nextPass -= dt) > 0) return;
+    const f = e.fires.reduce((a, b) => (Math.hypot(b.x - e.heli.x, b.z - e.heli.z) < Math.hypot(a.x - e.heli.x, a.z - e.heli.z) ? b : a));
+    const d = Math.hypot(f.x - e.heli.x, f.z - e.heli.z);
+    if (d > F.passRange || d < 130) return; // near enough to see it, not so near that it comes through the rotor
+    this.nextPass = F.passEvery;
+    const [dx, dz] = [(f.x - e.heli.x) / d, (f.z - e.heli.z) / d];
+    const mid = { x: f.x - dx * F.passBeside, z: f.z - dz * F.passBeside };
+    const side = e.velX * -dz + e.velZ * dx < 0 ? -1 : 1; // the way the pilot is already drifting
+    const [ux, uz] = [-dz * side, dx * side];
+    const half = 480;
+    const [ax, az] = [mid.x - ux * half, mid.z - uz * half];
+    const step = 120;
+    const tops = Array.from({ length: (half * 2) / step + 1 }, (_, i) => Math.max(...[-1, 0, 1].map((k) => this.ground.groundAt(ax + ux * (i + k * 0.5) * step, az + uz * (i + k * 0.5) * step))));
+    const low = tops[half / step] + F.passUp;
+    this.start({ led: false, ax, az, ux, uz, len: half * 2, from: half - 110, to: half + 110, step, ys: tops.map((y, i) => Math.max(y + F.passUp * 0.7, low + Math.abs(i - half / step) * 5)) }, 0, 0, 54);
+    e.say('Tanker coming across in front of you. Watch the drop.');
+  }
+
+  private lineHeight(r: Pass, s: number): number {
+    const k = THREE.MathUtils.clamp(s / r.step, 0, r.ys.length - 1);
+    const i = Math.min(r.ys.length - 2, Math.floor(k));
+    const t = k - i;
+    return r.ys[i] + (r.ys[i + 1] - r.ys[i]) * t * t * (3 - 2 * t);
   }
 }
 
+/** A straight run: where it starts, which way, how high along it, and the stretch the load comes out over. */
+interface Pass {
+  led: boolean; // keeps pace with the pilot
+  ax: number;
+  az: number;
+  ux: number;
+  uz: number;
+  len: number;
+  from: number;
+  to: number;
+  step: number; // between the heights
+  ys: number[];
+}
+
 const _want = new THREE.Vector3();
-const _gate = new THREE.Vector3();

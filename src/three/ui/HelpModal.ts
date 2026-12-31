@@ -58,7 +58,7 @@ const LOOP: Beat[] = [
 const NOTES: string[] = [
   'Left stick banks her. On the move that turns you, in a hover it slides you sideways. Right stick swings the nose.',
   'She keeps rolling when you let go. To stop, pull the stick back. Or pick Easy handling, and she stops for you.',
-  'Lose your bucket? Set down at any base to rig a fresh one. You can release it yourself with B / RELEASE.',
+  'Lose your bucket? In free roam the bucket button (B) puts one on or takes it off anywhere. On a shift, set down at any base for a fresh one.',
 ];
 
 /** A control row: an action and the keyboard + touch ways to do it. */
@@ -73,7 +73,7 @@ const CONTROLS: Ctrl[] = [
   { action: 'Climb / descend', keys: ['↑', '↓'], touch: 'Right pad' },
   { action: 'Swing the nose', keys: ['←', '→'], touch: 'Right pad' },
   { action: 'Drop water', keys: ['Space'], touch: 'DROP' },
-  { action: 'Release bucket', keys: ['B'], touch: 'RELEASE' },
+  { action: 'Bucket on / off', keys: ['B'], touch: 'Bucket button' },
   { action: 'Look around', keys: [], touch: 'Drag the view' },
 ];
 

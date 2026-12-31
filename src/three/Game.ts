@@ -396,6 +396,8 @@ export class Game {
   private roam: RoamMode | null = null; // free roam (mission.roam): jobs, stunts, money
   private roamPanel: RoamPanel | null = null;
   private torch: ReturnType<typeof createTorch> | null = null;
+  private fillAt: { x: number; y: number; z: number } | null = null; // the nearest water, while the bucket is empty
+  private fillLook = 0;
   private jobScene: JobScene | null = null; // what stands at a fire job's stops, and the air tanker
   private pour: { x: number; z: number; agl: number; litres: number } | null = null; // water let go this frame, for the crew's tank
   private mops: { x: number; z: number; r: number; left: number }[] = []; // fires that ground crews are putting out
@@ -1687,7 +1689,11 @@ export class Game {
     // Bucket DETACH / re-attach (water missions). The DETACH button jettisons the slung bucket anytime
     // in flight — you then fly with no scoop/no drop until you set down at a base, where a fresh bucket
     // is auto-rigged. Hidden at base (you'd just re-rig there) and on crew missions (no bucket).
-    if (this.roam && this.rig !== 'bucket') this.input.setDetachVisible(false);
+    if (this.roam) {
+      const live = !frozen && !this.heliSim.crashing && this.roam.canSwap;
+      this.input.setDetachVisible(live, this.rig === 'bucket' ? '' : 'Bucket');
+      if (live && c.detachPressed) this.runRoam(this.roam.swapBucket());
+    }
     else if (this.payloadMode === 'water') {
       const live = !frozen && !this.heliSim.crashing;
       this.input.setDetachVisible(live && this.bucketAttached && !this.atHomeBaseLanded());
@@ -2420,7 +2426,7 @@ export class Game {
           ? this.water > 0
             ? 'Bucket dragging. Climb! (spilling water)'
             : 'Bucket dragging. Climb!'
-          : this.scoopHint(overWater, scooping));
+          : this.noBucketHint() ?? this.scoopHint(overWater, scooping));
 
     // Open Skies live presence: broadcast our pose + render ghost pilots. Outside the frozen guard so
     // remote pilots keep flying even while our own sim is paused (cold start / crash). No-op when solo.
@@ -2486,7 +2492,7 @@ export class Game {
       // Open-world LIVE readout (Open Skies / Living Province): pilots in the sky (you + ghost peers) + the
       // running points total. Replaces the old province "DISPATCH" shift panel + the FFA "Points" objective
       // row. In a solo round there are no peers, so it reads 1 pilot (you) + your banked points.
-      roam: this.roam?.hud(this.heliSim.position),
+      roam: this.roam?.hud(this.heliSim.position, this.fillAt && Math.hypot(this.fillAt.x - this.heliSim.position.x, this.fillAt.z - this.heliSim.position.z)),
       landed: !!this.roam && this.setDown(),
       live: this.endless ? { pilots: (this.remotePilots?.count ?? 0) + 1, points: this.ffaScore } : undefined,
       townPins: this.living && this.province ? this.province.townPins(this.provTownPins) : undefined,
@@ -2803,6 +2809,30 @@ export class Game {
     return !this.crashed && !crashing && agl <= MISSIONS.landAgl && speed <= MISSIONS.landSpeed && (this.roofY !== null || !this.world.isOverWater(p.x, p.z));
   }
 
+  /** The nearest water with room to hover over, for as long as the bucket hangs empty. */
+  private findFill(dt: number): void {
+    const { x, z } = this.heliSim.position;
+    if (this.rig !== 'bucket' || this.water > this.capacity * 0.05) this.fillAt = null;
+    else if (!this.fillAt || (this.fillLook -= dt) <= 0) {
+      this.fillLook = 2;
+      const w = this.world;
+      const had = this.fillAt;
+      this.fillAt = null;
+      search: for (let r = 0; r <= ROAM.fires.waterLook; r += 40) for (let a = 0; a < 6.28; a += r ? 40 / r : 7) {
+        const [px, pz] = [x + Math.cos(a) * r, z + Math.sin(a) * r];
+        if (w.distanceToWater(px, pz) > -7) continue; // the cheap question first
+        const y = w.waterLevelAt(px, pz);
+        if (y === null) continue;
+        this.fillAt = { x: px, y, z: pz };
+        break search;
+      }
+      // Hold still while it is as good as the last one, or the mark would hop about under the pilot.
+      const gap = (p: { x: number; z: number }): number => Math.hypot(p.x - x, p.z - z);
+      if (had && this.fillAt && gap(had) < gap(this.fillAt) + 60) this.fillAt = had;
+    }
+    this.jobMarker!.showWater(this.fillAt && Math.hypot(this.fillAt.x - x, this.fillAt.z - z) > 45 ? this.fillAt : null); // over it already: out of the way
+  }
+
   private stepRoam(dt: number, trigger: boolean): void {
     const roam = this.roam!;
     const { position: p, speed, vertSpeed, yaw, agl, track } = this.heliSim;
@@ -2833,6 +2863,7 @@ export class Game {
     const { active, at } = roam.jobs;
     this.jobMarker!.update(roam.stop, active?.stops[at + 1] ?? null, this.chase.camera.position);
     this.pour = null;
+    this.findFill(dt);
     this.mops = this.mops.filter((m) => {
       this.fireSystem.mop(m.x, m.z, m.r, dt * (1 / ROAM.fires.mopUpSec + FIRE3D.cellRegrow)); // faster than it grows back
       return (m.left -= dt) > 0;
@@ -2847,6 +2878,8 @@ export class Game {
       hold: roam.jobs.hold,
       torch: lit ? _nozzle.copy(this.bucketSim.position).setY(this.bucketSim.position.y + this.torch!.nozzleY) : null,
       soak: (x, z, r) => this.fireSystem.mop(x, z, r, 1),
+      fires: roam.jobs.watch?.live ?? [],
+      say: (text) => this.hud.pushComms('dispatch', text, 'info'),
     });
   }
 
@@ -2892,10 +2925,11 @@ export class Game {
 
   /** The radar's pointer: the stop being flown to, or where the call on offer is. */
   private roamPins(): NonNullable<HudState['zones']> {
+    const water = this.fillAt ? [{ ...this.fillAt, active: true, done: false, home: false, water: true }] : [];
     const { stop, watch, offer } = this.roam!.jobs;
-    if (stop?.kind === 'fire' && watch?.live.length) return watch.live.map((f) => ({ ...f, active: true, done: false, home: false }));
+    if (stop?.kind === 'fire' && watch?.live.length) return [...water, ...watch.live.map((f) => ({ ...f, active: true, done: false, home: false }))];
     const s = stop?.area ?? stop ?? offer?.stops[0]?.area ?? offer?.stops[0];
-    return s ? [{ x: s.x, z: s.z, active: true, done: false, home: false }] : [];
+    return s ? [...water, { x: s.x, z: s.z, active: true, done: false, home: false }] : water;
   }
 
   /**
@@ -3989,9 +4023,16 @@ export class Game {
    * `coached('scoop')` (a few fills in) it goes quiet for good. Clears at full (the bucket-full cue +
    * the topped-off bar take over).
    */
+  private noBucketHint(): string | null {
+    if (!this.roam?.canSwap || this.roam.jobs.active || this.rig === 'bucket') return null;
+    const { x, z } = this.heliSim.position;
+    return this.fireSystem.burningNear(x, z, ROAM.fires.passRange * 0.7) ? 'Fire near you. The bucket button hooks one on' : null;
+  }
+
   private scoopHint(overWater: boolean, scooping: boolean): string | null {
     if (this.water >= this.capacity) return null;
-    if (coached('scoop')) return null; // taught it — the water-bar glow carries fill feedback from here
+    if (this.roam && this.water > 0 && !scooping) return null;
+    if (!this.roam && coached('scoop')) return null; // taught it — the water-bar glow carries fill feedback from here
     if (scooping) return 'Hold low to fill the bucket';
     if (overWater) return 'Descend to dip the bucket in';
     return null;

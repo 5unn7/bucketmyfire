@@ -191,7 +191,7 @@ export class FireCalls {
     return null;
   }
 
-  /** Fly the tanker's run ahead of it: it follows your line exactly and drops where you flew. */
+  /** Fly the tanker's run: it comes in over the pilot at the first gate and drops along the line in front of them. */
   private tanker(f: Pt): Job | null {
     for (let i = 0; i < 80; i++) {
       const c = this.around(f, J.near * 1.2, J.far * 0.6);
@@ -203,21 +203,23 @@ export class FireCalls {
       const side = along(c, a + (lee * Math.PI) / 2, F.leadOff);
       const sparks = [-1, 0, 1].map((k) => along(side, a, k * 60)).filter((p) => this.land.burnable(p.x, p.z));
       if (sparks.length < 2) continue;
-      const ys = gates.map((p, k) => {
-        let top = this.land.groundAt(p.x, p.z);
-        const q = gates[k - 1] ?? along(p, a, -F.leadStep);
-        for (let s = 1; s < 6; s++) top = Math.max(top, this.land.groundAt(p.x + ((q.x - p.x) * s) / 6, p.z + ((q.z - p.z) * s) / 6));
-        return top + F.leadHeight;
-      });
+      const ys = gates.map((p) => this.land.groundAt(p.x, p.z) + F.leadHeight);
       // A loaded tanker neither dives nor climbs hard: ease the line over the bumps, and give up on ground that takes it too high to hit anything.
       const low = [...ys];
       const slope = F.leadStep * F.leadSlope;
       for (let k = 1; k < ys.length; k++) ys[k] = Math.max(ys[k], ys[k - 1] - slope);
       for (let k = ys.length - 2; k >= 0; k--) ys[k] = Math.max(ys[k], ys[k + 1] - slope);
+      // Flown straight from gate to gate, the line must clear the treetops on every rise between them.
+      let dip = 0;
+      for (let k = 1; k < gates.length; k++) for (let t = 0; t <= 1; t += 8 / F.leadStep) {
+        const y = this.land.groundAt(gates[k - 1].x + (gates[k].x - gates[k - 1].x) * t, gates[k - 1].z + (gates[k].z - gates[k - 1].z) * t) + F.leadHeight;
+        dip = Math.max(dip, y - ys[k - 1] - (ys[k] - ys[k - 1]) * t);
+      }
+      for (let k = 0; k < ys.length; k++) ys[k] += dip;
       if (ys.some((y, k) => y - low[k] > F.leadHigh)) continue;
       const near = this.nameFor(c);
       const stops = gates.map((p, k): Stop => ({ kind: 'gate', ...p, y: ys[k], facing: -a, label: k < F.leadGates - 1 ? `Lead the tanker, gate ${k + 1} of ${F.leadGates}` : 'Last gate, then break off' }));
-      return this.job('tanker', f, `Lead a tanker near ${near}`, `Air tanker inbound for the fire near ${near}. Fly the line low ahead of it. It drops where you flew.`, stops, sparks, this.travel(f, gates[0]) + J.slackSec + (F.leadStep * F.leadGates) / F.leadPace, { area: { ...c, r: 260 } });
+      return this.job('tanker', f, `Lead a tanker near ${near}`, `Air tanker inbound for the fire near ${near}. Fly the line through the gates. It comes in over you and drops along it.`, stops, sparks, this.travel(f, gates[0]) + J.slackSec + (F.leadStep * F.leadGates) / F.leadPace, { area: { ...c, r: 260 } });
     }
     return null;
   }

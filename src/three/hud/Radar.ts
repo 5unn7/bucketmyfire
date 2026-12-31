@@ -613,8 +613,7 @@ export class Radar {
           ctx.save();
           ctx.translate(R + Math.cos(a) * reach, R + Math.sin(a) * reach);
           ctx.rotate(a);
-          ctx.fillStyle = UI.accent;
-          ctx.shadowColor = UI.accent;
+          ctx.fillStyle = ctx.shadowColor = zn.water ? UI.water : UI.accent;
           ctx.shadowBlur = 8;
           ctx.beginPath();
           ctx.moveTo(3, 0);
@@ -632,7 +631,9 @@ export class Radar {
           : zn.done
             ? 'rgba(150,160,165,0.55)'
             : zn.active
-              ? UI.accent
+              ? zn.water
+                ? UI.water
+                : UI.accent
               : 'rgba(103,232,255,0.4)';
         ctx.strokeStyle = col;
         ctx.lineWidth = zn.home ? 2 : 1.6;
