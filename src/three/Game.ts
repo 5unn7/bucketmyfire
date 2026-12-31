@@ -3086,6 +3086,7 @@ export class Game {
    *  Runs regardless of `frozen` so remote pilots keep flying even while our own sim is paused (cold
    *  start / crash). No-op until the presence layer has connected (or forever, when solo). */
   private stepPresence(dt: number): void {
+    if (this.ffaInvuln > 0) this.ffaInvuln -= dt; // the grace after a respawn runs out when flying alone too
     if (!this.openSkies || !this.remotePilots) return;
     this.ffaNetSendTimer += dt;
     if (this.ffaNetSendTimer >= 1 / FFA.netSendHz) {
@@ -3127,8 +3128,6 @@ export class Game {
     this.remotePilots.forEachDrop((x, y, z, vx, vz) => {
       this.spray.emit(x, y, z, vx + this.wind.vx * DROP_PHYSICS.windDriftGain, vz + this.wind.vz * DROP_PHYSICS.windDriftGain);
     });
-
-    if (this.ffaInvuln > 0) this.ffaInvuln -= dt; // tick down the post-respawn collision immunity
 
     // Pilot-vs-pilot: a mid-air collision with another ship blows us out of the sky. Detected LOCALLY
     // against the ghost we render, so both pilots independently explode (no host / authority needed).
