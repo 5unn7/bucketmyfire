@@ -1,4 +1,4 @@
-import{a,i as s,b as n,c as i,d as r,e as p,D as f,s as h,w as l,P as d,f as c,g as m,n as g,h as b,t as u}from"./frontShell--zWZv6v6.js";a();s();n();i();r();p();v();const t=document.getElementById("game");if(t){const e=document.createElement("div");e.className="bmf-app front",e.innerHTML=f+y(),t.innerHTML="",t.appendChild(e),document.getElementById("fd-boot")?.remove(),h(e,13),l(e),e.querySelectorAll("[data-notify-shop]").forEach(o=>o.addEventListener("click",()=>d()))}function y(){return`
+import{a,i as s,b as n,c as i,d as r,e as p,D as f,s as h,w as l,P as d,f as c,g as m,n as g,h as b,t as u}from"./frontShell-DT292Xtc.js";a();s();n();i();r();p();v();const t=document.getElementById("game");if(t){const e=document.createElement("div");e.className="bmf-app front",e.innerHTML=f+y(),t.innerHTML="",t.appendChild(e),document.getElementById("fd-boot")?.remove(),h(e,13),l(e),e.querySelectorAll("[data-notify-shop]").forEach(o=>o.addEventListener("click",()=>d()))}function y(){return`
 ${c()}
 ${m("shop")}
 <div class="pad fhome">
