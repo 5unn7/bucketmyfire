@@ -2812,8 +2812,10 @@ export class Game {
   /** The nearest water with room to hover over, for as long as the bucket hangs empty. */
   private findFill(dt: number): void {
     const { x, z } = this.heliSim.position;
-    if (this.rig !== 'bucket' || this.water > this.capacity * 0.05) this.fillAt = null;
-    else if (!this.fillAt || (this.fillLook -= dt) <= 0) {
+    if (this.rig !== 'bucket' || this.water > this.capacity * 0.05) {
+      this.fillAt = null;
+      this.fillLook = 0; // look at once when it is next empty
+    } else if ((this.fillLook -= dt) <= 0) { // by the clock alone: over dry land, finding nothing must not mean looking every frame
       this.fillLook = 2;
       const w = this.world;
       const had = this.fillAt;
