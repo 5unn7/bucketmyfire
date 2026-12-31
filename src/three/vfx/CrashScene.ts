@@ -275,6 +275,11 @@ export class CrashScene {
     this.drowned = false;
   }
 
+  /** Another aircraft blowing up in the air. Only while a crash is on, since that is when the puffs move. */
+  burst(x: number, y: number, z: number, vx: number, vz: number): void {
+    for (let i = 0; i < 16; i++) this.blast.puff(i < 10 ? PUFF.fire : PUFF.smoke, x + scatter(2), y + scatter(1.5), z + scatter(2), vx * 0.4 + scatter(9), scatter(7), vz * 0.4 + scatter(9), 1.4, 4 + Math.random() * 3, 1.2 + Math.random() * 1.2);
+  }
+
   private launch(part: Part, origin: THREE.Vector3, quat: THREE.Quaternion, vel: THREE.Vector3, spin: THREE.Vector3): WreckPiece {
     const piece = this.sim.add(part.centre.clone().applyQuaternion(quat).add(origin), quat, vel, spin, part.half);
     part.group.visible = true;

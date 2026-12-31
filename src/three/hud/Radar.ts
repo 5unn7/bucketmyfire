@@ -655,6 +655,25 @@ export class Radar {
       }
     }
 
+    // Other aircraft: a small rotor cross and tail. Nothing at the rim, since nobody has to go to them.
+    for (const o of s.traffic ?? []) {
+      const p = local(o.x, o.z);
+      if (Math.hypot(p.x - R, p.y - R) > effReach) continue;
+      const q = local(o.x + Math.cos(o.yaw), o.z - Math.sin(o.yaw));
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(Math.atan2(q.y - p.y, q.x - p.x));
+      ctx.strokeStyle = UI.text;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const [x0, y0, x1, y1] of [[2.2, -3.2, -4.2, 3.2], [2.2, 3.2, -4.2, -3.2], [-1, 0, -7, 0]]) {
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Fires — in range: glowing dot; out of range: chevron pinned to the rim. The NEAREST active fire
     // is the "next target" WAYPOINT: a cyan (actionable, cockpit-register) ring on it in range, or a
     // brighter cyan chevron off-radar — a clear go-here cue. One fire → it's trivially the waypoint.
