@@ -425,15 +425,16 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
       }
     }
 
-    // Animate the burning trees: canopy chars to black and collapses into a snag.
+    // Animate the burning trees: canopy chars to black and thins to a standing snag.
     if (burningCount > 0) {
       dirty.clear();
       for (const b of burns) {
         if (b.state !== 1 || !b.bp || !b.bq || !b.bs || !b.bc) continue;
         b.t += dt / FIRE3D.treeBurnTime;
         const tt = b.t < 1 ? b.t : 1;
-        // Canopy shrinks (mostly in Y — it burns down) and narrows a touch.
-        _bScale.set(b.bs.x * (1 - 0.2 * tt), b.bs.y * (1 - 0.88 * tt), b.bs.z * (1 - 0.2 * tt));
+        // The needles go and the top falls in: what is left standing is a thin black spire.
+        const bare = 1 - 0.68 * tt;
+        _bScale.set(b.bs.x * bare, b.bs.y * (1 - 0.22 * tt), b.bs.z * bare);
         _bMat.compose(b.bp, b.bq, _bScale);
         b.foliage.setMatrixAt(b.idx, _bMat);
         b.lod.setMatrixAt(b.idx, _bMat);
@@ -444,7 +445,7 @@ export function createTreeField(opts: TreeFieldOptions): TreeField {
         dirty.add(b.foliage);
         dirty.add(b.lod);
         if (b.t >= 1) {
-          b.state = 2; // burnt out — a black collapsed snag; stop animating it
+          b.state = 2; // burnt out — a black standing snag; stop animating it
           burningCount--;
         }
       }

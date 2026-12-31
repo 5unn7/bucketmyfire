@@ -12,6 +12,7 @@
  * cleanly into Node. The fire grid + fire-site bounds are resolved PER AXIS from `world.sizeX/sizeZ`
  * so a rectangular (true-shape) map is validated against the world it actually grows, not the square.
  */
+import { grassAt } from '../world/forest';
 import { World } from '../World';
 import { Wind } from '../sim/Wind';
 import { FireSystem } from '../sim/FireSystem';
@@ -79,6 +80,7 @@ export function build(mission: MissionDef, asShipped = false): Rig {
       groundHeightAt: (x, z) => world.groundHeightAt(x, z),
       isOverWater: (x, z) => world.isOverWater(x, z),
       fuelAt: (x, z) => world.placement.fuelAt(x, z),
+      grassAt: (x, z) => grassAt(world, x, z),
       pickSite: (min) => world.placement.fireSite(world.rng, fireBoundX, min, fireBoundZ),
       sizeX: world.sizeX,
       sizeZ: world.sizeZ,
