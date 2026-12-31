@@ -2379,6 +2379,39 @@ export const ROAM = {
     leadPace: 24,
     mopUpSec: 14, // ground crews take this long to put out what a job leaves behind
   },
+  // The other helicopters (roam/otherPilots.ts): they find their own work near the player and leave the player's alone.
+  others: {
+    callsigns: ['Kestrel 2', 'Osprey 5'], // one aircraft each
+    speed: 34,
+    climb: 11,
+    sink: 7,
+    accel: 6.5,
+    cruise: 48, // kept above the highest thing on the way...
+    layer: 24, // the second flies this much higher than the first, so they pass over each other
+    look: 340, // ...as far ahead as this
+    near: 260, // work is picked this far from the player...
+    reach: 1500, // ...to this far, so there is a chance of seeing it
+    lost: 3400, // further from the player than this, they turn up again...
+    back: 2500, // ...this far off, too small to see
+    keepOff: 1000, // their fires stay this far from every stop of a job on offer or in hand
+    wide: 125, // they start to give way to another aircraft inside this
+    waitOff: 55, // and hold off a landing spot while someone is this near it
+    townGap: 260, // no fires of theirs closer to a town
+    fire: 20, // radius of a fire of theirs when it starts
+    water: 650, // furthest they carry water
+    loads: 7, // buckets before ground crews take over
+    litres: 100,
+    pourSec: 1.3,
+    pourRadius: 34,
+    fillSec: 3.5,
+    mopSec: 5,
+    landSec: 7,
+    hookSec: 4,
+    talkSec: 75, // quiet between two of their radio calls
+    seen: 2400, // drawn within this
+    detail: 260, // crew, cabin and small parts drawn within this
+    label: 1000, // name shown within this
+  },
   crash: { share: 0.1, max: 2500 }, // repair bill: this share of the cash on hand
   shop: {
     cost: [3000, 8000, 18000],

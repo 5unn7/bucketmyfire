@@ -59,6 +59,7 @@ export interface HudState {
   fuel?: number; // 0..1 tank fraction (undefined → no FuelSim → fuel gauge hidden)
   fuelLow?: boolean; // gauge flashes (below reserve)
   zones?: { x: number; z: number; active: boolean; done: boolean; home: boolean; lost?: boolean }[]; // crew landing zones (radar blips); `home` = the always-marked base, `lost` = the fire reached the family
+  traffic?: readonly { x: number; z: number; yaw: number }[]; // other aircraft in the air, flown by the game
   // Crew transport (delivery/evac missions): how many crew are aboard + the live board/disembark dwell.
   // Drives the strip's crew-count icon and the "CREW BOARDING / DISEMBARKING" progress bar. Undefined
   // on water missions, so neither element renders.

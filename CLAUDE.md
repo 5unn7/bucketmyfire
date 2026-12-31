@@ -76,7 +76,7 @@ npm run build      # tsc --noEmit type-gate, then vite build → dist/ (multi-pa
 npm run typecheck  # tsc --noEmit only
 npm run preview    # serve the production build locally
 npm run verify:sims  # esbuild-bundle the pure sims → Node: fire grid, dousing, generated scenarios winnable, old saves kept
-npm run verify     # full pure-Node gate suite (see the list below — 14 gates now)
+npm run verify     # full pure-Node gate suite (see the list below — 15 gates now)
 npm run verify:all # the above + verify:render (the only headless gate; catches broken shaders)
 npm run build:legal      # regenerate public/privacy.html + public/terms.html
 npm run gen:tokens # regenerate mockups/tokens.css FROM theme.ts — run after ANY token change
@@ -110,7 +110,7 @@ Three escalating levels (use the cheapest that catches your bug class):
    `scripts/shot.mjs` is a full screenshot example. The **`bmf-verify`** skill documents the
    "MCP Playwright browser is locked" workaround (vite preview + temp `playwright-core`).
 
-The full pure-Node gate is **`npm run verify`** — now **14** gates: roam · livecount · sims · crash · voice ·
+The full pure-Node gate is **`npm run verify`** — now **15** gates: roam · others · livecount · sims · crash · voice ·
 feel · world · area · coach · **province** · **livefire** · ui · **contrast** · tokens.
 **`npm run verify:all`** adds the headless render/shader smoke (`verify:render`). All are wired
 into `deploy.yml`, so a red gate blocks the deploy. New since the old list:
@@ -484,6 +484,11 @@ at houses), `strikes`, `hidden` (find it low and slow), `cutoff` (crew out befor
 slowly and stalls, so a fire that is coming at something is a `Run`: a path whose next step lights only while the one before still burns. Put its front out and it stops. When a job ends, won or
 lost, ground crews mop the area up (`FireSystem.mop`), so fires never pile up. Fires stay out of Vancouver (`land.city`). `meshes/jobScene.ts` draws the tank, cabins, sprinklers, people and tanker.
 `scripts/firePilot.ts` fights every kind with the real fire for the gate: a slow pilot with the smallest bucket must win, and doing nothing must lose.
+
+**Other pilots** (`roam/otherPilots.ts`, drawn by `meshes/otherPilots.ts`, values in `ROAM.others`): two computer-flown helicopters, never the player's own type, that find supply
+runs, rescues and small fires within about 1500 u of the player, on both maps. They fly at different heights, give way to the player, and light nothing within `keepOff` of a job on
+offer or in hand. A medevac or supply call the player declines or misses goes to the nearest one (`Game.passOn`). Past `lost` they are put back out of sight nearer the player. Flying
+into one is a crash. Their fires are left off the player's radar and fire count (`owns`). Everything is built and drawn once at load, so nothing compiles in flight. Gate: `npm run verify:others`.
 
 ### Input
 
