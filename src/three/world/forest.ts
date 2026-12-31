@@ -29,6 +29,16 @@ export function wild(world: World, x: number, z: number): number {
   return city ? 1 - city * (1 - Math.min(1, Math.max(0, (world.raster!.trees(x, z) - 0.35) / 0.25))) : 1;
 }
 
+/**
+ * How a fire burns here: 0 in standing trees, 1 in grass, crops and open brush. Reads the trees that are really
+ * planted (a poplar bluff in a wheat field burns as forest), not the fuel, which is as high on farmland as in the woods.
+ */
+export function grassAt(world: World, x: number, z: number): number {
+  const trees = world.biomes.sample(x, z).treeDensity * world.clearingFactor(x, z) * Math.max(prairieTrees(world, x, z, 'spruce'), prairieTrees(world, x, z, 'leafy') * 0.6);
+  const t = Math.min(1, Math.max(0, (trees - 0.12) / 0.26));
+  return 1 - t * t * (3 - 2 * t);
+}
+
 /** `sun`: the direction to the sun. Trees standing in a hill's shadow are planted darker. */
 export function forestSample(world: World, plan: ForestPlan, kind: TreeKind, sun: { x: number; y: number; z: number }): (x: number, z: number) => TreeSample {
   const rise = sun.y / (Math.hypot(sun.x, sun.z) || 1);

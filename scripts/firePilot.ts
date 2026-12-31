@@ -5,6 +5,7 @@
 import { BUCKET3D, FIRE3D, MISSIONS, ROAM } from '../src/three/config';
 import type { World } from '../src/three/World';
 import { FireSystem } from '../src/three/sim/FireSystem';
+import { grassAt } from '../src/three/world/forest';
 import { Wind } from '../src/three/sim/Wind';
 import { JobBoard, type Job, type JobFrame, type JobLand } from '../src/three/roam/JobBoard';
 
@@ -22,7 +23,7 @@ export interface Flown {
 
 export function flyFireJob(w: World, land: JobLand, job: Job, from: { x: number; z: number }, rng: () => number, idle = false): Flown {
   const fire = new FireSystem(
-    { rng, groundHeightAt: (x, z) => w.groundHeightAt(x, z), isOverWater: (x, z) => w.isOverWater(x, z), fuelAt: (x, z) => w.placement.fuelAt(x, z), pickSite: () => null, sizeX: w.sizeX, sizeZ: w.sizeZ },
+    { rng, groundHeightAt: (x, z) => w.groundHeightAt(x, z), isOverWater: (x, z) => w.isOverWater(x, z), fuelAt: (x, z) => w.placement.fuelAt(x, z), grassAt: (x, z) => grassAt(w, x, z), pickSite: () => null, sizeX: w.sizeX, sizeZ: w.sizeZ },
     { spreadScale: 0.45 },
   );
   const wind = new Wind(Math.floor(rng() * 1e6));

@@ -410,6 +410,9 @@ score more than natural burn-outs). All of this is `FIRE3D`/`STRUCTURES` in `con
 
 - `vfx/SmokeColumns.ts` + `vfx/FlameFront.ts` (fx `fire`) — six-way-lit smoke puffs (lightmaps baked at load, `vfx/smokeBake.ts`) riding an
   entraining, wind-bent plume, and flame tongues on every burning cell of the fire field. Tuned in `PLUME`/`FLAMES`; `off` = `SmokePlume` + `FireMesh`.
+- **Fire in grass and fire in trees are two different fires** (Sunny, 2026-12-30). `world/forest.ts` `grassAt` says which, from the trees really planted (never from fuel, which is as high on
+  farmland); `FireSystem` keeps it per cell (`grass`). Grass: a thin line of flame along the edge, black stubble behind, thin pale smoke lying down in the wind, a burn that stretches downwind
+  (`FIRE3D.grassHead`/`grassFlank`: raise them and the town fire in B.C. stops being winnable). Trees: flames over the canopy, tallest at the head, black standing snags, a dark billowing column.
 
 - `postfx/SunBeams.ts` (fx `beams`, `GODRAYS`) — half-res radial-blur light shafts from the sun through smoke, cloud and trees; med/high tiers only.
 - `meshes/sheen.ts` (fx `sheen`, `SHEEN`) — sky and ground mirrored in the helicopter's paint, glass and blades. `calmGlint` in `heliModels.ts`

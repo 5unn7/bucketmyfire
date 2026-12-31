@@ -901,6 +901,8 @@ export const FIRE3D = {
   preheatDecay: 0.34, // per-sec bleed of un-ignited pre-heat (raised: a stalled flank cools off faster, so creep dies)
   windSpread: 1.7, // extra pre-heat multiplier for a downwind neighbour (eased 2.6 → 1.7: the head still
   // RUNS with the wind, but no longer outpaces the player — reading the wind stays the core skill)
+  grassHead: 0.45, // grass and crops: extra pre-heat straight downwind in a full wind…
+  grassFlank: 0.35, // …and the share the flanks and the back lose, so the burn runs long and narrow
   slopeSpread: 1.3, // extra pre-heat multiplier for an uphill neighbour (eased 1.8 → 1.3 — fire still climbs)
   slopeRef: 6, // height diff (units) between cells that counts as a "full" slope for spread
   wetResist: 4, // a doused (wet) cell's ignition threshold is multiplied up to this — firebreaks hold
@@ -932,7 +934,7 @@ export const FIRE3D = {
 
   // --- C5: consequences (trees / fauna / smoke read the field) ------------------------
   treeIgniteHeat: 0.25, // a tree whose cell heat exceeds this catches fire
-  treeBurnTime: 4.5, // seconds for a lit tree to char + collapse its canopy into a black snag
+  treeBurnTime: 9, // seconds for a lit tree to burn down to a black standing snag
   treeScanInterval: 0.3, // seconds between (throttled) tree-ignition scans of the field
   faunaFleeHeat: 0.12, // fire heat near a critter (in its sample radius) that triggers PANIC
   faunaFleeRadius: 60, // how far a critter "senses" fire (units) → flees before it's on top of it
@@ -1966,17 +1968,33 @@ export const SMOKE = {
 
 // Smoke columns behind the "Fire and smoke" setting (vfx/SmokeColumns.ts); SMOKE above drives the plain version.
 export const PLUME = {
+  // Off trees a tall dark column, as below. Off grass, thin pale smoke that lies down and streams away with the wind.
+  grass: {
+    share: 0.55, // of the puffs a forest fire that size would send up
+    life: 0.62, // as shares of the forest numbers below
+    rise: 0.34,
+    seat: 0.5,
+    entrain: 0.8,
+    wind: 1.35,
+    opacity: 0.27,
+    streak: 0.75, // extra length along the wind
+    color: 0xcfc6b4,
+  },
+  pull: 0.45, // forest smoke draws together into one column: how far towards the middle of the fire it starts
+  billow: 0.3, // the column boils up in rounds, not evenly: how much bigger the big ones are
+  billowSec: 2.6,
+  twist: 0.011, // rad the column turns per unit climbed
   max: { low: 520, high: 1400 }, // puffs alive at once (under 4096: the depth sort packs the slot in 12 bits)
   life: 23, // seconds a hot fire's puff lasts
   rise: 17, // climb speed off a hot fire (units/s)
   slowHeight: 26, // height over which the climb starts to slow (it falls with the cube root)
   entrain: 0.17, // how fast the column widens: radius gained per unit climbed
-  seat: 13, // width of the column where it leaves a big fire
+  seat: 11.5, // width of the column where it leaves a big fire
   wind: 13, // drift at full wind (units/s)…
   shearHeight: 90, // …which strengthens with height over this scale, bending the column over
   shearMax: 1.8,
   opacity: 0.9, // of a fresh puff
-  soot: 0x2a2522, // smoke colour straight off a hot fire
+  soot: 0x231f1c, // smoke colour straight off a hot fire
   ash: 0x9a938a, // …and once it has climbed and thinned
   sunGain: 0.95, // share of the scene's sun and sky light the smoke picks up
   skyGain: 0.6,
@@ -1988,9 +2006,20 @@ export const PLUME = {
 // Flames behind the same setting (vfx/FlameFront.ts): tongues over every burning cell of the fire field.
 export const FLAMES = {
   max: { low: 260, high: 700 }, // tongues alive at once
-  perCell: 4, // tongues on each burning cell while the pool lasts
+  perCell: 4, // tongues on each cell along the edge of the burn while the pool lasts
+  inside: 2, // and on each one behind it
   minHeat: 0.06, // cells cooler than this only smoulder
-  height: 17, // tallest tongues over a fully hot cell (the canopy is about 8)
+  settle: 1.6, // s for a cell to go from the edge of the fire to burnt-over ground, or for a new one to flare up
+  // In trees: a wall of flame standing over the canopy (about 12), a third lower on the flanks, stumps and logs behind it.
+  crown: 36, // tallest tongues, at the head of the fire
+  crownFlank: 0.6, // share of that away from the head
+  crownInside: 0.3, // ...and behind the front
+  torch: 0.1, // chance of a lone tree still going up behind the front
+  // In grass: a thin running line, tallest where the wind drives it, and black ground with a few licks behind.
+  grass: 7,
+  grassFlank: 0.5,
+  grassInside: 0.24,
+  grassWide: 5.2, // half the length of one piece of the line
   gain: 0.8, // brightness; above 1 feeds the bloom
   hide: 0.88, // how much of the background a flame covers
   refresh: 0.15, // seconds between re-reading the fire field

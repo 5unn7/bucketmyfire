@@ -65,6 +65,7 @@ import { DropMarker } from './vfx/DropMarker';
 import { FireHeadMarkers } from './vfx/FireHeadMarkers';
 import { SmokePlume } from './vfx/SmokePlume';
 import { SmokeColumns, type Smoke, type SkyLights } from './vfx/SmokeColumns';
+import { grassAt } from './world/forest';
 import { FlameFront } from './vfx/FlameFront';
 import { RotorVortices } from './vfx/RotorVortices';
 import { createSheen, type Sheen } from './meshes/sheen';
@@ -111,7 +112,7 @@ import type { RoamPanel } from './hud/RoamPanel';
 import { ProvinceMode, type TownPin, type ShiftResult } from './province/ProvinceMode';
 import { provinceTownRefs } from './province/buildProvince';
 import { markFlown as markProvinceFlown, recordShift as recordProvinceShift, type ShiftSummary } from './province/career';
-import { GROUND, MAPGEO, ROAM, PING, WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, HEALTH, BRIDGE, GRADE, TOD_ARC, DUSKLIGHT, EROSION, STREAMED, FLAMES, AIR, resolveHeliClass, MOUNTAIN, CITY, STRUCTURES } from './config';
+import { GROUND, MAPGEO, ROAM, PING, WORLD3D, FLIGHT, STARTUP, BUCKET3D, DROP_PHYSICS, DROP_FX, FIREHEAD, CAMERA, FIRE3D, WATER, WASH, SPRAY, SMOKE, EMBERS, INSTRUMENTS, ROADS, MISSIONS, FFA, PROVINCE, COMMUNITIES, SETTLEMENT3D, HELIPAD, SCORE, FOREST, TREE_TEX, STRUCT_FIRE, CRASH, HEALTH, BRIDGE, GRADE, TOD_ARC, DUSKLIGHT, EROSION, STREAMED, FLAMES, PLUME, AIR, resolveHeliClass, MOUNTAIN, CITY, STRUCTURES } from './config';
 
 // Instrument calibration factors (world units → real-world HUD units). Derived from
 // the FLIGHT caps so the gauges stay consistent if those are retuned.
@@ -307,6 +308,7 @@ export class Game {
   private sprayAccum = 0; // throttles drop-spray emission to SPRAY.emitInterval
   private netLeaking = false; // latest "pouring water" state (drop OR scrape-slop) → broadcast so peers spray
   private readonly skyLights: SkyLights; // what the smoke is lit by
+  private readonly hotSpot = { x: 0, z: 0, y: 0, grass: 0 }; // where the next puff or spark leaves a fire (reused)
   private smokeAccum = 0; // throttles per-fire smoke puff bursts to SMOKE.emitInterval
   private emberAccum = 0; // throttles per-fire ember bursts to EMBERS.emitInterval
   private smokeVeil = 0; // C5: eased blinding-smoke veil opacity (camera-in-plume)
@@ -1041,6 +1043,7 @@ export class Game {
         groundHeightAt: (x, z) => this.world.groundHeightAt(x, z),
         isOverWater: (x, z) => this.world.isOverWater(x, z),
         fuelAt: (x, z) => this.world.placement.fuelAt(x, z),
+        grassAt: (x, z) => grassAt(this.world, x, z),
         pickSite: (minFromOrigin) => this.world.placement.fireSite(this.world.rng, this.fireBoundX, minFromOrigin, this.fireBoundZ),
         sizeX: this.world.sizeX, // rectangular fire grid (square map → WORLD3D.size, byte-identical)
         sizeZ: this.world.sizeZ,
@@ -1993,7 +1996,7 @@ export class Game {
         m.group.visible = false;
       }
     }
-    this.flames?.update(dt, this.fireSystem.fieldView(), this.chase.camera.position, (x, z) => this.wash.surface * Math.max(0, 1 - Math.hypot(x - washX, z - washZ) / WASH.fanRadius) * WASH.fanStrength);
+    this.flames?.update(dt, this.fireSystem.fieldView(), this.chase.camera.position, this.wind, (x, z) => this.wash.surface * Math.max(0, 1 - Math.hypot(x - washX, z - washZ) / WASH.fanRadius) * WASH.fanStrength);
     // --- Airframe health: a hard-landing IMPACT model only — a high-sink floor contact dents the
     // airframe (toughness divides it), repair grounded/slow at a base. Zero health → crash (instant
     // fail, any mission). Flying low through fire, scraping the bucket, and overspeed no longer cook
@@ -2105,7 +2108,15 @@ export class Game {
           1,
         );
         puffs = 2 + Math.round((puffs - 2) * near);
-        for (let k = 0; k < puffs; k++) this.smoke.emit(f.x, crown, f.z, heat);
+        const at = this.hotSpot;
+        for (let k = 0; k < puffs; k++) {
+          if (!this.flames || !this.fireSystem.hotSpot(f, Math.random, at)) this.smoke.emit(f.x, crown, f.z, heat, this.flames ? f.grass : 0);
+          else if (Math.random() < 1 - at.grass * (1 - PLUME.grass.share)) {
+            // Forest smoke gathers towards the middle of the fire; grass smoke comes off the line where it burns.
+            const pull = PLUME.pull * (1 - at.grass);
+            this.smoke.emit(at.x + (f.x - at.x) * pull, at.y + 1.5 + (crown - f.y - 1.5) * (1 - at.grass), at.z + (f.z - at.z) * pull, heat, Math.max(at.grass, f.grass * 0.7)); // a few trees in a burning field don't make a column of their own
+          }
+        }
       }
       // Burning structures throw their own column off the rooftop — the base belches a heavy one.
       for (const s of sList) {
@@ -2129,7 +2140,11 @@ export class Game {
         if (heat <= EMBERS.minHeat) continue;
         const crown = f.y + 1.5 + 6 * f.size; // sparks leave the flame body, low-to-mid
         const n = 1 + Math.round(heat * (EMBERS.maxPerBurst - 1));
-        for (let k = 0; k < n; k++) this.embers.emit(f.x, crown, f.z, heat);
+        const at = this.hotSpot;
+        for (let k = 0; k < n; k++) {
+          if (!this.flames || !this.fireSystem.hotSpot(f, Math.random, at)) this.embers.emit(f.x, crown, f.z, heat);
+          else if (Math.random() > at.grass * 0.8) this.embers.emit(at.x, at.y + 1 + (1 - at.grass) * 14 * Math.random(), at.z, heat); // off the crowns, hardly any off grass
+        }
       }
       // Sparks off burning structures (the base showers more).
       for (const s of sList) {
@@ -2255,9 +2270,10 @@ export class Game {
       const ux = wl > 1e-3 ? this.wind.vx / wl : 0;
       const uz = wl > 1e-3 ? this.wind.vz / wl : 0;
       const R = FIRE3D.smokeBlindRadius;
-      let s = this.fireSystem.heatAt(cp.x, cp.z);
+      const thick = (x: number, z: number): number => this.fireSystem.heatAt(x, z) * (1 - 0.55 * this.fireSystem.grassUnder(x, z)); // you can see through grass smoke
+      let s = thick(cp.x, cp.z);
       for (const d of [0.4, 0.75, 1.0]) {
-        s = Math.max(s, this.fireSystem.heatAt(cp.x - ux * R * d, cp.z - uz * R * d));
+        s = Math.max(s, thick(cp.x - ux * R * d, cp.z - uz * R * d));
       }
       const aglFade = THREE.MathUtils.clamp(1 - (this.heliSim.agl - 90) / 170, 0, 1);
       const target = Math.min(FIRE3D.smokeBlindMax, s * 1.3) * aglFade;
