@@ -901,6 +901,8 @@ export const FIRE3D = {
   preheatDecay: 0.34, // per-sec bleed of un-ignited pre-heat (raised: a stalled flank cools off faster, so creep dies)
   windSpread: 1.7, // extra pre-heat multiplier for a downwind neighbour (eased 2.6 → 1.7: the head still
   // RUNS with the wind, but no longer outpaces the player — reading the wind stays the core skill)
+  grassHead: 0.45, // grass and crops: extra pre-heat straight downwind in a full wind…
+  grassFlank: 0.35, // …and the share the flanks and the back lose, so the burn runs long and narrow
   slopeSpread: 1.3, // extra pre-heat multiplier for an uphill neighbour (eased 1.8 → 1.3 — fire still climbs)
   slopeRef: 6, // height diff (units) between cells that counts as a "full" slope for spread
   wetResist: 4, // a doused (wet) cell's ignition threshold is multiplied up to this — firebreaks hold
@@ -932,7 +934,7 @@ export const FIRE3D = {
 
   // --- C5: consequences (trees / fauna / smoke read the field) ------------------------
   treeIgniteHeat: 0.25, // a tree whose cell heat exceeds this catches fire
-  treeBurnTime: 4.5, // seconds for a lit tree to char + collapse its canopy into a black snag
+  treeBurnTime: 9, // seconds for a lit tree to burn down to a black standing snag
   treeScanInterval: 0.3, // seconds between (throttled) tree-ignition scans of the field
   faunaFleeHeat: 0.12, // fire heat near a critter (in its sample radius) that triggers PANIC
   faunaFleeRadius: 60, // how far a critter "senses" fire (units) → flees before it's on top of it
@@ -1966,17 +1968,33 @@ export const SMOKE = {
 
 // Smoke columns behind the "Fire and smoke" setting (vfx/SmokeColumns.ts); SMOKE above drives the plain version.
 export const PLUME = {
+  // Off trees a tall dark column, as below. Off grass, thin pale smoke that lies down and streams away with the wind.
+  grass: {
+    share: 0.55, // of the puffs a forest fire that size would send up
+    life: 0.62, // as shares of the forest numbers below
+    rise: 0.34,
+    seat: 0.5,
+    entrain: 0.8,
+    wind: 1.35,
+    opacity: 0.27,
+    streak: 0.75, // extra length along the wind
+    color: 0xcfc6b4,
+  },
+  pull: 0.45, // forest smoke draws together into one column: how far towards the middle of the fire it starts
+  billow: 0.3, // the column boils up in rounds, not evenly: how much bigger the big ones are
+  billowSec: 2.6,
+  twist: 0.011, // rad the column turns per unit climbed
   max: { low: 520, high: 1400 }, // puffs alive at once (under 4096: the depth sort packs the slot in 12 bits)
   life: 23, // seconds a hot fire's puff lasts
   rise: 17, // climb speed off a hot fire (units/s)
   slowHeight: 26, // height over which the climb starts to slow (it falls with the cube root)
   entrain: 0.17, // how fast the column widens: radius gained per unit climbed
-  seat: 13, // width of the column where it leaves a big fire
+  seat: 11.5, // width of the column where it leaves a big fire
   wind: 13, // drift at full wind (units/s)…
   shearHeight: 90, // …which strengthens with height over this scale, bending the column over
   shearMax: 1.8,
   opacity: 0.9, // of a fresh puff
-  soot: 0x2a2522, // smoke colour straight off a hot fire
+  soot: 0x231f1c, // smoke colour straight off a hot fire
   ash: 0x9a938a, // …and once it has climbed and thinned
   sunGain: 0.95, // share of the scene's sun and sky light the smoke picks up
   skyGain: 0.6,
@@ -1988,9 +2006,20 @@ export const PLUME = {
 // Flames behind the same setting (vfx/FlameFront.ts): tongues over every burning cell of the fire field.
 export const FLAMES = {
   max: { low: 260, high: 700 }, // tongues alive at once
-  perCell: 4, // tongues on each burning cell while the pool lasts
+  perCell: 4, // tongues on each cell along the edge of the burn while the pool lasts
+  inside: 2, // and on each one behind it
   minHeat: 0.06, // cells cooler than this only smoulder
-  height: 17, // tallest tongues over a fully hot cell (the canopy is about 8)
+  settle: 1.6, // s for a cell to go from the edge of the fire to burnt-over ground, or for a new one to flare up
+  // In trees: a wall of flame standing over the canopy (about 12), a third lower on the flanks, stumps and logs behind it.
+  crown: 36, // tallest tongues, at the head of the fire
+  crownFlank: 0.6, // share of that away from the head
+  crownInside: 0.3, // ...and behind the front
+  torch: 0.1, // chance of a lone tree still going up behind the front
+  // In grass: a thin running line, tallest where the wind drives it, and black ground with a few licks behind.
+  grass: 7,
+  grassFlank: 0.5,
+  grassInside: 0.24,
+  grassWide: 5.2, // half the length of one piece of the line
   gain: 0.8, // brightness; above 1 feeds the bloom
   hide: 0.88, // how much of the background a flame covers
   refresh: 0.15, // seconds between re-reading the fire field
@@ -2259,6 +2288,15 @@ export const CONFIG_DEFAULTS: Record<string, Record<string, unknown>> = JSON.par
 applyConfigOverrides(CONFIG_REGISTRY);
 
 /** Free roam (src/three/roam/): stunts, radio jobs, money. Distances in units (1u = 1.2 m), speeds in units/s, pay in dollars. */
+// The pilot's ping, set by tapping the map: a tall light over the place and a mark in the view.
+export const PING = {
+  reach: 120, // units from it that count as there: the ping clears itself
+  column: [2, 5], // the landing-zone light, this much wider and taller
+  lift: 26, // the mark in the view stands this far above the ground
+  edge: 0.09, // out of sight, it waits this far in from the side of the screen...
+  band: [0.54, 0.58], // ...between these heights, clear of the instruments and the controls
+};
+
 export const ROAM = {
   stunts: {
     lowSpeed: 30, // slower than this and flying low is just flying low
@@ -2372,12 +2410,54 @@ export const ROAM = {
     cabinSec: 60,
     leadGates: 6,
     leadStep: 170,
-    leadHeight: 34, // above the highest ground on the way
+    leadHeight: 35, // least height of the line above the ground: clear of the tallest trees
     leadSlope: 0.2, // steepest the line goes, up or down
-    leadHigh: 60, // and the most that may lift it off the ground
+    leadHigh: 80, // and the most that may lift it off the ground
     leadOff: 42, // the fire burns this far to the side of the line
     leadPace: 24,
+    tankerAhead: 105, // the tanker holds this far in front of the pilot leading it, where it can be seen
+    tankerSide: 30, // over toward the fire, off the pilot's own line
+    tankerUp: 11, // and this far above the gates
+    passRange: 520, // a tanker crosses a fire you are fighting once you are this near...
+    passEvery: 75, // ...and again every so many seconds
+    passBeside: 55, // it drops this far from the middle of the fire, on your side of the smoke
+    passUp: 46, // above the highest ground on its way across
+    waterMark: 0x46b4ff, // colour of the column on the nearest water
+    waterLook: 1500, // how far the nearest water is looked for when the bucket is empty
     mopUpSec: 14, // ground crews take this long to put out what a job leaves behind
+  },
+  // The other helicopters (roam/otherPilots.ts): they find their own work near the player and leave the player's alone.
+  others: {
+    callsigns: ['Kestrel 2', 'Osprey 5'], // one aircraft each
+    speed: 34,
+    climb: 11,
+    sink: 7,
+    accel: 6.5,
+    cruise: 48, // kept above the highest thing on the way...
+    layer: 24, // the second flies this much higher than the first, so they pass over each other
+    look: 340, // ...as far ahead as this
+    near: 260, // work is picked this far from the player...
+    reach: 1500, // ...to this far, so there is a chance of seeing it
+    lost: 3400, // further from the player than this, they turn up again...
+    back: 2500, // ...this far off, too small to see
+    keepOff: 1000, // their fires stay this far from every stop of a job on offer or in hand
+    wide: 125, // they start to give way to another aircraft inside this
+    waitOff: 55, // and hold off a landing spot while someone is this near it
+    townGap: 260, // no fires of theirs closer to a town
+    fire: 20, // radius of a fire of theirs when it starts
+    water: 650, // furthest they carry water
+    loads: 7, // buckets before ground crews take over
+    litres: 100,
+    pourSec: 1.3,
+    pourRadius: 34,
+    fillSec: 3.5,
+    mopSec: 5,
+    landSec: 7,
+    hookSec: 4,
+    talkSec: 75, // quiet between two of their radio calls
+    seen: 2400, // drawn within this
+    detail: 260, // crew, cabin and small parts drawn within this
+    label: 1000, // name shown within this
   },
   crash: { share: 0.1, max: 2500 }, // repair bill: this share of the cash on hand
   shop: {

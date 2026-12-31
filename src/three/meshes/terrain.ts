@@ -625,28 +625,19 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
           vec2 bUv = (vTerrWorld.xz - uBurnMin) / uBurnSize;
           if (bUv.x > 0.0 && bUv.x < 1.0 && bUv.y > 0.0 && bUv.y < 1.0) {
             vec4 bf = texture2D(uBurnTex, bUv);
+            ${
+              burn.coals
+                ? BURNT_GROUND
+                : /* glsl */ `
             float heat = bf.r;     // actively burning 0..1
-            float scorch = bf.g;   // burned-out scar 0/1
-            // Char: burned-out ground AND the hot leading edge darken HARD to blackened earth — a
-            // dangerous wildfire leaves the ground deeply charred. Kept a hair off pure black so a
-            // little hillshade relief still reads (a burned ridge stays distinct from a burned valley).
-            float burnAmt = max(scorch, smoothstep(0.04, 0.45, heat));
+            // Char: burned-out ground AND the hot leading edge darken HARD to blackened earth. Kept a hair off pure
+            // black so a little hillshade relief still reads (a burned ridge stays distinct from a burned valley).
+            float burnAmt = max(bf.g, smoothstep(0.04, 0.45, heat));
             vec3 charCol = vec3(0.028, 0.024, 0.020);
             ${textured ? 'charCol = mix(charCol, texture2D(uScorchTex, vTerrWorld.xz * uTexScale).rgb * 0.35, uScorchStr);' : ''}
             diffuseColor.rgb = mix(diffuseColor.rgb, charCol, burnAmt * 0.9);
-            // Ember underglow on actively-burning ground (HDR > 1 → feeds bloom): a deep orange-red
-            // that brightens with heat, so the live front reads as a glowing continuous band.
-            ${
-              burn.coals
-                ? /* glsl */ `
-            // Black ash with scattered beds of coal that breathe out of step, not an even wash.
-            float c1 = texture2D(uCoalTex, vTerrWorld.xz * 0.045).r;
-            float c2 = texture2D(uCoalTex, vTerrWorld.zx * 0.13 + 0.4).g;
-            float ember = smoothstep(0.6, 0.8, c1 * 0.55 + c2 * 0.5) * smoothstep(0.35, 0.65, texture2D(uCoalTex, vTerrWorld.xz * 0.011).b);
-            float breath = 0.65 + 0.35 * sin(uTime * 1.7 + c2 * 25.0);
-            float bed = smoothstep(0.08, 0.6, heat);
-            totalEmissiveRadiance += vec3(2.4, 0.42, 0.05) * bed * (ember * breath * 1.6 + 0.035);`
-                : 'totalEmissiveRadiance += vec3(2.6, 0.62, 0.10) * heat * heat * 1.35;'
+            // Ember underglow on actively-burning ground (HDR > 1 → feeds bloom).
+            totalEmissiveRadiance += vec3(2.6, 0.62, 0.10) * heat * heat * 1.35;`
             }
           }
         }`
@@ -668,5 +659,29 @@ function addTerrainDetail(material: THREE.MeshStandardMaterial, frame?: FrameCon
     }
   };
   material.customProgramCacheKey = () =>
-    `bmf-terrain-detail-v10${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}${mountains ? '-ridge' : ''}`;
+    `bmf-terrain-detail-v11${ground ? `-g${ground.surface.level}` : ''}${eroded ? '-ero' : ''}${frame ? '-cloud' : ''}${burn ? (burn.coals ? '-coals' : '-burn') : ''}${textured ? '-tex' : ''}${mountains ? '-ridge' : ''}`;
 }
+
+/**
+ * Ground a fire is on or has been over (`bf`, see FireFieldTexture). The edge of the burn is torn into fingers by noise
+ * instead of following the cells. Forest leaves black ash full of glowing coals; grass burns off clean: a thin bright
+ * line at the edge, then sooty stubble with streaks of pale ash and hardly a coal.
+ */
+const BURNT_GROUND = /* glsl */ `
+            if (bf.a > 0.02) {
+              float heat = bf.r / bf.a;
+              float grass = bf.b / bf.a;
+              float c1 = texture2D(uCoalTex, vTerrWorld.xz * 0.045).r;
+              float c2 = texture2D(uCoalTex, vTerrWorld.zx * 0.13 + 0.4).g;
+              vec4 broad = texture2D(uCoalTex, vTerrWorld.xz * 0.011);
+              float torn = bf.a + ((c1 - 0.5) * 0.75 + (c2 - 0.5) * 0.45) * (1.0 - bf.a) * bf.a * 4.0;
+              float burnt = smoothstep(0.4, 0.58, torn);
+              vec3 ash = mix(vec3(0.026, 0.022, 0.019), vec3(0.036, 0.031, 0.026), grass);
+              ash = mix(ash, vec3(0.21, 0.195, 0.175), smoothstep(0.52, 0.72, c2 * 0.55 + broad.g * 0.5) * mix(0.25, 0.6, grass));
+              diffuseColor.rgb = mix(diffuseColor.rgb, ash, burnt * mix(0.94, 0.92, grass));
+              float alight = smoothstep(0.08, 0.6, heat);
+              float ember = smoothstep(0.6, 0.8, c1 * 0.55 + c2 * 0.5) * smoothstep(0.35, 0.65, broad.b);
+              float breath = 0.65 + 0.35 * sin(uTime * 1.7 + c2 * 25.0);
+              float rim = smoothstep(0.2, 0.5, bf.a) * (1.0 - smoothstep(0.6, 0.9, bf.a)) * burnt * smoothstep(0.02, 0.2, heat) * smoothstep(0.4, 0.8, c2) * smoothstep(0.35, 0.6, broad.b);
+              totalEmissiveRadiance += vec3(2.4, 0.42, 0.05) * (burnt * alight * (ember * breath * mix(1.9, 0.35, grass) + mix(0.05, 0.0, grass)) + rim * 0.32 * (0.6 + 0.4 * breath));
+            }`;

@@ -7,6 +7,8 @@ import type { FireFieldView } from '../sim/FireSystem';
  *
  *   - R = live HEAT (0..1 → 0..255): the actively-burning region. Terrain glows orange here.
  *   - G = SCORCH (0/255): the lasting burn scar. Terrain chars to charcoal here.
+ *   - B = GRASS: 0 where trees burned, 255 where grass did. They leave different ground behind.
+ *   - A = REACHED (0/255): fire is or has been here.
  *
  * The terrain material samples this in world space (`uv = (worldXZ - worldMin) / worldSize`, both
  * vec2 now so a RECTANGULAR map maps per-axis) so the whole burning AREA reads continuously — the
@@ -71,7 +73,8 @@ export class FireFieldTexture {
       for (let col = from, o = (row - row0) * nx + from - col0; col <= to; col++, o++) {
         const i = row * view.nx + col;
         const h = view.heat[i];
-        d[o] = (h <= 0 ? 0 : h >= 1 ? 255 : (h * 255) | 0) | (view.scorch[i] !== 0 ? 0xff00 : 0);
+        const scorched = view.scorch[i] !== 0;
+        if (h > 0 || scorched) d[o] = ((h >= 1 ? 255 : (h * 255) | 0) | (scorched ? 0xff00 : 0) | (view.grass[i] << 16) | 0xff000000) >>> 0;
       }
     }
     this.texture.needsUpdate = true;
@@ -88,8 +91,8 @@ export class FireFieldTexture {
       const o = i * 4;
       d[o] = h <= 0 ? 0 : h >= 1 ? 255 : (h * 255) | 0; // R = heat
       d[o + 1] = scorch[i] !== 0 ? 255 : 0; // G = scorch
-      d[o + 2] = 0;
-      d[o + 3] = 255;
+      d[o + 2] = view.grass[i];
+      d[o + 3] = h > 0 || scorch[i] !== 0 ? 255 : 0;
     }
     this.texture.needsUpdate = true;
   }

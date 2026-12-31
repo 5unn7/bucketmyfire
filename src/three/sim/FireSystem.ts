@@ -38,6 +38,7 @@ export interface FireState {
   intensity: number; // 0..FIRE3D.maxIntensity — cluster burn strength
   size: number; // 0..1 — footprint / NWCG size-class analog (how many cells are alight)
   fuel: number; // 0..1 — average remaining fuel in the cluster
+  grass: number; // 0..1 — 0 burning in trees, 1 burning in open grass or crops
   alive: boolean;
 }
 
@@ -61,6 +62,8 @@ export interface FireDeps {
   isOverWater(x: number, z: number): boolean;
   /** Base flammability 0..1 at (x,z) — high in dense forest, ~0 on rock/water/road. */
   fuelAt(x: number, z: number): number;
+  /** 0 in standing trees, 1 in open grass or crops (omit: all forest). Grass fire runs downwind and creeps elsewhere. */
+  grassAt?(x: number, z: number): number;
   /** Seeded fire-start picker (world.placement.fireSite with `bound` captured). */
   pickSite(minFromOrigin: number): { x: number; z: number } | null;
   /** Playfield extents (world units). Omit → the legacy square `WORLD3D.size` (byte-identical). */
@@ -141,6 +144,7 @@ export interface FireFieldView {
   readonly halfZ: number; // half the Z extent — the grid spans [-halfZ, halfZ] in world Z
   readonly heat: Float32Array; // live fire 0..1 per cell (the actively-burning region), row-major cz*nx+cx
   readonly scorch: Uint8Array; // 1 once a cell has burned out (the lasting burn scar)
+  readonly grass: Uint8Array; // 0 in trees … 255 in open grass; read as fire arrives, so only right where fire has been
   readonly liveLo: Int32Array; // per row, the first and last cell fire has ever reached (hi < lo = untouched)
   readonly liveHi: Int32Array;
 }
@@ -162,6 +166,7 @@ export class FireSystem {
   private readonly wet: Float32Array; // doused firebreak suppression (0..1), decays
   private readonly charTime: Float32Array; // seconds a cell has burned hot (drives the char SCAR, not burn-out)
   private readonly scorch: Uint8Array; // 1 once a cell's ground has charred (visual scar; a doused charred cell stays out)
+  private readonly grass: Uint8Array; // 0 in trees … 255 in open grass, sampled with the fuel
   private readonly cellY: Float32Array; // ground height per cell (for spread slope + mesh Y)
 
   // Scale-invariant cell counts derived from the authored AREAS (so a coarser grid uses fewer
@@ -175,6 +180,7 @@ export class FireSystem {
   private readonly bX: Float32Array;
   private readonly bZ: Float32Array;
   private readonly bFuel: Float32Array;
+  private readonly bGrass: Float32Array;
   private readonly bCnt: Int32Array;
   private readonly bUsed: number[] = []; // blobs holding fire right now
   private readonly reps: FireState[]; // reused pool (no per-frame object alloc)
@@ -241,6 +247,7 @@ export class FireSystem {
     this.charTime = new Float32Array(N);
     this.scorch = new Uint8Array(N);
     this.cellY = new Float32Array(N);
+    this.grass = new Uint8Array(N);
 
     // Sample fuel + ground height per cell ONCE (the field's static terrain frame): up front, or on a map of
     // millions of cells a block at a time as fire first reaches it.
@@ -253,10 +260,11 @@ export class FireSystem {
     this.bX = new Float32Array(B);
     this.bZ = new Float32Array(B);
     this.bFuel = new Float32Array(B);
+    this.bGrass = new Float32Array(B);
     this.bCnt = new Int32Array(B);
     this.reps = [];
     for (let i = 0; i < FIRE3D.maxActive; i++) {
-      this.reps.push({ id: i, x: 0, z: 0, y: 0, intensity: 0, size: 0, fuel: 0, alive: true });
+      this.reps.push({ id: i, x: 0, z: 0, y: 0, intensity: 0, size: 0, fuel: 0, grass: 0, alive: true });
     }
 
     this.fieldViewObj = {
@@ -267,6 +275,7 @@ export class FireSystem {
       halfZ: this.halfZ,
       heat: this.heat,
       scorch: this.scorch,
+      grass: this.grass,
       liveLo: this.liveLo,
       liveHi: this.liveHi,
     };
@@ -435,6 +444,8 @@ export class FireSystem {
           else w *= Math.max(0.5, 1 + 0.3 * Math.max(-1, dUp));
           // Thin fuel carries the front more slowly.
           w *= 0.4 + 0.6 * fj;
+          // Grass goes with the wind: a quick head, slow flanks, so the burn stretches into a long tongue.
+          if (this.grass[j] > 0) w *= 1 + (this.grass[j] / 255) * (FIRE3D.grassHead * align * Math.min(1, wlen) - FIRE3D.grassFlank * (1 - align));
 
           this.preheat[j] += spreadRate * h * w * inv * dt;
           this.touch(nx, nz);
@@ -640,6 +651,34 @@ export class FireSystem {
     return { x: -this.halfX + (cx + 0.5) * this.cellSize, z: -this.halfZ + (cz + 0.5) * this.cellSize };
   }
 
+  /** What the smoke at (x, z) comes off: 0 trees, 1 grass. */
+  grassUnder(x: number, z: number): number {
+    const i = this.cellIndex(x, z);
+    return i < 0 ? 0 : this.grass[i] / 255;
+  }
+
+  /**
+   * A random burning spot of one fire, mostly along its fresh edge, for smoke and sparks to rise from. `rnd` is the
+   * caller's own (looks must not touch the sim's). False when a few tries find nothing: use the fire's centre.
+   */
+  hotSpot(f: FireState, rnd: () => number, out: { x: number; z: number; y: number; grass: number }): boolean {
+    const reach = Math.max(this.cellSize, Math.sqrt((f.size * FIRE3D.fullSizeArea) / Math.PI) * 1.4);
+    for (let k = 0; k < 8; k++) {
+      const a = rnd() * Math.PI * 2;
+      const r = Math.sqrt(rnd()) * reach;
+      const x = f.x + Math.cos(a) * r;
+      const z = f.z + Math.sin(a) * r;
+      const i = this.cellIndex(x, z);
+      if (i < 0 || this.heat[i] < FIRE3D.repCellMin || (this.scorch[i] === 1 && rnd() > 0.35)) continue;
+      out.x = x;
+      out.z = z;
+      out.y = this.cellY[i];
+      out.grass = this.grass[i] / 255;
+      return true;
+    }
+    return false;
+  }
+
   /** Is anything still alight within `radius` of a point? */
   burningNear(x: number, z: number, radius: number): boolean {
     const r = Math.ceil(radius / this.cellSize);
@@ -700,6 +739,7 @@ export class FireSystem {
         const wz = -this.halfZ + (z + 0.5) * this.cellSize;
         this.cellY[i] = this.deps.groundHeightAt(wx, wz);
         this.fuel[i] = this.deps.isOverWater(wx, wz) ? 0 : Math.max(0, Math.min(1, this.deps.fuelAt(wx, wz)));
+        if (this.fuel[i] > 0 && this.deps.grassAt) this.grass[i] = this.deps.grassAt(wx, wz) * 255;
       }
     }
   }
@@ -726,7 +766,7 @@ export class FireSystem {
     const gnx = this.nx;
     const bn = this.bn;
     // Only blobs that held fire last time need clearing: on a big map almost none of them do.
-    for (const b of this.bUsed) this.bHeat[b] = this.bX[b] = this.bZ[b] = this.bFuel[b] = this.bCnt[b] = 0;
+    for (const b of this.bUsed) this.bHeat[b] = this.bX[b] = this.bZ[b] = this.bFuel[b] = this.bGrass[b] = this.bCnt[b] = 0;
     this.bUsed.length = 0;
     // Per-axis blob cell size so the coarse cluster grid spans a rectangular world (square → WORLD3D.size/bn).
     const bcellX = (this.halfX * 2) / bn;
@@ -747,6 +787,7 @@ export class FireSystem {
       this.bX[b] += wx * h;
       this.bZ[b] += wz * h;
       this.bFuel[b] += this.fuel[i];
+      this.bGrass[b] += this.grass[i];
       this.bCnt[b]++;
     }
 
@@ -774,6 +815,7 @@ export class FireSystem {
       rep.intensity = FIRE3D.maxIntensity * Math.min(1, avgH);
       rep.size = Math.min(1, cnt / this.cellsForFullSize);
       rep.fuel = this.bFuel[b] / cnt;
+      rep.grass = this.bGrass[b] / cnt / 255;
       rep.alive = true;
     }
     this.repCount = picked.length;

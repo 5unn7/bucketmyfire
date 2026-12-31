@@ -23,6 +23,7 @@ import { onLayout, type LayoutState } from './ui/layout';
 import { ic } from './ui/home/icons';
 import { injectHudStyles } from './hud/styles';
 import { RoamPanel, type RoamHooks } from './hud/RoamPanel';
+import { PingMarker } from './hud/PingMarker';
 import { Radar } from './hud/Radar';
 import { EndScreen } from './hud/EndScreen';
 import { EngineStart } from './hud/engineStart';
@@ -118,6 +119,7 @@ export class HUD {
   // Lifted-out sub-systems — each owns its own DOM sub-tree + state behind this thin facade
   // (the public API Game calls is unchanged; these just absorb the cold, rarely-churning mass).
   private readonly radar: Radar;
+  private readonly ping = new PingMarker();
   private readonly endScreen: EndScreen;
   private readonly engine: EngineStart;
   private readonly coach: CoachOverlay;
@@ -308,7 +310,8 @@ export class HUD {
     // --- Radar into the grid's RIGHT column — its own module owns the canvas + interaction. The help "?"
     // tucks directly under the map (mountUnderRadar → hudRight), reflowing down when the radar expands. ---
     this.radar = new Radar(minimap, labels ?? { communities: [], lakes: [] });
-    this.hudRight.appendChild(this.radar.canvas);
+    this.hudRight.appendChild(this.radar.root);
+    this.root.appendChild(this.ping.el); // before the top band, so the instruments cover it
 
     // Assemble the top-band grid (grid-template-areas place the columns; source order is irrelevant).
     top.append(leftCol, commsCol, this.hudRight);
@@ -427,6 +430,7 @@ export class HUD {
     this.height.set(s.raFt, `${climb}${Math.round(s.altFt / 10) * 10} above sea`);
 
     this.radar.draw(s);
+    this.ping.render(s.ping);
 
     if ((s.won || s.lost) && !this.endScreen.shown) this.endScreen.show(s);
   }
@@ -729,6 +733,11 @@ export class HUD {
   /** Fold the coach away (mission loss / skip). */
   hideCoach(): void {
     this.coach.hide();
+  }
+
+  /** Called when the pilot sets a ping on the map, or clears it. */
+  onPing(cb: (at: { x: number; z: number } | null) => void): void {
+    this.radar.onPing = cb;
   }
 
   /** C5: hand the radar the live fire field (FireSystem.fieldView) for the burnt-area overlay. */

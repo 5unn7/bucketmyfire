@@ -3,7 +3,7 @@
  * and do. Numbers only, like the sims it owns.
  */
 import { ROAM } from '../config';
-import { JobBoard, type JobEvent, type JobFrame, type JobLand, type Stop } from './JobBoard';
+import { JobBoard, type Job, type JobEvent, type JobFrame, type JobLand, type Stop } from './JobBoard';
 import { StuntSim, type StuntFrame, type StuntKind } from './StuntSim';
 import { repairBill, type Savings } from './wallet';
 
@@ -48,8 +48,31 @@ export class RoamMode {
     return this.jobs.stop;
   }
 
-  /** The bucket for water, the torch for a burn; crates and patients from where they are picked up. */
+  private choice: { job: Job | null; on: boolean } | null = null; // the pilot's own word on the bucket, for as long as this job (or none) is in hand
+
+  /** What the job hangs, unless the pilot put a bucket on or took it off. */
   get rig(): Rig {
+    const own = this.jobRig;
+    if (!this.canSwap || this.choice?.job !== this.jobs.active) return own;
+    return this.choice!.on ? 'bucket' : null;
+  }
+
+  /** The hook is free for a bucket, or has one on it: no crates, torch or patient in the way. */
+  get canSwap(): boolean {
+    const own = this.jobRig;
+    return own === null || own === 'bucket';
+  }
+
+  /** Bucket on or off, wherever the aircraft is. */
+  swapBucket(): RoamCue[] {
+    if (!this.canSwap) return [];
+    const on = this.rig !== 'bucket';
+    this.choice = { job: this.jobs.active, on };
+    return [{ do: 'say', text: on ? 'Bucket on. Get low over water to fill it.' : 'Bucket off.', tone: 'info' }];
+  }
+
+  /** The bucket for water, the torch for a burn; crates and patients from where they are picked up. */
+  private get jobRig(): Rig {
     const { active: job, at } = this.jobs;
     const kind = job?.blaze?.kind;
     if (kind === 'burnout') return 'torch';
@@ -114,7 +137,8 @@ export class RoamMode {
     return cues;
   }
 
-  hud(f: { x: number; z: number }): RoamHud {
+  /** `water` is how far the nearest water is, when the bucket hangs empty. */
+  hud(f: { x: number; z: number }, water: number | null = null): RoamHud {
     const { offer, active: job, stop } = this.jobs;
     const km = (s: Stop): number => Math.hypot(s.x - f.x, s.z - f.z) / this.unitsPerKm;
     return {
@@ -123,7 +147,7 @@ export class RoamMode {
       chain: this.stunts.chain,
       running: this.stunts.running && NAMES[this.stunts.running],
       offer: offer && { title: offer.title, pay: offer.pay, km: km(offer.stops[0]), left: this.jobs.offerLeft / ROAM.jobs.offerSec },
-      job: job && stop && { title: job.title, step: this.step(stop), km: stop.area ? this.toSearch(stop.area, f) : km(stop), left: this.jobs.left, hold: this.jobs.hold, pay: job.pay },
+      job: job && stop && { title: job.title, step: this.step(stop, water), km: stop.area ? this.toSearch(stop.area, f) : km(stop), left: this.jobs.left, hold: this.jobs.hold, pay: job.pay },
     };
   }
 
@@ -134,10 +158,11 @@ export class RoamMode {
   }
 
   /** What to do now, with whatever the fire has to add. */
-  private step(s: Stop): string {
+  private step(s: Stop, water: number | null): string {
     const { watch } = this.jobs;
     const gap = watch?.ahead ? `Fire ${Math.round((watch.ahead / this.unitsPerKm) * 100) * 10} m from ${this.jobs.active!.blaze!.run!.what}` : '';
-    return [s.label, watch?.note || gap].filter(Boolean).join('\n');
+    const dry = water === null || (s.kind !== 'fire' && s.kind !== 'fill') ? '' : water < 30 ? 'Bucket empty. Go low and dip it in' : `Bucket empty. Water ${Math.round((water / this.unitsPerKm) * 100) * 10} m`;
+    return [dry || s.label, watch?.note || gap].filter(Boolean).join('\n');
   }
 
   private pay(n: number): void {

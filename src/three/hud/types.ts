@@ -56,9 +56,12 @@ export interface HudState {
   // ended (won = rode out the quota; lost = overrun) → the end screen renders the SHIFT REPORT (grade,
   // calls held, towns saved, the reputation banked) instead of the campaign score breakdown.
   shiftReport?: { completed: boolean; grade: ScoreGrade; callsHeld: number; callsTotal: number; townsStanding: number; townsTotal: number; reputation: number };
+  /** The pilot's own mark, set on the map: where it is, how far, and where it stands in the view (0..1 of the screen; `side` when out of sight). */
+  ping?: { x: number; z: number; km: number; sx: number; sy: number; side: -1 | 0 | 1 };
   fuel?: number; // 0..1 tank fraction (undefined → no FuelSim → fuel gauge hidden)
   fuelLow?: boolean; // gauge flashes (below reserve)
-  zones?: { x: number; z: number; active: boolean; done: boolean; home: boolean; lost?: boolean }[]; // crew landing zones (radar blips); `home` = the always-marked base, `lost` = the fire reached the family
+  zones?: { x: number; z: number; active: boolean; done: boolean; home: boolean; lost?: boolean; water?: boolean }[]; // crew landing zones (radar blips); `home` = the always-marked base, `lost` = the fire reached the family
+  traffic?: readonly { x: number; z: number; yaw: number }[]; // other aircraft in the air, flown by the game
   // Crew transport (delivery/evac missions): how many crew are aboard + the live board/disembark dwell.
   // Drives the strip's crew-count icon and the "CREW BOARDING / DISEMBARKING" progress bar. Undefined
   // on water missions, so neither element renders.

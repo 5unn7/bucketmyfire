@@ -115,6 +115,7 @@ export class Input {
   private dropWaterActive = true; // false on crew/torch loadouts (no bucket) → fill hidden, button is just the action
   private flashBucketTimer = 0; // setTimeout id: restore the % readout after a drop-result tint
   private swapBtn!: HTMLDivElement;
+  private detachWord!: HTMLDivElement; // free roam names it: the same button puts a bucket on
   private detachBtn!: HTMLDivElement; // the small round RELEASE-BUCKET button (clustered above DROP)
   private helpBtn!: HTMLDivElement;
   private help!: HelpModal;
@@ -317,8 +318,11 @@ export class Input {
 
   /** Show/hide the DETACH (jettison-bucket) button. Game shows it on a water mission while a bucket is
    *  attached — press it to release the slung bucket; you then RTB to a base for a fresh one. */
-  setDetachVisible(on: boolean): void {
-    if (this.detachBtn) this.detachBtn.style.display = on ? 'flex' : 'none';
+  setDetachVisible(on: boolean, word = ''): void {
+    if (!this.detachBtn) return;
+    this.detachBtn.style.display = on ? 'flex' : 'none';
+    if (this.detachWord.textContent !== word) this.detachWord.textContent = word;
+    this.detachWord.style.display = word ? '' : 'none';
   }
 
   /** Show/hide the contextual SWAP-loadout button. Game calls this each frame: it's only
@@ -720,6 +724,8 @@ export class Input {
     });
     detach.className = 'detach-btn'; // size from CSS (--detach)
     detach.appendChild(makeIconSvg('bucket-release', 20));
+    this.detachWord = div({ position: 'absolute', right: 'calc(100% + 8px)', top: '50%', transform: 'translateY(-50%)', whiteSpace: 'nowrap', fontSize: FS.sm, fontFamily: UI.fontRead, fontWeight: FW.bold, color: UI.text, textShadow: UI.textLift, pointerEvents: 'none' });
+    detach.appendChild(this.detachWord);
     this.detachBtn = detach;
     holdButton(detach, (on) => (this.btnDetach = on), UI.warm);
 

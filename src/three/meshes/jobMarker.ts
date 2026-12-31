@@ -9,6 +9,7 @@ const ROOF_RING = 0.68;
 export class JobMarker {
   private readonly ring = createLandingZone();
   private readonly column = createLandingZone(false, MISSIONS.zoneSmoke, false); // over a helipad, which has its own markings
+  private readonly water = createLandingZone(false, ROAM.fires.waterMark, false); // where an empty bucket can be filled
   private readonly rings: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>[];
   private readonly group = new THREE.Group();
   private shown: Stop | null = null;
@@ -16,11 +17,17 @@ export class JobMarker {
   constructor(scene: THREE.Scene, private readonly groundAt: (x: number, z: number) => number) {
     const ring = new THREE.TorusGeometry(ROAM.jobs.gateRadius, 1.7, 10, 56);
     this.rings = [0.9, 0.32].map((opacity) => new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: MISSIONS.zoneSmoke, transparent: true, opacity, depthWrite: false })));
-    for (const z of [this.ring, this.column]) z.setState('active');
+    for (const z of [this.ring, this.column, this.water]) z.setState('active');
     this.group.name = 'JobMarker';
-    this.group.add(this.ring.group, this.column.group, ...this.rings);
+    this.group.add(this.ring.group, this.column.group, this.water.group, ...this.rings);
     for (const o of this.group.children) o.visible = false;
     scene.add(this.group);
+  }
+
+  /** Stands on the water to fill from, or goes away. */
+  showWater(at: { x: number; y: number; z: number } | null): void {
+    this.water.group.visible = !!at;
+    if (at) this.water.group.position.set(at.x, at.y, at.z);
   }
 
   update(stop: Stop | null, after: Stop | null, eye: THREE.Vector3): void {
@@ -40,6 +47,6 @@ export class JobMarker {
         ring.rotation.y = s.facing! + Math.PI / 2; // the hole faces along the course
       });
     }
-    for (const z of [this.ring, this.column]) if (z.group.visible) z.setViewDistance(z.group.position.distanceTo(eye));
+    for (const z of [this.ring, this.column, this.water]) if (z.group.visible) z.setViewDistance(z.group.position.distanceTo(eye));
   }
 }
